@@ -38,6 +38,26 @@ export class IntroAudio {
     this.tideOn = false;
     this.rodVoices = [];
     this.birdRate = 1; // how often birds sing (The First Morning thickens them)
+    this._contextShared = false;
+    this._cleanupTimers = [];
+    this._breezeSources = [];
+    this._breezeNodes = [];
+    this._breathNodes = [];
+    this._whisperSources = [];
+    this._whisperNodes = [];
+    this._droneSources = [];
+    this._droneNodes = [];
+    this._shimmerSources = [];
+    this._shimmerNodes = [];
+    this._tideSources = [];
+    this._tideNodes = [];
+    this._verbNodes = [];
+    this._coreNodes = [];
+    this._wobbleNodes = [];
+    this._whisperStopped = false;
+    this._droneShimmerStopped = false;
+    this._breezeStopped = false;
+    this._tideStopped = false;
   }
 
   get on() {
@@ -46,6 +66,14 @@ export class IntroAudio {
 
   get now() {
     return this.ctx ? this.ctx.currentTime : 0;
+  }
+
+  // Share the already-unlocked AudioContext with persistent gameplay audio (GameAudio).
+  // Once shared, dispose() stops and disconnects IntroAudio's own nodes without closing ctx.
+  getSharedContext() {
+    if (!this.on) return null;
+    this._contextShared = true;
+    return this.ctx;
   }
 
   // Call from a click or key press (an activation-triggering one: not Escape, and pointerup for touch).
@@ -74,12 +102,14 @@ export class IntroAudio {
     this.master = c.createGain();
     this.master.gain.value = 0.85;
     this.master.connect(comp);
+    this._coreNodes = [comp, this.master];
     // A small outdoor space: a short, soft, dark reverb.
     this.verb = c.createConvolver();
     this.verb.buffer = this.impulse(2.2, 2.6);
     const verbOut = c.createGain();
     verbOut.gain.value = 0.32;
     this.verb.connect(verbOut).connect(this.master);
+    this._verbNodes = [this.verb, verbOut];
     this.noiseBuf = this.noiseBuffer(3);
     this.crackleBuf = this.crackleBuffer(2);
 
@@ -106,11 +136,14 @@ export class IntroAudio {
     lfo.connect(lfoG).connect(bg.gain);
     lfo.start();
     breeze.connect(bf).connect(bg).connect(this.bed);
+    this._breezeSources = [breeze, lfo];
+    this._breezeNodes = [breeze, bf, bg, lfo, lfoG, this.bed, this.bedFilter];
 
     // The child's breath, close and binaural.
     this.breathBus = c.createGain();
     this.breathBus.gain.value = 1;
     let out = this.breathBus;
+    let breathPanner = null;
     try {
       const p = c.createPanner();
       p.panningModel = 'HRTF';
@@ -121,6 +154,7 @@ export class IntroAudio {
       p.positionZ.value = -0.28;
       this.breathBus.connect(p);
       out = p;
+      breathPanner = p;
     } catch {
       /* no panner: plain stereo */
     }
@@ -131,6 +165,7 @@ export class IntroAudio {
     const bs = c.createGain();
     bs.gain.value = 0.25;
     this.breathOut.connect(bs).connect(this.verb);
+    this._breathNodes = breathPanner ? [this.breathBus, breathPanner, this.breathOut, bs] : [this.breathBus, this.breathOut, bs];
 
     // The tide: the breath slowed into the drop's swell, one every 8 s (in about 3.2 s, out 4.8 s),
     // driven by a slow oscillator on its gain so it needs no scheduling: 0.05 .. 0.32.
@@ -148,7 +183,8 @@ export class IntroAudio {
     tf.type = 'lowpass';
     tf.frequency.value = 420;
     tf.Q.value = 0.7;
-    this.loopNoise().connect(tf).connect(this.tide);
+    const tideNoise = this.loopNoise();
+    tideNoise.connect(tf).connect(this.tide);
     this.tideLevel = c.createGain();
     this.tideLevel.gain.value = 0;
     this.tide.connect(this.tideLevel).connect(this.master);
@@ -165,6 +201,8 @@ export class IntroAudio {
     hf.frequency.value = 3800;
     hs.connect(hf).connect(this.hiss).connect(this.master);
     hs.start();
+    this._tideSources = [swell, tideNoise, hs];
+    this._tideNodes = [swell, swellG, tideNoise, tf, this.tide, this.tideLevel, hs, hf, this.hiss];
 
     // The focus whisper: filtered noise that clears as the image sharpens.
     this.whisper = c.createGain();
@@ -173,7 +211,10 @@ export class IntroAudio {
     this.whisperF.type = 'bandpass';
     this.whisperF.frequency.value = 1200;
     this.whisperF.Q.value = 1.4;
-    this.loopNoise().connect(this.whisperF).connect(this.whisper).connect(this.master);
+    const whisperSrc = this.loopNoise();
+    whisperSrc.connect(this.whisperF).connect(this.whisper).connect(this.master);
+    this._whisperSources = [whisperSrc];
+    this._whisperNodes = [whisperSrc, this.whisperF, this.whisper];
 
     // The held drone on A, and the shimmer it dissolves into.
     this.drone = c.createGain();
@@ -181,6 +222,8 @@ export class IntroAudio {
     const df = c.createBiquadFilter();
     df.type = 'lowpass';
     df.frequency.value = 1400;
+    this._droneSources = [];
+    this._droneNodes = [df, this.drone];
     for (const [f, g] of [[220, 0.5], [440.6, 0.35], [659.3, 0.12], [880, 0.08]]) {
       const o = c.createOscillator();
       o.frequency.value = f;
@@ -194,11 +237,15 @@ export class IntroAudio {
       o.connect(og).connect(df);
       o.start();
       v.start();
+      this._droneSources.push(o, v);
+      this._droneNodes.push(o, og, v, vg);
     }
     df.connect(this.drone).connect(this.master);
     this.drone.connect(this.verb);
     this.shimmer = c.createGain();
     this.shimmer.gain.value = 0;
+    this._shimmerSources = [];
+    this._shimmerNodes = [this.shimmer];
     [1760, 2217.5, 2637, 3520, 4434.9, 5274].forEach((f, i) => {
       const o = c.createOscillator();
       o.frequency.value = f * (1 + (i % 2 ? 0.002 : -0.0015));
@@ -212,6 +259,8 @@ export class IntroAudio {
       o.connect(g).connect(this.shimmer);
       o.start();
       lf.start();
+      this._shimmerSources.push(o, lf);
+      this._shimmerNodes.push(o, g, lf, lg);
     });
     this.shimmer.connect(this.master);
     this.shimmer.connect(this.verb);
@@ -549,7 +598,7 @@ export class IntroAudio {
   // A high-speed camera's slow motion (k: 0 normal .. 1 slowest): the garden holds still, dark and
   // low; the birds that still sing are slowed.
   setSlow(k, seconds = 1) {
-    if (!this.on || this.settled) return;
+    if (!this.on || this.settled || this._breezeStopped) return;
     const t = this.now;
     this.bedFilter.frequency.cancelScheduledValues(t);
     this.bedFilter.frequency.setTargetAtTime(18000 * Math.pow(420 / 18000, k), t, seconds / 3);
@@ -560,20 +609,20 @@ export class IntroAudio {
 
   // ------------------------------------------------------------------------- continuous parts
   gardenIn(seconds = 3) {
-    if (!this.on) return;
+    if (!this.on || this.settled || this._breezeStopped) return;
     this.ramp(this.bed.gain, 1, seconds);
     this.nextBird = this.now + 2.5;
   }
 
   droneIn(level = 0.05, seconds = 3) {
-    if (!this.on) return;
+    if (!this.on || this.settled || this._droneShimmerStopped) return;
     this.ramp(this.drone.gain, level, seconds);
     this.droneLevel = level;
   }
 
   // blur01: 0 sharp .. 1 smeared; activity: how fast focus is changing (0..1).
   focusWhisper(blur01, activity) {
-    if (!this.on || this.settled) return;
+    if (!this.on || this.settled || this._whisperStopped) return;
     const t = this.now;
     this.whisper.gain.setTargetAtTime(0.05 * clamp(activity, 0, 1) * (0.25 + blur01), t, 0.08);
     this.whisperF.frequency.setTargetAtTime(700 + 4200 * (1 - blur01), t, 0.08);
@@ -587,19 +636,25 @@ export class IntroAudio {
     this.decades = dec;
     this.stretch = Math.pow(2, 0.75 * dec);
     const t = this.now;
-    this.bedFilter.frequency.setTargetAtTime(18000 * Math.pow(400 / 18000, Math.min(dec, 3) / 3), t, 0.1);
-    this.hiss.gain.setTargetAtTime(0.06 * smooth(0.8, 2.8, dec), t, 0.2);
-    const d = this.droneLevel ?? 0;
-    this.drone.gain.setTargetAtTime(d * (1 - smooth(0.6, 2.2, dec)), t, 0.2);
-    this.shimmer.gain.setTargetAtTime(0.5 * smooth(0.8, 2.4, dec) * (1 - 0.6 * smooth(3.0, 4.0, dec)), t, 0.3);
+    if (!this._breezeStopped) {
+      this.bedFilter.frequency.setTargetAtTime(18000 * Math.pow(400 / 18000, Math.min(dec, 3) / 3), t, 0.1);
+    }
+    if (!this._tideStopped) {
+      this.hiss.gain.setTargetAtTime(0.06 * smooth(0.8, 2.8, dec), t, 0.2);
+    }
+    if (!this._droneShimmerStopped) {
+      const d = this.droneLevel ?? 0;
+      this.drone.gain.setTargetAtTime(d * (1 - smooth(0.6, 2.2, dec)), t, 0.2);
+      this.shimmer.gain.setTargetAtTime(0.5 * smooth(0.8, 2.4, dec) * (1 - 0.6 * smooth(3.0, 4.0, dec)), t, 0.3);
+    }
   }
 
   // The breath stretched into the drop's slow swell.
   tideIn(seconds = 2.5, level = 0.5) {
-    if (!this.on) return;
+    if (!this.on || this._tideStopped) return;
     this.tideOn = true;
     this.ramp(this.tideLevel.gain, level, seconds);
-    this.ramp(this.breathOut.gain, 0, seconds);
+    if (!this._breezeStopped) this.ramp(this.breathOut.gain, 0, seconds);
   }
 
   // Thin glass harmonics of the walled rods (shot 6).
@@ -626,7 +681,7 @@ export class IntroAudio {
       o.start();
       v.start();
       g.gain.setTargetAtTime(1, this.now, 0.8);
-      this.rodVoices.push({ o, g, v });
+      this.rodVoices.push({ o, g, v, trem, vg });
     }
   }
 
@@ -649,6 +704,7 @@ export class IntroAudio {
     lp.type = 'lowpass';
     lp.frequency.value = 1600;
     this.wobbleOscs = [];
+    this._wobbleNodes = [g, lp];
     for (const f of [659.3, 662.1]) {
       const o = c.createOscillator();
       o.type = 'triangle';
@@ -662,6 +718,7 @@ export class IntroAudio {
       o.start();
       v.start();
       this.wobbleOscs.push(o, v);
+      this._wobbleNodes.push(o, v, vg);
     }
     lp.connect(g).connect(this.master);
     g.connect(this.verb);
@@ -692,33 +749,103 @@ export class IntroAudio {
     this.quiet();
   }
 
+  _scheduleCleanup(sources, nodes, stopAt, disconnectAfterSec) {
+    for (let i = 0; i < sources.length; i++) {
+      try {
+        sources[i]?.stop(stopAt);
+      } catch {
+        /* already stopped */
+      }
+    }
+    const ms = Math.max(50, Math.round(disconnectAfterSec * 1000));
+    const id = setTimeout(() => {
+      const idx = this._cleanupTimers.indexOf(id);
+      if (idx >= 0) this._cleanupTimers.splice(idx, 1);
+      for (let i = 0; i < nodes.length; i++) {
+        try {
+          nodes[i]?.disconnect();
+        } catch {
+          /* already disconnected */
+        }
+      }
+      sources.length = 0;
+      nodes.length = 0;
+    }, ms);
+    this._cleanupTimers.push(id);
+  }
+
+  _stopGroupNow(sources, nodes) {
+    for (let i = 0; i < sources.length; i++) {
+      try {
+        sources[i]?.stop();
+      } catch {
+        /* already stopped */
+      }
+    }
+    for (let i = 0; i < nodes.length; i++) {
+      try {
+        nodes[i]?.disconnect();
+      } catch {
+        /* already disconnected */
+      }
+    }
+    sources.length = 0;
+    nodes.length = 0;
+  }
+
   // The hand-over, whoever plays the chord: the drone's shimmer, the rods and the wobble fade out
   // and the hiss drops to a breath, so nothing of the descent sounds on into the game.
   quiet(seconds = 4) {
     if (!this.on) return;
     const at = this.now;
-    // Let the voices down, then stop their oscillators once they are silent.
+    // Let the voices down, then stop and disconnect their oscillators once they are silent.
     const end = at + seconds * 1.6 + 2;
+    const rodNodes = [];
     for (const r of this.rodVoices) {
       r.g.gain.cancelScheduledValues(at);
       r.g.gain.setTargetAtTime(0, at, seconds / 4);
       r.out = true;
       if (!r.stopped) {
         r.stopped = true;
-        r.o.stop(end);
-        r.v.stop(end);
+        try { r.o.stop(end); } catch { /* stopped */ }
+        try { r.v.stop(end); } catch { /* stopped */ }
+        rodNodes.push(r.o, r.v, r.trem, r.vg, r.g);
       }
     }
+    if (rodNodes.length) this._scheduleCleanup([], rodNodes, end, seconds * 1.6 + 2.2);
     if (this.wobble) {
       this.wobble.gain.cancelScheduledValues(at);
       this.wobble.gain.setTargetAtTime(0, at + Math.min(2, seconds / 2), seconds / 4);
-      for (const o of this.wobbleOscs ?? []) o.stop(end + 2);
+      const wobbleOscs = this.wobbleOscs ?? [];
+      const wobbleNodes = this._wobbleNodes ?? [];
       this.wobbleOscs = [];
+      this._wobbleNodes = [];
+      this._scheduleCleanup(wobbleOscs, wobbleNodes, end + 2, seconds * 1.6 + 4.2);
     }
-    this.ramp(this.shimmer.gain, 0, seconds);
-    this.ramp(this.hiss.gain, 0.02, seconds);
-    this.ramp(this.drone.gain, 0, seconds);
-    this.ramp(this.whisper.gain, 0, 0.3);
+    if (!this._droneShimmerStopped) {
+      this._droneShimmerStopped = true;
+      this.ramp(this.shimmer.gain, 0, seconds);
+      this.ramp(this.drone.gain, 0, seconds);
+      const dsSources = this._droneSources.concat(this._shimmerSources);
+      const dsNodes = this._droneNodes.concat(this._shimmerNodes);
+      this._droneSources = [];
+      this._droneNodes = [];
+      this._shimmerSources = [];
+      this._shimmerNodes = [];
+      this._scheduleCleanup(dsSources, dsNodes, at + seconds + 0.25, seconds + 0.45);
+    }
+    if (!this._whisperStopped) {
+      this._whisperStopped = true;
+      this.ramp(this.whisper.gain, 0, 0.3);
+      const wSources = this._whisperSources;
+      const wNodes = this._whisperNodes;
+      this._whisperSources = [];
+      this._whisperNodes = [];
+      this._scheduleCleanup(wSources, wNodes, at + 0.38, 0.55);
+    }
+    if (!this._tideStopped) {
+      this.ramp(this.hiss.gain, 0.02, seconds);
+    }
   }
 
   ripple() {
@@ -744,7 +871,7 @@ export class IntroAudio {
   // Schedules what repeats during the opening: breaths and birds. The director calls it every frame;
   // nothing needs it after the hand-over.
   tick() {
-    if (!this.on) return;
+    if (!this.on || this.settled) return;
     const t = this.now;
     if (t >= this.nextBreath && !this.tideOn) {
       const s = this.breathState;
@@ -767,21 +894,50 @@ export class IntroAudio {
   }
 
   // After the opening (the end of the glide, or a skip): only the tide stays, quieter, with a breath
-  // of hiss. Everything else of the opening is let down, whoever was playing it, and nothing the
-  // timeline still sends (setScale, the whisper) can bring it back.
+  // of hiss. Everything else of the opening is let down, stopped and disconnected once silent, and
+  // nothing the timeline still sends (setScale, the whisper) can bring it back.
   settle(seconds = 3) {
     if (!this.on) return;
     this.quiet(seconds);
     this.settled = true;
-    this.ramp(this.bed.gain, 0, seconds);
-    this.ramp(this.breathOut.gain, 0, Math.min(2, seconds));
-    this.ramp(this.tideLevel.gain, 0.32, seconds);
+    if (!this._breezeStopped) {
+      this._breezeStopped = true;
+      this.ramp(this.bed.gain, 0, seconds);
+      this.ramp(this.breathOut.gain, 0, Math.min(2, seconds));
+      const bSources = this._breezeSources;
+      const bNodes = this._breezeNodes.concat(this._breathNodes);
+      this._breezeSources = [];
+      this._breezeNodes = [];
+      this._breathNodes = [];
+      this._scheduleCleanup(bSources, bNodes, this.now + seconds + 0.25, seconds + 0.45);
+    }
+    if (!this._tideStopped) {
+      this.ramp(this.tideLevel.gain, 0.32, seconds);
+    }
     this.nextBird = 0;
     this.tideOn = true;
   }
 
+  // Called when GameAudio takes over the drop's underwater ambience on the shared AudioContext:
+  // crossfades out IntroAudio's tide, hiss, and convolver reverb without closing ctx.
+  releaseAmbience(seconds = 1.5) {
+    if (!this.on) return;
+    if (!this.settled) this.settle(seconds);
+    if (this._tideStopped) return;
+    this._tideStopped = true;
+    const at = this.now;
+    this.ramp(this.tideLevel.gain, 0, seconds);
+    this.ramp(this.hiss.gain, 0, seconds);
+    const tSources = this._tideSources;
+    const tNodes = this._tideNodes.concat(this._verbNodes);
+    this._tideSources = [];
+    this._tideNodes = [];
+    this._verbNodes = [];
+    this._scheduleCleanup(tSources, tNodes, at + seconds + 0.2, seconds + 0.4);
+  }
+
   // An earlier opening's sound giving way to a new one (The First Morning replayed mid-game): all of
-  // it fades, and then its context closes.
+  // it fades, and then its nodes (and context, unless shared) are disposed.
   retire(seconds = 1.2) {
     if (!this.on) return;
     const t = this.now;
@@ -792,14 +948,42 @@ export class IntroAudio {
     this.settled = true;
     this.tideOn = true;
     this.nextBird = 0;
-    setTimeout(() => this.dispose(), (seconds + 0.25) * 1000);
+    const id = setTimeout(() => this.dispose(), (seconds + 0.25) * 1000);
+    this._cleanupTimers.push(id);
   }
 
-  dispose() {
-    try {
-      this.ctx?.close();
-    } catch {
-      /* already closed */
+  dispose({ closeContext } = {}) {
+    for (let i = 0; i < this._cleanupTimers.length; i++) clearTimeout(this._cleanupTimers[i]);
+    this._cleanupTimers.length = 0;
+
+    for (const r of this.rodVoices) {
+      this._stopGroupNow([r.o, r.v], [r.o, r.v, r.trem, r.vg, r.g]);
+    }
+    this.rodVoices.length = 0;
+    this._stopGroupNow(this.wobbleOscs ?? [], this._wobbleNodes ?? []);
+    this.wobbleOscs = [];
+    this._wobbleNodes = [];
+    this._stopGroupNow(this._breezeSources, this._breezeNodes);
+    this._stopGroupNow([], this._breathNodes);
+    this._stopGroupNow(this._whisperSources, this._whisperNodes);
+    this._stopGroupNow(this._droneSources, this._droneNodes);
+    this._stopGroupNow(this._shimmerSources, this._shimmerNodes);
+    this._stopGroupNow(this._tideSources, this._tideNodes);
+    this._stopGroupNow([], this._verbNodes);
+    this._stopGroupNow([], this._coreNodes);
+
+    this._whisperStopped = true;
+    this._droneShimmerStopped = true;
+    this._breezeStopped = true;
+    this._tideStopped = true;
+
+    const shouldClose = closeContext ?? !this._contextShared;
+    if (shouldClose) {
+      try {
+        this.ctx?.close();
+      } catch {
+        /* already closed */
+      }
     }
     this.ctx = null;
   }

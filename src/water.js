@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { Pass } from 'three/addons/postprocessing/Pass.js';
 import { clock } from './materials.js';
 import { LOOK, sceneColor } from './lens.js';
+import { envUniforms } from './env-state.js';
 
 // The inside of a water drop, light theme. Overhead, the underside of the surface carries a crisp
 // net of caustic light and a bright window round the sun; below, a pale aqua body goes down to teal
@@ -33,6 +34,8 @@ const domeVertex = /* glsl */ `
 
 const domeFragment = /* glsl */ `
   uniform float uTime;
+  uniform float uQuality;
+  uniform float uNight;
   uniform vec3 uMeniscus, uSky, uHorizon, uHaze, uDeep, uAbyss, uSun, uSunDir, uWindow, uWin;
   uniform vec4 uSunShape;
   uniform float uScale;   // caustic net frequency: >1 makes the net finer (seen from further away)
@@ -70,6 +73,20 @@ const domeFragment = /* glsl */ `
       }
     }
     return F2 - F1;
+  }
+
+  // Fast dual-wave trig caustic used when uQuality < 0.55 (replaces 3x3 Voronoi; ~4x cheaper).
+  vec2 causticFast(vec2 uv, float t) {
+    vec2 p = uv * 4.2;
+    float w1 = sin(p.x * 1.25 + sin(p.y * 1.45 + t * 0.65) + t * 0.5);
+    float w2 = sin(p.y * 1.35 - cos(p.x * 1.15 - t * 0.55) - t * 0.42);
+    float ridge = abs(w1 + w2) * 0.5;
+    float inv = clamp(1.0 - ridge, 0.0, 1.0);
+    float inv2 = inv * inv;
+    float thread = inv2 * inv2 * inv * 1.1;
+    float glow = inv2 * 0.6;
+    float far = smoothstep(0.05, 0.14, length(fwidth(p)));
+    return mix(vec2(thread, glow), vec2(0.08, 0.16), far);
   }
 
   // The caustic net: light focused by the rippling surface into bright, connected, curving threads.
@@ -151,22 +168,40 @@ const domeFragment = /* glsl */ `
     float drift = n2(a * 1.3 + vec2(uTime * 0.02, -uTime * 0.012)) * 0.6 + n2(a * 2.7 - uTime * 0.017) * 0.4;
     col *= 1.0 + (drift - 0.5) * 0.07 * (1.0 - smoothstep(0.2, 0.7, y));
 
-    // The sun's window: a bright disc of sky with a crisp rim. CellPass's films reflect the same
-    // window and sun (LOOK.cellEnvironment.window / .sun).
+    // The sun's (or moon's) window: a bright disc of sky with a crisp rim. CellPass's films reflect
+    // the same window and sun (LOOK.cellEnvironment.window / .sun).
     float s = max(dot(d, uSunDir), 0.0);
     float win = smoothstep(uWin.y, uWin.x, s);
     float shade = uShade.w * smoothstep(uShadeR.y, uShadeR.x, dot(d, uShade.xyz));
-    // Caustics on the meniscus: threads well above the water (the meniscus sits a step below white
-    // to leave them room), the water between them slightly darker, so the net reads both ways.
+    float dayMask = 1.0 - 0.78 * uNight;
+
+    // Caustics on the meniscus: threads well above the water by day, softening into delicate
+    // moon-glint ripples at night.
     if (y > 0.06) {
       vec2 uv = d.xz / y * 0.8 * uScale + vec2(uTime * 0.006, uTime * 0.004);
-      vec2 ca = caustic(uv, uTime * 0.35);
+      vec2 ca = uQuality < 0.55 ? causticFast(uv, uTime * 0.35) : caustic(uv, uTime * 0.35);
       float m = smoothstep(0.1, 0.45, y) * (1.0 - 0.6 * win) * (1.0 - 0.8 * shade) * uCaustic;
-      col *= 1.0 - 0.09 * m * (1.0 - min(ca.y, 1.0));
-      col += uSun * (ca.x * 1.6 * uCausThread * (1.0 - smoothstep(1.2, 2.0, uScale)) + ca.y * 0.3) * m;
+      vec3 causCol = mix(uSun, vec3(0.32, 0.72, 0.9), uNight);
+      col *= 1.0 - 0.09 * m * dayMask * (1.0 - min(ca.y, 1.0));
+      col += causCol * (ca.x * 1.6 * uCausThread * (1.0 - smoothstep(1.2, 2.0, uScale)) + ca.y * 0.3) * m * mix(1.0, 0.16, uNight);
+
+      // Serene nocturnal starlight & moon-glint ripples refracted through the dark meniscus overhead.
+      if (uNight > 0.1) {
+        float zenith = smoothstep(0.14, 0.68, y);
+        vec2 suv = d.xz / max(y, 0.14) * 5.5;
+        vec2 sc = floor(suv);
+        vec2 sf = fract(suv) - 0.5;
+        vec2 sj = (h22(sc) - 0.5) * 0.62;
+        float sd2 = dot(sf - sj, sf - sj);
+        float tw = 0.55 + 0.45 * sin(uTime * (1.4 + 2.2 * h12(sc + 7.3)) + h12(sc) * 40.0);
+        float star = smoothstep(0.018, 0.001, sd2) * step(0.84, h12(sc + 19.1)) * tw;
+        float ripple = pow(0.5 + 0.5 * sin(suv.x * 1.9 + sin(suv.y * 1.6 + uTime * 0.35) + uTime * 0.22), 6.0);
+        col += vec3(0.45, 0.82, 0.98) * (star * 0.38 + ripple * 0.025) * zenith * uNight * (1.0 - 0.7 * shade);
+        col += vec3(0.03, 0.11, 0.17) * pow(max(y, 0.0), 2.5) * uNight;
+      }
     }
-    col += uWindow * uWin.z * win;
-    col += uSun * (pow(s, uSunShape.x) * uSunShape.y + pow(s, uSunShape.z) * uSunShape.w);
+    col += uWindow * uWin.z * win * mix(1.0, 0.32, uNight);
+    col += uSun * (pow(s, uSunShape.x) * uSunShape.y * mix(1.0, 0.2, uNight) + pow(s, uSunShape.z) * uSunShape.w * mix(1.0, 0.35, uNight));
     col *= 1.0 - 0.22 * shade;
     // The salt front: brighter, faintly warm water, layered like heat haze.
     if (uFrontP.w > 0.0) {
@@ -186,6 +221,8 @@ function domeMaterial() {
   return new THREE.ShaderMaterial({
     uniforms: {
       uTime: clock.uTime,
+      uQuality: envUniforms.uQuality,
+      uNight: envUniforms.uNight,
       uMeniscus: { value: sceneColor(D.meniscus) },
       uSky: { value: sceneColor(D.sky) },
       uHorizon: { value: sceneColor(D.horizon) },
@@ -367,6 +404,7 @@ const particleVertex = /* glsl */ `
 // Shared by every particle fragment shader: disc coordinates (y up) and, for the layers drawn in
 // front of the cells, hiding behind opaque meshes using the scene's depth.
 const particleCommon = /* glsl */ `
+  uniform float uNight;
   varying vec3 vColor;
   varying float vAlpha, vDiam, vSharp, vSeed, vDist, vFlash;
   varying vec2 vSun, vHl;
@@ -400,7 +438,8 @@ const moteFragment = /* glsl */ `
     float rim = smoothstep(0.45, 0.95, r);
     float lit = rim * max(dot(c / max(r, 1e-3), vSun), 0.0);
     vec3 col = mix(vColor, vColor * 1.6 + 0.12, body * lit * 0.8);
-    float a = disc * mix(0.85, 0.42 + 0.43 * rim, body);
+    col = mix(col, col * vec3(0.45, 0.78, 0.92), uNight * 0.72);
+    float a = disc * mix(0.85, 0.42 + 0.43 * rim, body) * mix(1.0, 0.6, uNight);
     gl_FragColor = vec4(col, a * vAlpha * occlusion());
   }
 `;
@@ -436,8 +475,8 @@ const vesicleFragment = /* glsl */ `
     vec3 bubble = mix(vColor, filmCol, smoothstep(0.15, 0.6, L)) + uSunColor * hl * 2.0;
     float bubbleA = disc * (max(0.045, L * 0.62 * (0.3 + 0.7 * lit)) + hl * 0.8);
     float soft = 1.0 - smoothstep(0.25, 1.0, r);
-    vec3 col = mix(vColor, bubble, big);
-    float a = mix(soft * 0.6, bubbleA, big);
+    vec3 col = mix(vColor, bubble, big) * mix(vec3(1.0), vec3(0.32, 0.58, 0.72), uNight);
+    float a = mix(soft * 0.6, bubbleA, big) * mix(1.0, 0.65, uNight);
     gl_FragColor = vec4(col, min(a, 1.0) * vAlpha * occlusion());
   }
 `;
@@ -453,6 +492,7 @@ const glintFragment = /* glsl */ `
     vec3 hue = 0.55 + 0.45 * cos(6.2831853 * (vSeed + rp * 0.07 + vec3(0.0, 0.33, 0.67)));
     // At rest a small tinted spark; at a flash a white core with a coloured halo.
     vec3 col = vColor * (core * mix(hue * 1.3, vec3(1.0), vFlash) + hue * exp(-rp * rp / 9.0) * (0.04 + 0.12 * vFlash));
+    col *= mix(vec3(1.0), vec3(0.16, 0.42, 0.52), uNight);
     float k = vAlpha * occlusion();
     if (k * max(col.r, col.g) < 0.004) discard;
     gl_FragColor = vec4(col * k, 1.0);
@@ -470,8 +510,8 @@ const bokehFragment = /* glsl */ `
     if (disc <= 0.0) discard;
     float rim = smoothstep(0.62, 0.96, r);
     float lit = 0.35 + 0.65 * max(dot(c / max(r, 1e-3), vSun), 0.0);
-    vec3 col = vColor * (1.0 + 0.35 * rim * lit);
-    float a = disc * (0.45 + 0.55 * rim * lit);
+    vec3 col = vColor * (1.0 + 0.35 * rim * lit) * mix(vec3(1.0), vec3(0.28, 0.52, 0.65), uNight);
+    float a = disc * (0.45 + 0.55 * rim * lit) * mix(1.0, 0.45, uNight);
     gl_FragColor = vec4(col, a * vAlpha * occlusion());
   }
 `;
@@ -511,6 +551,7 @@ function particleGeometry({ count, box, size, colors, gain = 1, seed }) {
 function particleMaterial({ kind, box, opacity, front }) {
   const uniforms = {
     uTime: clock.uTime,
+    uNight: envUniforms.uNight,
     uBox: { value: box },
     uFocus: { value: 4 },
     uScale: { value: 700 },
@@ -625,7 +666,7 @@ const shaftFragment = /* glsl */ `
 const _h = new THREE.Vector3();
 
 const SHAFT_GRID = 9; // µm between curtains on the lattice
-const SHAFT_POOL = 40;
+const SHAFT_POOL = 16;
 
 function hash(i, j, k) {
   const s = Math.sin(i * 127.1 + j * 311.7 + k * 74.7) * 43758.5453;
@@ -641,22 +682,22 @@ export class Water {
     this.front = new THREE.Scene();
     this._frontLayers = [];
 
-    this.dome = new THREE.Mesh(new THREE.SphereGeometry(400, 48, 32), domeMaterial());
+    this.dome = new THREE.Mesh(new THREE.SphereGeometry(400, 32, 20), domeMaterial());
     this.dome.renderOrder = -10;
     this.dome.frustumCulled = false;
     scene.add(this.dome);
 
-    // Fine motes around the subject: clear pastel teal, lilac, amber and mint.
+    // Fine motes around the subject: clear pastel teal, lilac, amber and mint (halved counts for lean overdraw).
     const motes = {
-      count: 700, box: 16, size: [0.025, 0.075], seed: 7,
+      count: 350, box: 16, size: [0.025, 0.075], seed: 7,
       colors: [[0x5fb4b8, 5], [0x9d8ed8, 1.6], [0xd9a258, 1.1], [0x62c29e, 1.4]],
     };
     // Outer-membrane vesicles: fewer, larger, clear.
-    const vesicles = { count: 90, box: 24, size: [0.06, 0.2], seed: 11, colors: [[0x9cd8dc, 3], [0xc4b8ec, 1.2], [0xe6cf9c, 0.7]] };
+    const vesicles = { count: 45, box: 24, size: [0.06, 0.2], seed: 11, colors: [[0x9cd8dc, 3], [0xc4b8ec, 1.2], [0xe6cf9c, 0.7]] };
     // Specks right in front of the lens (front only): wide-open bokeh, pale and luminous.
-    const near = { count: 80, box: 7, size: [0.006, 0.018], seed: 31, colors: [[0xe3f7f2, 3], [0xece4ff, 1.5], [0xfff2e0, 1]] };
+    const near = { count: 40, box: 7, size: [0.006, 0.018], seed: 31, colors: [[0xe3f7f2, 3], [0xece4ff, 1.5], [0xfff2e0, 1]] };
     // Glints are pure light: their colour sits far above the water's, so bloom gives them halation.
-    const glints = { count: 450, box: 12, size: [0.02, 0.04], seed: 23, gain: 5, colors: [[0xffffff, 3], [0xfff0d8, 1], [0xe8f6ff, 1]] };
+    const glints = { count: 225, box: 12, size: [0.02, 0.04], seed: 23, gain: 5, colors: [[0xffffff, 3], [0xfff0d8, 1], [0xe8f6ff, 1]] };
     this.layers = [];
     // the warm gold motes take in tear water (scene-linear)
     this.saltCol = { value: new THREE.Color(1.0, 0.78, 0.48) };
@@ -687,7 +728,6 @@ export class Water {
     this.scale = 1; // the world seen from further away: caustics finer, rays wider apart
 
     this.shafts = [];
-    const shaftColor = new THREE.Color(0xfffaf0);
     const quad = new THREE.PlaneGeometry(1, 1);
     for (let i = 0; i < SHAFT_POOL; i++) {
       const m = new THREE.ShaderMaterial({
@@ -698,7 +738,7 @@ export class Water {
           uWidth: { value: 3 },
           uRayX: { value: new THREE.Vector3() },
           uRayW: { value: new THREE.Vector3() },
-          uColor: { value: shaftColor },
+          uColor: envUniforms.uSunColor,
           uFog: { value: ENV.fogDensity * 0.6 },
         },
         vertexShader: shaftVertex,
@@ -722,7 +762,9 @@ export class Water {
     this.setSun(ENV.sunDir);
     this._fwd = new THREE.Vector3();
     this._v = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
-    this._cands = [];
+    // Pre-allocated top-N candidate pool for shafts (zero per-frame allocations).
+    this._cands = Array.from({ length: SHAFT_POOL }, () => ({ i: 0, j: 0, x: 0, z: 0, dist: 0 }));
+    this._candCount = 0;
   }
 
   // The sun's direction (world, toward the sun): the dome's window and disc, the particles' lit
@@ -837,10 +879,10 @@ export class Water {
     return P.w * (ss(x, 0, P.z) - ss(x, P.y - 150, P.y));
   }
 
-  // The drop's light as an environment map, for anything that reflects.
+  // Lightweight environment map helper, kept callable if anything needs PMREM reflections.
   environment(renderer) {
     const envScene = new THREE.Scene();
-    const mesh = new THREE.Mesh(new THREE.SphereGeometry(50, 48, 32), domeMaterial());
+    const mesh = new THREE.Mesh(new THREE.SphereGeometry(50, 24, 16), domeMaterial());
     envScene.add(mesh);
     const pmrem = new THREE.PMREMGenerator(renderer);
     const tex = pmrem.fromScene(envScene, 0.02).texture;
@@ -882,8 +924,12 @@ export class Water {
 
   updateShafts(camera, focus) {
     const k = this.scale;
-    if (this.shaftGain <= 0) {
-      for (const s of this.shafts) s.visible = false;
+    const qual = envUniforms.uQuality.value;
+    const nightFade = Math.max(0, 1 - envUniforms.uNight.value * 1.45);
+    const qualFade = qual < 0.4 ? 0 : THREE.MathUtils.smoothstep(qual, 0.4, 0.55);
+    const effGain = this.shaftGain * nightFade * qualFade;
+    if (effGain <= 0.002) {
+      for (let idx = 0; idx < this.shafts.length; idx++) this.shafts[idx].visible = false;
       return;
     }
     const G = SHAFT_GRID * k;
@@ -891,7 +937,8 @@ export class Water {
     const outer = inner + 15 * k;
     const cp = camera.position;
     const cands = this._cands;
-    cands.length = 0;
+    let count = 0;
+    const cap = this.shafts.length;
     const i0 = Math.floor((cp.x - outer) / G), i1 = Math.ceil((cp.x + outer) / G);
     const j0 = Math.floor((cp.z - outer) / G), j1 = Math.ceil((cp.z + outer) / G);
     for (let i = i0; i <= i1; i++) {
@@ -900,22 +947,39 @@ export class Water {
         const z = (j + 0.15 + 0.7 * hash(i, j, 2)) * G;
         const dist = Math.hypot(x - cp.x, z - cp.z);
         if (dist < inner || dist > outer) continue;
-        cands.push({ i, j, x, z, dist });
+        // Maintain top `cap` closest candidates in-place (zero allocation, no Array.sort).
+        if (count === cap && dist >= cands[cap - 1].dist) continue;
+        const slot = count < cap ? count++ : cap - 1;
+        const entry = cands[slot];
+        let pos = slot;
+        while (pos > 0 && dist < cands[pos - 1].dist) {
+          cands[pos] = cands[pos - 1];
+          pos--;
+        }
+        entry.i = i;
+        entry.j = j;
+        entry.x = x;
+        entry.z = z;
+        entry.dist = dist;
+        cands[pos] = entry;
       }
     }
-    cands.sort((a, b) => a.dist - b.dist);
+    this._candCount = count;
     const [up, toCam, right, normal, along] = this._v;
     up.copy(this._rayUp);
-    for (let k = 0; k < this.shafts.length; k++) {
-      const s = this.shafts[k];
-      const c = cands[k];
-      s.visible = !!c;
-      if (!c) continue;
+    for (let idx = 0; idx < cap; idx++) {
+      const s = this.shafts[idx];
+      if (idx >= count) {
+        s.visible = false;
+        continue;
+      }
+      const c = cands[idx];
+      s.visible = true;
       const { i, j } = c;
       const u = s.material.uniforms;
       const width = (2.5 + 2.0 * hash(i, j, 3)) * k;
       const len = 64 * k;
-      u.uFade.value = this.shaftGain * THREE.MathUtils.smoothstep(c.dist, inner, inner + 3 * k) * (1 - THREE.MathUtils.smoothstep(c.dist, outer - 4 * k, outer));
+      u.uFade.value = effGain * THREE.MathUtils.smoothstep(c.dist, inner, inner + 3 * k) * (1 - THREE.MathUtils.smoothstep(c.dist, outer - 4 * k, outer));
       u.uSeed.value = hash(i, j, 4) * 10;
       u.uWidth.value = width;
       const n = hash(i, j, 5);

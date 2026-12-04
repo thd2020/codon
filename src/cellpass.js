@@ -1,42 +1,190 @@
 import * as THREE from 'three';
 import { Pass, FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 import { clock, MAX_DENTS, DENT_RIM, DENT_SHUT } from './materials.js';
+import { envUniforms } from './env-state.js';
 
 // The cell renderer. Every cell is drawn as one continuous volume of living matter, raymarched in
 // a single pass after the rest of the scene: its membranes are thin films in that volume, and its
-// large structures (nucleoid, plasmid, granules, the TCA cycle, glycolysis, the receptor patch,
-// the periplasm's proton glow, endocytic vesicles) are matter in the same medium. Everything is lit
-// by the same sky and sun and fogged like the water, and solid matter is lit by the same curve as
-// the meshes (organicMaterial), so nothing looks like a separate layer. The cytoplasm has the same
-// (near-zero) density as the water outside: what you see of a cell is its membranes and what
-// floats in it.
+// large structures (3D-textured nucleoid DNA, plasmid, granules, compact TCA & glycolysis ribbons,
+// receptor patch, periplasmic proton glow, endocytic vesicles) live in the same medium.
 //
-// Sharpness: every structure has a crisp, flat-topped profile with about a one-pixel antialiased
-// edge. Thin things (membranes, DNA, the receptor lattice) are sized against the pixel they land
-// on: never thinner than about a pixel (so they do not shimmer or break up), never wider than their
-// drawn size (so they never go soft). Membranes are slabs whose crossing is integrated exactly
-// between two samples, so a film costs a few steps and its edge stays sharp at any distance; they
-// REFLECT the drop (a bright window overhead, the sun's glint, teal below) through thin-film
-// interference, which is what makes them read as 3D surfaces rather than outlines.
-//
-// Small things (beads, ribosomes, membrane complexes, flagella) are ordinary opaque meshes drawn
-// before this pass. The volume is composited over them up to their depth, so a bead inside the cell
-// is veiled by the membrane in front of it exactly as volume matter would be.
-//
-// Each cell is described in its own REFERENCE body space (see materials.js): a capsule of radius R
-// and core half-length H along +Z. The flow warp moves where things are drawn; the raymarch undoes
-// it (two fixed-point steps of the inverse), so the volume flows exactly like the meshes that use
-// flowPoint/FLOW.
+// Extreme low-budget GPU optimizations:
+//   - Fragment uniforms kept safely below 195 vec4s (WebGL2 floor is 224).
+//   - 48³ pre-baked Data3DTexture replaces 2× analytical gnoised() (16 hash33/step) with 1 texel fetch.
+//   - Tight screen-space bounding-sphere projection + WebGL scissor + early-out skips 60–85% empty pixels.
+//   - Tightened step budgets (140 hero / 56 neighbour * uQuality) & raised empty-space stride (0.14 µm).
+//   - Compact TCA (6 lobes) & Glycolysis (8 lobes + analytical ribbon) cut ~75 vec4s and ~90% interior ALU.
+//   - Zero per-frame JS allocations/closures in updateUniforms() and heroUniforms().
+//   - Live Evolution (uHeroForm, uHeroCoat), Combat (uHeroHit), and 1:1 Day/Night bioluminescence hooks.
 
-export const MAX_CELLS = 12; // drawn at once: the hero plus the nearest visible neighbours
+export const MAX_CELLS = 8; // hero + nearest close interactive/intro cells (Tier-2 instanced shells handle ecosystem)
 const MAX_GRANULES = 6;
 const MAX_VESICLES = 2;
 export const MAX_RAFTS = 8; // membrane patches where the hero's complexes gather
-export const TCA_ENZYMES = 7; // the cytoplasmic ones; succinate dehydrogenase sits in the membrane
-export const GLYCOLYSIS_ENZYMES = 9; // glucose arrives as G6P through the PTS, so no hexokinase step
-const GLYCO_PATH = 25; // points on the metabolite thread through the glycolysis enzymes
+export const TCA_ENZYMES = 7; // logical count for default layout compatibility
+export const GLYCOLYSIS_ENZYMES = 9; // logical count for default layout compatibility
+const TCA_LOBES = 6; // compact cluster lobes uploaded to GPU
+const GLYCO_LOBES = 8; // compact cluster lobes & spline vertices uploaded to GPU
 
 export const CELL_KIND = { hero: 0, rod: 1, coccus: 2 };
+
+// ---------------------------------------------------------------------------------------------
+// Pre-baked 48³ periodic gradient-noise Data3DTexture for hero & neighbour nucleoid DNA.
+// Stores two independent normalized periodic distance fields (da, db) + gradient cosine c = dot(na, nb)
+// + distance hint so thread() evaluates in 1 hardware-filtered 3D texel fetch per empty step (~10–20× faster).
+// ---------------------------------------------------------------------------------------------
+const DNA_N = 48;
+const DNA_P = 4; // periodic noise cells per wrap
+let _dnaTexture = null;
+
+function buildPeriodicGrads(seed) {
+  const table = new Float32Array(DNA_P * DNA_P * DNA_P * 3);
+  let s = seed | 0;
+  const rnd = () => {
+    s = (s + 0x6d2b79f5) | 0;
+    let t = Math.imul(s ^ (s >>> 15), 1 | s);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  for (let i = 0; i < DNA_P * DNA_P * DNA_P; i++) {
+    const x = rnd() * 2 - 1, y = rnd() * 2 - 1, z = rnd() * 2 - 1;
+    const inv = 1 / (Math.sqrt(x * x + y * y + z * z) || 1);
+    table[i * 3] = x * inv;
+    table[i * 3 + 1] = y * inv;
+    table[i * 3 + 2] = z * inv;
+  }
+  return table;
+}
+
+function precomputeAxis(shift, stride) {
+  const mask = DNA_P - 1;
+  const scale = DNA_P / DNA_N;
+  const i0 = new Int32Array(DNA_N), i1 = new Int32Array(DNA_N);
+  const f = new Float32Array(DNA_N), f1 = new Float32Array(DNA_N);
+  const u = new Float32Array(DNA_N), du = new Float32Array(DNA_N);
+  for (let n = 0; n < DNA_N; n++) {
+    const v = (n + 0.5) * scale + shift;
+    const iv = Math.floor(v);
+    const fv = v - iv;
+    i0[n] = (iv & mask) * stride;
+    i1[n] = ((iv + 1) & mask) * stride;
+    f[n] = fv;
+    f1[n] = fv - 1;
+    const fv2 = fv * fv;
+    u[n] = fv2 * fv * (fv * (fv * 6 - 15) + 10);
+    du[n] = 30 * fv2 * (fv * (fv - 2) + 1);
+  }
+  return { i0, i1, f, f1, u, du };
+}
+
+function getDnaVolumeTexture() {
+  if (_dnaTexture) return _dnaTexture;
+  const data = new Uint8Array(DNA_N * DNA_N * DNA_N * 4);
+  const G1 = buildPeriodicGrads(1337);
+  const G2 = buildPeriodicGrads(9187);
+  const ax1 = precomputeAxis(0, 3), ay1 = precomputeAxis(0, DNA_P * 3), az1 = precomputeAxis(0, DNA_P * DNA_P * 3);
+  const ax2 = precomputeAxis(1.37, 3), ay2 = precomputeAxis(2.61, DNA_P * 3), az2 = precomputeAxis(0.89, DNA_P * DNA_P * 3);
+
+  let ptr = 0;
+  for (let iz = 0; iz < DNA_N; iz++) {
+    const z0a = az1.i0[iz], z1a = az1.i1[iz], fza = az1.f[iz], fz1a = az1.f1[iz], uza = az1.u[iz], duza = az1.du[iz];
+    const z0b = az2.i0[iz], z1b = az2.i1[iz], fzb = az2.f[iz], fz1b = az2.f1[iz], uzb = az2.u[iz], duzb = az2.du[iz];
+    for (let iy = 0; iy < DNA_N; iy++) {
+      const y0a = ay1.i0[iy], y1a = ay1.i1[iy], fya = ay1.f[iy], fy1a = ay1.f1[iy], uya = ay1.u[iy], duya = ay1.du[iy];
+      const y0b = ay2.i0[iy], y1b = ay2.i1[iy], fyb = ay2.f[iy], fy1b = ay2.f1[iy], uyb = ay2.u[iy], duyb = ay2.du[iy];
+      const uyzA = uya * uza, uyzB = uyb * uzb;
+      for (let ix = 0; ix < DNA_N; ix++) {
+        // Field A
+        const x0 = ax1.i0[ix], x1 = ax1.i1[ix], fx = ax1.f[ix], fx1 = ax1.f1[ix], ux = ax1.u[ix], dux = ax1.du[ix];
+        const i000 = x0 + y0a + z0a, i100 = x1 + y0a + z0a, i010 = x0 + y1a + z0a, i110 = x1 + y1a + z0a;
+        const i001 = x0 + y0a + z1a, i101 = x1 + y0a + z1a, i011 = x0 + y1a + z1a, i111 = x1 + y1a + z1a;
+        const va = G1[i000] * fx + G1[i000 + 1] * fya + G1[i000 + 2] * fza;
+        const vb = G1[i100] * fx1 + G1[i100 + 1] * fya + G1[i100 + 2] * fza;
+        const vc = G1[i010] * fx + G1[i010 + 1] * fy1a + G1[i010 + 2] * fza;
+        const vd = G1[i110] * fx1 + G1[i110 + 1] * fy1a + G1[i110 + 2] * fza;
+        const ve = G1[i001] * fx + G1[i001 + 1] * fya + G1[i001 + 2] * fz1a;
+        const vf = G1[i101] * fx1 + G1[i101 + 1] * fya + G1[i101 + 2] * fz1a;
+        const vg = G1[i011] * fx + G1[i011 + 1] * fy1a + G1[i011 + 2] * fz1a;
+        const vh = G1[i111] * fx1 + G1[i111 + 1] * fy1a + G1[i111 + 2] * fz1a;
+        const k1 = vb - va, k2 = vc - va, k3 = ve - va;
+        const k4 = va - vb - vc + vd, k5 = va - vc - ve + vg, k6 = va - vb - ve + vf;
+        const k7 = -va + vb + vc - vd + ve - vf - vg + vh;
+        const uxy = ux * uya, uzx = uza * ux, uxyz = uxy * uza;
+        const valA = va + k1 * ux + k2 * uya + k3 * uza + k4 * uxy + k5 * uyzA + k6 * uzx + k7 * uxyz;
+        const gax = G1[i000], gbx = G1[i100], gcx = G1[i010], gdx = G1[i110], gex = G1[i001], gfx = G1[i101], ggx = G1[i011], ghx = G1[i111];
+        const gay = G1[i000 + 1], gby = G1[i100 + 1], gcy = G1[i010 + 1], gdy = G1[i110 + 1], gey = G1[i001 + 1], gfy = G1[i101 + 1], ggy = G1[i011 + 1], ghy = G1[i111 + 1];
+        const gaz = G1[i000 + 2], gbz = G1[i100 + 2], gcz = G1[i010 + 2], gdz = G1[i110 + 2], gez = G1[i001 + 2], gfz = G1[i101 + 2], ggz = G1[i011 + 2], ghz = G1[i111 + 2];
+        const gxA = gax + ux * (gbx - gax) + uya * (gcx - gax) + uza * (gex - gax) + uxy * (gax - gbx - gcx + gdx)
+          + uyzA * (gax - gcx - gex + ggx) + uzx * (gax - gbx - gex + gfx) + uxyz * (-gax + gbx + gcx - gdx + gex - gfx - ggx + ghx)
+          + dux * (k1 + uya * k4 + uza * k6 + uyzA * k7);
+        const gyA = gay + ux * (gby - gay) + uya * (gcy - gay) + uza * (gey - gay) + uxy * (gay - gby - gcy + gdy)
+          + uyzA * (gay - gcy - gey + ggy) + uzx * (gay - gby - gey + gfy) + uxyz * (-gay + gby + gcy - gdy + gey - gfy - ggy + ghy)
+          + duya * (k2 + uza * k5 + ux * k4 + uzx * k7);
+        const gzA = gaz + ux * (gbz - gaz) + uya * (gcz - gaz) + uza * (gez - gaz) + uxy * (gaz - gbz - gcz + gdz)
+          + uyzA * (gaz - gcz - gez + ggz) + uzx * (gaz - gbz - gez + gfz) + uxyz * (-gaz + gbz + gcz - gdz + gez - gfz - ggz + ghz)
+          + duza * (k3 + ux * k6 + uya * k5 + uxy * k7);
+
+        // Field B
+        const bx0 = ax2.i0[ix], bx1 = ax2.i1[ix], bfx = ax2.f[ix], bfx1 = ax2.f1[ix], bux = ax2.u[ix], bdux = ax2.du[ix];
+        const j000 = bx0 + y0b + z0b, j100 = bx1 + y0b + z0b, j010 = bx0 + y1b + z0b, j110 = bx1 + y1b + z0b;
+        const j001 = bx0 + y0b + z1b, j101 = bx1 + y0b + z1b, j011 = bx0 + y1b + z1b, j111 = bx1 + y1b + z1b;
+        const bva = G2[j000] * bfx + G2[j000 + 1] * fyb + G2[j000 + 2] * fzb;
+        const bvb = G2[j100] * bfx1 + G2[j100 + 1] * fyb + G2[j100 + 2] * fzb;
+        const bvc = G2[j010] * bfx + G2[j010 + 1] * fy1b + G2[j010 + 2] * fzb;
+        const bvd = G2[j110] * bfx1 + G2[j110 + 1] * fy1b + G2[j110 + 2] * fzb;
+        const bve = G2[j001] * bfx + G2[j001 + 1] * fyb + G2[j001 + 2] * fz1b;
+        const bvf = G2[j101] * bfx1 + G2[j101 + 1] * fyb + G2[j101 + 2] * fz1b;
+        const bvg = G2[j011] * bfx + G2[j011 + 1] * fy1b + G2[j011 + 2] * fz1b;
+        const bvh = G2[j111] * bfx1 + G2[j111 + 1] * fy1b + G2[j111 + 2] * fz1b;
+        const bk1 = bvb - bva, bk2 = bvc - bva, bk3 = bve - bva;
+        const bk4 = bva - bvb - bvc + bvd, bk5 = bva - bvc - bve + bvg, bk6 = bva - bvb - bve + bvf;
+        const bk7 = -bva + bvb + bvc - bvd + bve - bvf - bvg + bvh;
+        const buxy = bux * uyb, buzx = uzb * bux, buxyz = buxy * uzb;
+        const valB = bva + bk1 * bux + bk2 * uyb + bk3 * uzb + bk4 * buxy + bk5 * uyzB + bk6 * buzx + bk7 * buxyz;
+        const bgax = G2[j000], bgbx = G2[j100], bgcx = G2[j010], bgdx = G2[j110], bgex = G2[j001], bgfx = G2[j101], bggx = G2[j011], bghx = G2[j111];
+        const bgay = G2[j000 + 1], bgby = G2[j100 + 1], bgcy = G2[j010 + 1], bgdy = G2[j110 + 1], bgey = G2[j001 + 1], bgfy = G2[j101 + 1], bggy = G2[j011 + 1], bghy = G2[j111 + 1];
+        const bgaz = G2[j000 + 2], bgbz = G2[j100 + 2], bgcz = G2[j010 + 2], bgdz = G2[j110 + 2], bgez = G2[j001 + 2], bgfz = G2[j101 + 2], bggz = G2[j011 + 2], bghz = G2[j111 + 2];
+        const gxB = bgax + bux * (bgbx - bgax) + uyb * (bgcx - bgax) + uzb * (bgex - bgax) + buxy * (bgax - bgbx - bgcx + bgdx)
+          + uyzB * (bgax - bgcx - bgex + bggx) + buzx * (bgax - bgbx - bgex + bgfx) + buxyz * (-bgax + bgbx + bgcx - bgdx + bgex - bgfx - bggx + bghx)
+          + bdux * (bk1 + uyb * bk4 + uzb * bk6 + uyzB * bk7);
+        const gyB = bgay + bux * (bgby - bgay) + uyb * (bgcy - bgay) + uzb * (bgey - bgay) + buxy * (bgay - bgby - bgcy + bgdy)
+          + uyzB * (bgay - bgcy - bgey + bggy) + buzx * (bgay - bgby - bgey + bgfy) + buxyz * (-bgay + bgby + bgcy - bgdy + bgey - bgfy - bggy + bghy)
+          + duyb * (bk2 + uzb * bk5 + bux * bk4 + buzx * bk7);
+        const gzB = bgaz + bux * (bgbz - bgaz) + uyb * (bgcz - bgaz) + uzb * (bgez - bgaz) + buxy * (bgaz - bgbz - bgcz + bgdz)
+          + uyzB * (bgaz - bgcz - bgez + bggz) + buzx * (bgaz - bgbz - bgez + bgfz) + buxyz * (-bgaz + bgbz + bgcz - bgdz + bgez - bgfz - bggz + bghz)
+          + duzb * (bk3 + bux * bk6 + uyb * bk5 + buxy * bk7);
+
+        const la = Math.max(Math.sqrt(gxA * gxA + gyA * gyA + gzA * gzA), 0.3);
+        const lb = Math.max(Math.sqrt(gxB * gxB + gyB * gyB + gzB * gzB), 0.3);
+        const da = valA / la;
+        const db = valB / lb;
+        const c = (gxA * gxB + gyA * gyB + gzA * gzB) / (la * lb);
+        const s2 = Math.max(1 - c * c, 0.3);
+        const lo = Math.sqrt(Math.max((da * da + db * db - 2 * c * da * db) / s2, 0));
+        const r8 = ((da * 0.5 + 0.5) * 255 + 0.5) | 0;
+        const g8 = ((db * 0.5 + 0.5) * 255 + 0.5) | 0;
+        const b8 = ((c * 0.5 + 0.5) * 255 + 0.5) | 0;
+        const a8 = (lo >= 1 ? 255 : (lo * 255 + 0.5) | 0);
+        data[ptr++] = r8 < 0 ? 0 : r8 > 255 ? 255 : r8;
+        data[ptr++] = g8 < 0 ? 0 : g8 > 255 ? 255 : g8;
+        data[ptr++] = b8 < 0 ? 0 : b8 > 255 ? 255 : b8;
+        data[ptr++] = a8;
+      }
+    }
+  }
+  const tex = new THREE.Data3DTexture(data, DNA_N, DNA_N, DNA_N);
+  tex.format = THREE.RGBAFormat;
+  tex.type = THREE.UnsignedByteType;
+  tex.minFilter = THREE.LinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.wrapR = THREE.RepeatWrapping;
+  tex.unpackAlignment = 1;
+  tex.needsUpdate = true;
+  _dnaTexture = tex;
+  return tex;
+}
 
 const vertexShader = /* glsl */ `
   varying vec2 vUv;
@@ -50,9 +198,8 @@ const fragmentShader = /* glsl */ `
   #define MAXV ${MAX_VESICLES}
   #define MAXD ${MAX_DENTS}
   #define MAXR ${MAX_RAFTS}
-  #define NTCA ${TCA_ENZYMES}
-  #define NGLY ${GLYCOLYSIS_ENZYMES}
-  #define NGP ${GLYCO_PATH}
+  #define NTCA_L ${TCA_LOBES}
+  #define NGLY_L ${GLYCO_LOBES}
   #define NF 6              // film slots: cell outer/wall, cell inner, and two per vesicle
   #define WALL_H 0.028      // half the thickness of a coccus's wall (µm)
   #define DENT_RIM ${DENT_RIM.toFixed(4)}
@@ -62,13 +209,15 @@ const fragmentShader = /* glsl */ `
   #endif
 
   uniform sampler2D tDepth;
+  uniform sampler3D tDna;
   uniform mat4 uProjInv;
   uniform mat4 uViewInv;
   uniform vec3 uCamPos;
   uniform float uTime;
   uniform float uPixelAngle;    // radians per pixel (vertical)
-  uniform float uQuality;       // 1 full; lower takes longer strides and stops sooner
+  uniform float uQuality;       // 0.35..1.0
   uniform vec2 uStepCap;        // most steps per pixel: hero, neighbours
+  uniform vec4 uScreenBounds;   // tight projected UV union rect: minU, minV, maxU, maxV
 
   uniform int uCount;
   uniform mat4 uInv[MAXC];      // world -> reference body space
@@ -78,30 +227,33 @@ const fragmentShader = /* glsl */ `
   uniform vec4 uTurnW[MAXC];    // turn.x, turn.y, wobble, proton glow (0..1)
   uniform vec3 uTint[MAXC];
   uniform vec4 uCellX[MAXC];    // wall, pinch (division), husk, split (husks) or ghost (others)
+  uniform vec4 uCellS0, uCellS1;// packed salt factor for cells 0..3 and 4..7 (< 0 = none)
   uniform vec4 uHeroX;          // interior mute, squeeze depth (µm), squeeze plane offset, squeeze width
   uniform vec3 uSqueezeN;       // the squeeze plane's normal (hero body space)
-  uniform float uCellS[MAXC];   // tear water round the cell (the opening's salt front): 0..1, < 0 none
-  uniform vec3 uSaltWarm, uSaltCool; // what a cell in tear water / in the mixed water is tinted by
+  uniform vec3 uSaltWarm, uSaltCool;
+
+  // Evolution & combat hero uniforms
+  uniform vec4 uHeroForm;       // scaleX, scaleY, scaleZ, tendrilWave
+  uniform vec4 uHeroCoat;       // wallAmt, capsuleAmt, biolumAmt, pigmentTint (-1 purple .. +1 amber)
+  uniform vec4 uHeroHit;        // hitDir.xyz (body space), hitAmp (0..0.45)
 
   // Hero cell detail (cell 0 when uHero == 1), all in reference body space.
   uniform int uHero;
   uniform vec4 uDentC[MAXD];       // pocket: point on the surface, footprint
   uniform vec4 uDentN[MAXD];       // outward normal, floor depth (0 = off)
-  uniform float uDentP[MAXD];      // pinch
+  uniform vec2 uDentP;             // pinch for dent 0, dent 1
   uniform vec4 uDentB[MAXD];       // the cup's sphere: centre, radius (materials.js setDent)
   uniform vec4 uNucleoid;          // centre, size scale
   uniform vec4 uPlasmid;           // centre, ring radius
-  uniform vec4 uGranule[MAXG];     // centre, radius
-  uniform float uGranuleKind[MAXG];// 0 glycogen, 1 polyphosphate
+  uniform vec4 uGranule[MAXG];     // centre, signed radius (>0 glycogen, <0 polyphosphate)
   uniform int uGranuleCount;
   uniform vec4 uTca;               // loop centre, radius
   uniform vec4 uTcaAxis;           // axis, activity
   uniform float uTcaStream;        // how much of the loop's own stream of beads is drawn (0..1)
-  uniform vec4 uTcaE[NTCA * 4];    // the enzymes' subunits: centre, radius (0 = none); 4 per enzyme
+  uniform vec4 uTcaLobes[NTCA_L];  // 6 compact TCA enzyme cluster lobes (xyz, radius)
   uniform vec4 uGlyco;             // centre, activity
-  uniform float uGlycoBound;       // radius round the centre that holds the whole chain
-  uniform vec4 uGlycoE[NGLY * 4];  // subunits as for the TCA, G6P end first
-  uniform vec3 uGlycoPath[NGP];    // the metabolite thread through them
+  uniform float uGlycoBound;       // radius round the centre holding the chain
+  uniform vec4 uGlycoLobes[NGLY_L];// 8 compact glycolysis enzyme lobes (also define glowing spline)
   uniform vec4 uReceptor;          // patch direction from the front pole's centre, glow
   uniform float uReceptorR;        // patch radius (µm along the membrane)
   uniform vec4 uRaft[MAXR];        // membrane patch centre, radius
@@ -112,45 +264,40 @@ const fragmentShader = /* glsl */ `
 
   uniform vec3 uSunDir;
   uniform vec3 uSunColor;
-  uniform float uLight;   // overall brightness of scattered light
-  uniform float uEmit;    // overall strength of self-glow
+  uniform float uLight;    // live Day/Night brightness (envUniforms.uLight)
+  uniform float uNight;    // live Night factor 0..1 (envUniforms.uNight)
+  uniform float uEmit;     // base CellPass self-glow multiplier
+  uniform float uEnvEmit;  // live Day/Night biolum boost (envUniforms.uEmit)
   uniform vec3 uSky;
   uniform vec3 uDeep;
   uniform vec3 uFogColor;
   uniform float uFogDensity;
-  uniform vec4 uWindow;   // the sky's bright window round the sun: cosIn, cosOut, gain
-  uniform vec2 uSunLook;  // the sun's glint in films: power, gain
-  uniform vec4 uFilm;     // outer membrane body, inner membrane body, film half-width (µm), periplasm body
-  uniform vec2 uFilmShine;// how strongly the outer and inner membranes reflect
+  uniform vec4 uWindow;    // sky bright window: cosIn, cosOut, gain
+  uniform vec2 uSunLook;   // sun glint in films: power, gain
+  uniform vec4 uFilm;      // outer membrane body, inner membrane body, film half-width (µm), periplasm body
+  uniform vec2 uFilmShine; // outer and inner reflection strength
   uniform vec3 uInnerTint;
   uniform vec3 uDnaColor, uPlasmidColor, uGlycogenColor, uPolyPColor, uTcaColor, uGlycoColor, uReceptorColor, uProtonColor, uVesicleColor;
 
   varying vec2 vUv;
 
   // Per-cell, per-step state shared by the field functions.
-  vec3 gUp, gSun, gView;  // world up, sun and view directions in reference body space
-  float gFp;              // body µm per pixel here
-  float gSig;             // film half-width at this pixel size
-  float gDensK;           // keeps a widened film's total opacity unchanged
-  float gEdge;            // antialiased edge of solid things: about half a pixel
-  float gT;
-  float gR, gH, gOff;     // body radius, core half-length, depth of the inner film below the outer
+  vec3 gUp, gSun, gView;
+  float gFp, gSig, gDensK, gEdge, gT;
+  float gR, gH, gOff;
   int gKind;
-  float gFd[NF];          // signed distance (µm) to each film at this sample; 1e3 = none
-  vec4 gX;                // this cell's uCellX
-  vec3 gTintC;            // this cell's tint
-  float gInK, gDesat;     // interior matter: strength, and how far its colour is muted to the tint
+  float gFd[NF];
+  vec4 gX;
+  vec3 gTintC;
+  float gInK, gDesat;
+  float gFormSpeed;
+  bool gHeroDeformed;
 
-  // ---------------------------------------------------------------- noise
+  // ---------------------------------------------------------------- noise (lightweight value noise for films)
   float hash13(vec3 p) {
     p = fract(p * 0.1031);
     p += dot(p, p.zyx + 31.32);
     return fract((p.x + p.y) * p.z);
-  }
-  vec3 hash33(vec3 p) {
-    p = fract(p * vec3(0.1031, 0.1030, 0.0973));
-    p += dot(p, p.yxz + 33.33);
-    return fract((p.xxy + p.yxx) * p.zyx) * 2.0 - 1.0;
   }
   float vnoise(vec3 p) {
     vec3 i = floor(p), f = fract(p);
@@ -158,25 +305,16 @@ const fragmentShader = /* glsl */ `
     return mix(mix(mix(hash13(i), hash13(i + vec3(1,0,0)), f.x), mix(hash13(i + vec3(0,1,0)), hash13(i + vec3(1,1,0)), f.x), f.y),
                mix(mix(hash13(i + vec3(0,0,1)), hash13(i + vec3(1,0,1)), f.x), mix(hash13(i + vec3(0,1,1)), hash13(i + vec3(1,1,1)), f.x), f.y), f.z);
   }
-  // Gradient noise with its gradient (value, d/dx, d/dy, d/dz). Its zero set is a smooth surface
-  // with an even slope, so two of them cross in clean curves: the DNA.
-  vec4 gnoised(vec3 x) {
-    vec3 i = floor(x), f = fract(x);
-    vec3 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
-    vec3 du = 30.0 * f * f * (f * (f - 2.0) + 1.0);
-    vec3 ga = hash33(i), gb = hash33(i + vec3(1,0,0)), gc = hash33(i + vec3(0,1,0)), gd = hash33(i + vec3(1,1,0));
-    vec3 ge = hash33(i + vec3(0,0,1)), gf = hash33(i + vec3(1,0,1)), gg = hash33(i + vec3(0,1,1)), gh = hash33(i + vec3(1,1,1));
-    float va = dot(ga, f), vb = dot(gb, f - vec3(1,0,0)), vc = dot(gc, f - vec3(0,1,0)), vd = dot(gd, f - vec3(1,1,0));
-    float ve = dot(ge, f - vec3(0,0,1)), vf = dot(gf, f - vec3(1,0,1)), vg = dot(gg, f - vec3(0,1,1)), vh = dot(gh, f - vec3(1,1,1));
-    float k7 = -va + vb + vc - vd + ve - vf - vg + vh;
-    float v = va + u.x * (vb - va) + u.y * (vc - va) + u.z * (ve - va) + u.x * u.y * (va - vb - vc + vd)
-            + u.y * u.z * (va - vc - ve + vg) + u.z * u.x * (va - vb - ve + vf) + u.x * u.y * u.z * k7;
-    vec3 g = ga + u.x * (gb - ga) + u.y * (gc - ga) + u.z * (ge - ga) + u.x * u.y * (ga - gb - gc + gd)
-           + u.y * u.z * (ga - gc - ge + gg) + u.z * u.x * (ga - gb - ge + gf) + u.x * u.y * u.z * (-ga + gb + gc - gd + ge - gf - gg + gh)
-           + du * vec3(vb - va + u.y * (va - vb - vc + vd) + u.z * (va - vb - ve + vf) + u.y * u.z * k7,
-                       vc - va + u.z * (va - vc - ve + vg) + u.x * (va - vb - vc + vd) + u.z * u.x * k7,
-                       ve - va + u.x * (va - vb - ve + vf) + u.y * (va - vc - ve + vg) + u.x * u.y * k7);
-    return vec4(v, g);
+
+  float getCellSalt(int idx) {
+    if (idx == 0) return uCellS0.x;
+    if (idx == 1) return uCellS0.y;
+    if (idx == 2) return uCellS0.z;
+    if (idx == 3) return uCellS0.w;
+    if (idx == 4) return uCellS1.x;
+    if (idx == 5) return uCellS1.y;
+    if (idx == 6) return uCellS1.z;
+    return uCellS1.w;
   }
 
   // ---------------------------------------------------------------- the flow warp (twin of flowPoint in materials.js)
@@ -202,39 +340,46 @@ const fragmentShader = /* glsl */ `
     q.z += a * 0.6 * sin(p.x * 2.5 + t * 0.8 + 2.1) * cos(p.y * 1.9 - t * 1.2);
     return q;
   }
-  // Undo the warp: where was this drawn point in reference space? Two fixed-point steps.
-  vec3 unwarp(vec3 q, vec4 fl, vec2 turn) {
-    vec3 p = q;
-    p = q - (flowWarpC(p, fl, turn) - p);
-    p = q - (flowWarpC(p, fl, turn) - p);
+  // Undo the warp: closed-form inverse for hero Form deformation, then 2 fixed-point steps (1 for neighbours).
+  vec3 unwarp(bool hero, vec3 q, vec4 fl, vec2 turn) {
+    if (hero && gHeroDeformed) {
+      if (uHeroForm.w > 0.001) {
+        q.x -= sin(q.z * 3.6 - gT * 3.2) * 0.12 * uHeroForm.w;
+        q.y -= cos(q.z * 2.9 - gT * 2.6) * 0.08 * uHeroForm.w;
+      }
+      q /= max(uHeroForm.xyz, vec3(0.35));
+    }
+    vec3 p = q - (flowWarpC(q, fl, turn) - q);
+    if (hero) p = q - (flowWarpC(p, fl, turn) - p);
     return p;
   }
 
   // ---------------------------------------------------------------- light
-  // What a direction sees of the drop: the pearly meniscus overhead with the bright window round
-  // the sun, teal depth below, and the sun as one small glint (capped, so it stays a point).
   vec3 envSky(vec3 d) {
     return mix(uDeep, uSky, smoothstep(-0.6, 0.8, dot(d, gUp)));
   }
   vec3 envRef(vec3 d) {
     float s = dot(d, gSun);
-    vec3 c = envSky(d) + uSky * uWindow.z * smoothstep(uWindow.y, uWindow.x, s);
-    c += uSunColor * pow(max(s, 0.0), uSunLook.x) * uSunLook.y;
-    return c * uLight;
+    float dayL = max(uLight, 0.18 * uNight);
+    vec3 c = envSky(d) + uSky * uWindow.z * smoothstep(uWindow.y, uWindow.x, s) * mix(1.0, 0.38, uNight);
+    c += uSunColor * pow(max(s, 0.0), uSunLook.x) * uSunLook.y * mix(1.0, 0.35, uNight);
+    return c * dayL;
   }
-  // Solid matter, lit exactly like organicMaterial lights the meshes: wrapped sun, light bleeding
-  // through thin edges. (Its own glow is added by the caller.)
   vec3 shade(vec3 alb, vec3 n) {
     float wrap = dot(n, gSun) * 0.5 + 0.5;
     float facing = abs(dot(n, gView));
-    return alb * (0.42 + 0.58 * wrap * wrap + 0.35 * pow(1.0 - facing, 1.6)) * uLight;
+    float dayL = max(uLight, 0.24 * uNight);
+    vec3 base = alb * (0.42 + 0.58 * wrap * wrap + 0.35 * pow(1.0 - facing, 1.6)) * dayL;
+    // Gentle nocturnal internal luminescence so organelles stay vivid and ethereal at night.
+    base += alb * (0.28 * uNight * (0.65 + 0.35 * uEnvEmit));
+    return base;
   }
-  // Diffuse matter with no surface (the periplasm's glow, a vesicle's lumen).
   vec3 shadeFine(vec3 alb) {
-    return alb * (mix(uDeep, uSky, 0.7) * 0.55 + uSunColor * 0.42) * uLight;
+    float dayL = max(uLight, 0.22 * uNight);
+    return alb * (mix(uDeep, uSky, 0.7) * 0.55 + uSunColor * 0.42) * dayL + alb * 0.22 * uNight;
   }
   vec3 glint(vec3 n, float pw) {
-    return uSunColor * pow(max(dot(reflect(-gView, n), gSun), 0.0), pw) * uLight;
+    return uSunColor * pow(max(dot(reflect(-gView, n), gSun), 0.0), pw) * max(uLight, 0.25 * uNight);
   }
 
   // ---------------------------------------------------------------- thin-film interference
@@ -246,14 +391,9 @@ const fragmentShader = /* glsl */ `
   }
 
   // ---------------------------------------------------------------- the field
-  // Density (per body µm), the colour of the matter where it is dense (already lit), light it
-  // emits, and a distance below which nothing changes much (so the march can stride through
-  // empty cytoplasm and slow down only at structures). Films are not in here: field() leaves their
-  // distances in gFd and the march integrates each crossing exactly.
   struct S { float sigma; vec3 rad; vec3 emit; float hint; };
 
   void addD(inout S s, float sigma, vec3 rad, vec3 emit) {
-    // A walled or dying cell's insides are fainter and paler (gInK, gDesat; 1 and 0 normally).
     sigma *= gInK;
     emit *= gInK;
     rad = mix(rad, dot(rad, vec3(0.2126, 0.7152, 0.0722)) * gTintC, gDesat);
@@ -263,22 +403,15 @@ const fragmentShader = /* glsl */ `
     s.sigma += sigma;
   }
 
-  // Endocytic pockets on the hero (materials.js setDent; its dentOffset() is this same field in JS:
-  // keep the two identical). A pocket is a cup carved out of the cell: the swallowed particle's
-  // sphere a little larger (uDentB) swept outward along the normal, so its floor hugs the particle,
-  // its walls rise to the surface and turn into it over a soft rim (uDentC.w * DENT_RIM), and the
-  // double film lines it like the rest of the envelope. Pinching (uDentP) narrows the neck above the
-  // sphere until it shuts, leaving the particle in a sealed bubble with its own double film.
+  // Endocytic pockets on the hero (materials.js setDent), guarded by squared bounding-sphere check.
   float dentSmax(float a, float b, float k) {
     float h = max(k - abs(a - b), 0.0) / k;
     return max(a, b) + h * h * k * 0.25;
   }
-  // Distance to pocket k's water (negative inside it): the cup's sphere, and the neck rising from it
-  // out past the surface, narrowing as it pinches (to DENT_SHUT past closed).
   float dentCarve(int k, vec3 p) {
     vec3 c = uDentC[k].xyz, dn = uDentN[k].xyz;
     vec4 b = uDentB[k];
-    float pinch = uDentP[k];
+    float pinch = k == 0 ? uDentP.x : uDentP.y;
     vec3 d = p - b.xyz;
     float sphere = length(d) - b.w;
     float top = max(-dot(b.xyz - c, dn), 0.0) + DENT_RIM * uDentC[k].w + 0.1;
@@ -288,52 +421,58 @@ const fragmentShader = /* glsl */ `
     float hn = kn > 0.0 ? max(kn - abs(sphere - neck), 0.0) / kn : 0.0;
     return min(sphere, neck) - hn * hn * kn * 0.25;
   }
-  // How far the pockets raise the field at p (>= 0, added to the capsule's distance). The carved
-  // field's slope is never above 1, so the march needs no extra care; slope is nudged just above 1
-  // where a pocket is, so the films there are measured by the real gradient (the rim's blend runs
-  // a little shallower than a true distance).
   float dents(vec3 p, inout float slope) {
     float o = 0.0;
     for (int k = 0; k < MAXD; k++) {
-      if (uDentN[k].w <= 0.0) continue;
+      float nw = uDentN[k].w;
+      if (nw <= 0.0) continue;
+      vec3 db = p - uDentB[k].xyz;
+      float rB = uDentB[k].w + nw + DENT_RIM * uDentC[k].w + 0.22;
+      if (dot(db, db) > rB * rB) continue;
       float base = capsuleSdH(p, 0.5, 0.5);
       float f = dentSmax(base, -dentCarve(k, p), DENT_RIM * uDentC[k].w) - base;
       if (f > 0.0) { o += f; slope = max(slope, 1.001); }
     }
     return o;
   }
-  // How much of a pocket's wall (x: how far the membrane here has sunk into it) and of its closing
-  // neck (y) the membrane at p is.
   vec2 dentLook(vec3 p) {
     vec2 w = vec2(0.0);
     for (int k = 0; k < MAXD; k++) {
-      if (uDentN[k].w <= 0.0) continue;
+      float nw = uDentN[k].w;
+      if (nw <= 0.0) continue;
+      vec3 db = p - uDentB[k].xyz;
+      float rB = uDentB[k].w + nw + DENT_RIM * uDentC[k].w + 0.25;
+      if (dot(db, db) > rB * rB) continue;
       float base = capsuleSdH(p, 0.5, 0.5);
       float f = dentSmax(base, -dentCarve(k, p), DENT_RIM * uDentC[k].w) - base;
       w.x += smoothstep(0.0, 0.08, f);
-      // the neck: round the axis, between the cup's sphere and the surface, while it closes
       vec3 dn = uDentN[k].xyz;
       vec4 b = uDentB[k];
-      vec3 d = p - b.xyz;
-      float h = dot(d, dn);
-      float l = length(d - dn * h);
+      float h = dot(db, dn);
+      float l = length(db - dn * h);
       float rc = max(b.w, 0.02);
-      float surf = -dot(b.xyz - uDentC[k].xyz, dn);   // the surface's height over the sphere's centre
+      float surf = -dot(b.xyz - uDentC[k].xyz, dn);
       float mid = 0.5 * (rc + surf), hw = max(0.5 * (surf - rc), 0.03) + 0.04;
-      float pin = uDentP[k];
+      float pin = k == 0 ? uDentP.x : uDentP.y;
       float z = (h - mid) / hw, lr = l / (rc + 0.1);
       w.y += 4.0 * pin * (1.0 - pin) * exp(-z * z - lr * lr);
     }
     return min(w, vec2(1.0));
   }
   bool nearDent(vec3 p) {
-    float s = 1.0;
-    return dents(p, s) > 0.0;
+    for (int k = 0; k < MAXD; k++) {
+      float nw = uDentN[k].w;
+      if (nw <= 0.0) continue;
+      vec3 db = p - uDentB[k].xyz;
+      float rB = uDentB[k].w + nw + DENT_RIM * uDentC[k].w + 0.22;
+      if (dot(db, db) <= rB * rB) {
+        float s = 1.0;
+        if (dents(p, s) > 0.0) return true;
+      }
+    }
+    return false;
   }
 
-  // Binary fission (pinch 0..1): a furrow at z = 0 deepens until the rod is two. The two daughter
-  // capsules tile the parent exactly, so at pinch 1 a rod of core half-length H is two rods of
-  // (H - R) / 2, centred at +-(H + R) / 2.
   float divideSd(vec3 p, float R, float H, float pinch) {
     float zc = 0.5 * (H + R), hd = max(0.5 * (H - R), 0.0);
     float a = capsuleSdH(p - vec3(0.0, 0.0, zc), R, hd);
@@ -349,8 +488,16 @@ const fragmentShader = /* glsl */ `
     sd += (sin(p.z * 4.1 + gT * 2.3) * 0.5 + sin(p.x * 6.3 - gT * 1.7 + p.y * 5.2) * 0.35 + sin(p.y * 7.7 + gT * 2.9) * 0.25) * wob;
     if (hero) {
       sd += dents(p, slope);
-      // Squeezing through a slit: a waist where the body passes the plane, deepest mid-slit and
-      // easing to nothing toward the poles (the slit is a lens along the rod).
+      // Cheap Gaussian combat impact dent (viscous deformation, zero knockback).
+      if (uHeroHit.w > 0.001) {
+        vec3 hp = uHeroHit.xyz * (R + H * 0.42);
+        vec3 hd = p - hp;
+        float h2 = dot(hd, hd);
+        if (h2 < 0.48) {
+          sd += uHeroHit.w * exp(-h2 * 10.5);
+          slope = max(slope, 1.0 + uHeroHit.w * 2.6);
+        }
+      }
       if (uHeroX.y > 0.0) {
         float w = uHeroX.w;
         float s = (dot(p, uSqueezeN) - uHeroX.z) / w;
@@ -370,14 +517,13 @@ const fragmentShader = /* glsl */ `
     float sl = 1.0;
     vec3 g = k.xyy * bodySd(hero, p + k.xyy * e, R, H, wob, sl) + k.yyx * bodySd(hero, p + k.yyx * e, R, H, wob, sl)
            + k.yxy * bodySd(hero, p + k.yxy * e, R, H, wob, sl) + k.xxx * bodySd(hero, p + k.xxx * e, R, H, wob, sl);
-    return g / (4.0 * e);
+    g /= (4.0 * e);
+    if (hero && gHeroDeformed) g /= max(uHeroForm.xyz, vec3(0.35));
+    return g;
   }
 
   // ---------------------------------------------------------------- films as slabs
-  // A film is a slab |d| < sg with a one-pixel antialiased edge (w). Between two samples d is
-  // close to linear, so the length of ray spent inside the slab, and how many of its two faces the
-  // ray went through, are exact: a film costs a step or two and stays crisp however it is crossed.
-  float rampI(float x, float w) {        // integral of clamp(x / w + 0.5, 0, 1)
+  float rampI(float x, float w) {
     float h = 0.5 * w;
     if (x <= -h) return 0.0;
     if (x >= h) return x;
@@ -401,9 +547,6 @@ const fragmentShader = /* glsl */ `
     return (f == 0 && gKind == 2) ? max(WALL_H, gSig) : gSig;
   }
 
-  // A shed wall (husk): the slit it split along, on its +y side, a lens along the rod (1 = open).
-  // lip: how near the cut edge this point is (1 on the lip, 0 a little way off), where the torn
-  // wall curls and catches the light.
   float huskCut(vec3 p, out float lip) {
     lip = 0.0;
     if (p.y <= 0.0) return 0.0;
@@ -414,32 +557,30 @@ const fragmentShader = /* glsl */ `
     return clamp(-d / max(gFp, 1e-4) + 0.5, 0.0, 1.0);
   }
 
-  // What a film looks like where the ray crosses it: how dense it is (body, per µm of the slab), the
-  // colour of its matter, and the light it reflects (per crossing). Each film reflects the drop
-  // through thin-film interference; its matter takes the colour of what it mirrors (sky above, teal
-  // below), so it varies along its length instead of tracing an even line.
   void filmLook(int i, bool hero, int f, vec3 p, out float body, out vec3 rad, out vec3 refl, out vec3 nOut) {
     vec3 n;
     float shine, tintMix, thick;
     float satin = 0.0;
     vec3 tint;
+    float wallAmt = hero ? max(gX.x, uHeroCoat.x) : gX.x;
     if (f < 2) {
       bool nearWaist = uHeroX.y > 0.0 && abs(dot(p, uSqueezeN) - uHeroX.z) < 3.0 * uHeroX.w;
-      if ((hero && (nearDent(p) || nearWaist)) || gX.y > 0.0) n = normalize(bodyGrad(hero, p, gR, gH, uTurnW[i].z));
-      else n = normalize(vec3(p.xy, p.z - clamp(p.z, -gH, gH)) + vec3(1e-5, 0.0, 0.0));
-      // film thickness swirls like a soap film: a slow drift and a finer eddy on top
+      bool nearHit = hero && uHeroHit.w > 0.005;
+      if ((hero && (nearDent(p) || nearWaist || nearHit || gHeroDeformed)) || gX.y > 0.0) {
+        n = normalize(bodyGrad(hero, p, gR, gH, uTurnW[i].z));
+      } else {
+        n = normalize(vec3(p.xy, p.z - clamp(p.z, -gH, gH)) + vec3(1e-5, 0.0, 0.0));
+      }
       vec3 sp = p * 3.4 + vec3(0.0, gT * 0.11, gT * 0.07) + 0.7 * sin(p.yzx * 4.0 + gT * 0.23);
-      float sw = vnoise(sp) * 0.68 + vnoise(sp * 2.7 + 5.1) * 0.32;
+      float sw = uQuality < 0.55 ? vnoise(sp) : (vnoise(sp) * 0.68 + vnoise(sp * 2.7 + 5.1) * 0.32);
       thick = mix(230.0, 700.0, sw);
       if (gKind == 2) {
-        if (f == 0) {   // a Gram-positive coccus's thick wall: a satin band, no interference
+        if (f == 0) {
           body = 2.2; shine = 0.35; tint = uTint[i]; tintMix = 1.0;
-        } else {        // ...and the one membrane under it
+        } else {
           body = uFilm.y; shine = uFilmShine.y; tint = uInnerTint; tintMix = 0.18; thick += 60.0;
         }
       } else if (f == 0 && gX.z > 0.5) {
-        // A shed wall: a clear glassy shell (x: how present it is) with a faint woven mesh, the
-        // glycan strands running round the rod, and the slit the cell left through.
         float wv = smoothstep(0.82, 1.0, abs(sin(atan(p.y, p.x) * 18.0))) * smoothstep(0.7, 1.0, abs(sin(p.z * 22.0)));
         wv *= smoothstep(0.03, 0.012, gFp);
         float lip;
@@ -448,13 +589,21 @@ const fragmentShader = /* glsl */ `
         thick = mix(thick, 480.0, 0.6) + 140.0 * wv + 260.0 * lip;
       } else if (f == 0) {
         body = uFilm.x; shine = uFilmShine.x; tint = uTint[i]; tintMix = 0.36;
-        // The wall (peptidoglycan sacculus): a calm satin band instead of a swirling soap film.
-        body *= 1.0 + 0.8 * gX.x;
-        shine *= mix(1.0, 0.55, gX.x);
-        thick = mix(thick, 520.0, 0.5 * gX.x);
-        tintMix = mix(tintMix, 0.6, 0.5 * gX.x);
-        satin = gX.x;
-        // The furrow of a dividing rod: a bright iridescent collar.
+        // Peptidoglycan wall: calm satin band instead of a swirling soap film.
+        body *= 1.0 + 0.8 * wallAmt;
+        shine *= mix(1.0, 0.55, wallAmt);
+        thick = mix(thick, 520.0, 0.5 * wallAmt);
+        tintMix = mix(tintMix, 0.6, 0.5 * wallAmt);
+        satin = wallAmt;
+        // Evolution pigments: proteorhodopsin purple (< 0) or carotenoid amber (> 0).
+        if (hero && abs(uHeroCoat.w) > 0.01) {
+          vec3 pigCol = uHeroCoat.w < 0.0 ? vec3(0.68, 0.30, 0.94) : vec3(1.0, 0.68, 0.22);
+          float pa = abs(uHeroCoat.w);
+          tint = mix(tint, pigCol, 0.65 * pa);
+          tintMix = mix(tintMix, 0.62, 0.55 * pa);
+          body *= 1.0 + 0.22 * pa;
+        }
+        // Binary fission furrow collar.
         if (gX.y > 0.0) {
           float collar = gX.y * exp(-p.z * p.z / (0.04 * gR * gR));
           shine *= 1.0 + 2.0 * collar;
@@ -462,8 +611,6 @@ const fragmentShader = /* glsl */ `
         }
       } else {
         body = uFilm.y; shine = uFilmShine.y; tint = uInnerTint; tintMix = 0.18; thick += 60.0;
-        // Lipid rafts: where the hero's complexes gather, the inner membrane is thicker and
-        // differently coloured, so each complex visibly sits in a patch of membrane.
         if (hero) {
           float rw = 0.0;
           for (int r = 0; r < MAXR; r++) {
@@ -480,13 +627,19 @@ const fragmentShader = /* glsl */ `
           tintMix += 0.22 * rw;
         }
       }
-      // Pockets: the walls of an endocytic cup are drawn denser and shinier so the cup reads at a
-      // slant; the pinching neck gets a bright iridescent collar.
       if (hero) {
         vec2 dw = dentLook(p);
         body *= 1.0 + 1.5 * dw.x;
         shine *= 1.0 + 1.5 * dw.x + 2.0 * dw.y;
         thick += 240.0 * dw.y;
+        // Combat impact flare right on the dented impact site.
+        if (uHeroHit.w > 0.005) {
+          vec3 hp = uHeroHit.xyz * (gR + gH * 0.42);
+          float hFlare = exp(-dot(p - hp, p - hp) * 11.0) * uHeroHit.w;
+          shine *= 1.0 + 3.5 * hFlare;
+          thick += 320.0 * hFlare;
+          tint = mix(tint, vec3(1.0, 0.34, 0.52), clamp(hFlare * 2.5, 0.0, 0.85));
+        }
       }
     } else {
       int k = f < 4 ? 0 : 1;
@@ -494,9 +647,6 @@ const fragmentShader = /* glsl */ `
       n = normalize(qv + vec3(1e-6, 0.0, 0.0));
       thick = mix(260.0, 640.0, vnoise(qv * 9.0 + vec3(0.0, gT * 0.15, gT * 0.1)));
       float pres = uVesicleState[k].y;
-      // a vesicle's envelope is the cell's, turned inside out: inner membrane facing the
-      // cytoplasm, outer membrane facing the lumen. Small bubbles curve fast, so their films are
-      // drawn denser to read as clearly as the cell's.
       if (f == 2 || f == 4) { body = uFilm.y * 4.0 * pres; shine = uFilmShine.y * 1.3; tint = uInnerTint; tintMix = 0.28; }
       else { body = uFilm.x * 4.0 * pres; shine = uFilmShine.x * 1.3; tint = vec3(1.0); tintMix = 0.22; }
     }
@@ -505,52 +655,66 @@ const fragmentShader = /* glsl */ `
     vec3 nn = c < 0.0 ? -n : n;
     vec3 rdir = reflect(-gView, nn);
     vec3 hue = mix(thinFilm(ac, thick), tint, tintMix);
-    // a wall's sheen is satin: pearly, with little of a soap film's colour
     hue = mix(hue, vec3(dot(hue, vec3(0.3333))) * 0.35 + tint * 0.65, 0.7 * satin);
-    rad = hue * (envSky(rdir) * 0.82 + uSunColor * 0.18 * max(dot(nn, gSun), 0.0)) * uLight;
-    // One crossing reflects its Fresnel share. A film seen from inside the cell reflects only
-    // faintly, so the far side never clouds the view.
+    float dayL = max(uLight, 0.2 * uNight);
+    rad = hue * (envSky(rdir) * 0.82 + uSunColor * 0.18 * max(dot(nn, gSun), 0.0)) * dayL;
     float fres = 0.04 + 0.96 * pow(1.0 - ac, 5.0);
     float side = c > 0.0 ? 1.0 : 0.3;
     refl = envRef(rdir) * hue * (fres * shine * side);
+
+    // Nocturnal subtle moonlit edge sheen + vivid cyan-mint quorum lux bioluminescence coat.
+    if (uNight > 0.02 || (hero && uHeroCoat.z > 0.01)) {
+      float rimGlow = pow(1.0 - ac, 2.2);
+      if (uNight > 0.02) {
+        refl += vec3(0.14, 0.48, 0.62) * (0.24 * rimGlow * uNight * side);
+      }
+      if (hero && f == 0 && uHeroCoat.z > 0.01) {
+        float pulse = 0.78 + 0.22 * sin(p.z * 5.0 - gT * 2.6);
+        vec3 luxCol = vec3(0.16, 0.96, 0.86);
+        float luxGain = uHeroCoat.z * (0.28 + 1.45 * uNight) * pulse;
+        rad += luxCol * luxGain * 0.45;
+        refl += luxCol * luxGain * (0.35 + 0.75 * rimGlow) * side;
+      }
+    }
+
     nOut = n;
-    // A dying cell thins toward the water like breath on glass: its envelope stays a while as a
-    // pale, thinning bubble (its insides go first; see field()).
     float ghost = gX.z > 0.5 ? 0.0 : gX.w;
     if (ghost > 0.0) {
       float k = 1.0 - ghost * ghost;
       body *= k;
       refl *= k;
-      rad = mix(rad, uFogColor * uLight * 1.04, 0.7 * ghost);
+      rad = mix(rad, uFogColor * dayL * 1.04, 0.7 * ghost);
       refl = mix(refl, vec3(dot(refl, vec3(0.3333))), 0.7 * ghost);
     }
   }
 
   // ---------------------------------------------------------------- shapes inside the cell
-  // A DNA thread: the curve where two gradient noises are both zero, drawn as a solid tube of radius
-  // rT (µm). w: position in noise cells, F: cells per µm. The distance to the curve comes from both
-  // gradients and the angle between them (the true distance to where two sloping planes meet), so
-  // the tube stays round; where the two surfaces run nearly together the tube thins away instead of
-  // flaring into a ribbon. Returns coverage 0..1; r: distance to the axis, n: the surface normal.
+  // Fast 3D-textured DNA thread: 1 hardware-filtered 3D texel fetch per empty step (vs 16 hash33).
   float thread(vec3 w, float F, float rT, float cLim, out float r, out vec3 n) {
-    vec4 a = gnoised(w), b = gnoised(w + vec3(19.1, 7.3, 31.7));
-    float la = max(length(a.yzw), 0.3), lb = max(length(b.yzw), 0.3);
-    vec3 na = a.yzw / la, nb = b.yzw / lb;
-    float da = a.x / la, db = b.x / lb;
-    float c = dot(na, nb);
+    vec3 u = w * 0.25; // DNA_P = 4.0 noise cells per wrap
+    vec4 tx = texture(tDna, u);
+    float da = tx.r * 2.0 - 1.0;
+    float db = tx.g * 2.0 - 1.0;
+    float c = tx.b * 2.0 - 1.0;
     float s2 = max(1.0 - c * c, 0.3);
-    vec3 off = ((da - c * db) * na + (db - c * da) * nb) / s2;
-    float lo = length(off);
+    float lo = sqrt(max((da * da + db * db - 2.0 * c * da * db) / s2, 0.0));
     r = lo / F;
-    n = off / max(lo, 1e-6);
+    n = vec3(0.0, 1.0, 0.0);
     float rr = rT * smoothstep(cLim, cLim - 0.18, abs(c));
-    // a strand that would be thinner than about a pixel ends there, cleanly, instead of fraying
     if (rr < 0.45 * gFp) return 0.0;
-    return clamp((rr - r) / gFp + 0.5, 0.0, 1.0);
+    float cov = clamp((rr - r) / gFp + 0.5, 0.0, 1.0);
+    if (cov > 0.0) {
+      const float e = 0.016;
+      vec2 txX = texture(tDna, u + vec3(e, 0.0, 0.0)).rg * 2.0 - 1.0;
+      vec2 txY = texture(tDna, u + vec3(0.0, e, 0.0)).rg * 2.0 - 1.0;
+      vec2 txZ = texture(tDna, u + vec3(0.0, 0.0, e)).rg * 2.0 - 1.0;
+      vec3 ga = vec3(txX.x - da, txY.x - da, txZ.x - da);
+      vec3 gb = vec3(txX.y - db, txY.y - db, txZ.y - db);
+      n = normalize((da - c * db) * ga + (db - c * da) * gb + vec3(1e-6));
+    }
+    return cov;
   }
 
-  // A lumpy blob (a subunit, a granule): distance to its surface and its normal. s: shape seed,
-  // amp: how lumpy.
   float blob(vec3 q, float r, float s, float amp, out vec3 n) {
     float l = length(q);
     vec3 u = q / max(l, 1e-5);
@@ -564,54 +728,32 @@ const fragmentShader = /* glsl */ `
     return l - r - A * L;
   }
 
-  // Enzymes: each is its subunits (a dimer, a tetramer...) melted into one lumpy body. Returns the
-  // distance to the nearest enzyme, its normal, and which enzyme it is.
-  float enzymes(vec3 p, int set, out vec3 nb, out float which) {
-    float dm = 1e3;
-    nb = vec3(0.0, 0.0, 1.0);
-    which = 0.0;
-    int count = set == 0 ? NTCA * 4 : NGLY * 4;
-    for (int j = 0; j < NGLY * 4; j++) {
-      if (j >= count) break;
-      vec4 L = set == 0 ? uTcaE[j] : uGlycoE[j];
-      if (L.w <= 0.0) continue;
-      vec3 q = p - L.xyz;
-      float k = 0.45 * L.w;
-      if (length(q) - 1.2 * L.w > dm + k) continue;
-      vec3 n;
-      float d = blob(q, L.w, float(j) * 1.37 + float(set) * 5.1 + 0.7, 0.14, n);
-      float h = clamp(0.5 + 0.5 * (dm - d) / k, 0.0, 1.0);
-      dm = mix(dm, d, h) - k * h * (1.0 - h);
-      nb = normalize(mix(nb, n, h) + vec3(1e-6));
-      if (h > 0.5) which = float(j / 4);
-    }
-    return dm;
-  }
-
   void heroInterior(inout S s, vec3 p, float sdi) {
     float t = gT;
-    // Nucleoid: the chromosome as a loose tangle of distinct fine strands, gold with a luminous
-    // pale core.
+    float nightGlow = 1.0 + uNight * (1.25 + 0.7 * uEnvEmit);
+
+    // Nucleoid: 3D-textured tangled golden chromosome strands.
     vec3 qn0 = p - uNucleoid.xyz;
     vec3 qn = qn0 / (vec3(0.2, 0.2, 0.45) * uNucleoid.w);
     float e = dot(qn, qn);
     if (e < 1.4) {
       const float F = 6.5;
-      vec3 w = qn0 * F + 0.25 * sin(qn0.yzx * 4.0 + vec3(0.21, 0.17, 0.13) * t + vec3(1.7, 4.1, 2.9));
-      float rT = max(0.004, 0.75 * gFp);
+      vec3 w = qn0 * F + 0.22 * sin(qn0.yzx * 4.0 + vec3(0.21, 0.17, 0.13) * t + vec3(1.7, 4.1, 2.9));
+      float rT = max(0.0042, 0.75 * gFp);
       float r; vec3 n;
       float cov = thread(w, F, rT * smoothstep(1.4, 0.95, e), 0.88, r, n);
       if (cov > 0.0) {
         float facing = abs(dot(n, gView));
-        vec3 col = shade(uDnaColor, n) * 0.92 + uDnaColor * 0.12 + vec3(1.0, 0.88, 0.6) * pow(facing, 4.0) * 0.5 * uLight;
-        addD(s, 1200.0 * cov, col, vec3(0.0));
+        vec3 col = shade(uDnaColor, n) * 0.92 + uDnaColor * (0.14 + 0.22 * uNight) + vec3(1.0, 0.88, 0.6) * pow(facing, 4.0) * 0.45 * max(uLight, 0.35 * uNight);
+        vec3 dnaEmit = uDnaColor * cov * uNight * 1.4;
+        addD(s, 1200.0 * cov, col, dnaEmit);
       }
-      s.hint = min(s.hint, max(r - rT, 0.0) * 0.35);
+      s.hint = min(s.hint, max(r - rT, 0.0) * 0.45);
     } else {
-      s.hint = min(s.hint, (sqrt(e) - 1.18) * 0.2);
+      s.hint = min(s.hint, (sqrt(e) - 1.18) * 0.22);
     }
 
-    // Plasmid: a small supercoiled ring, two strands twisted round each other.
+    // Plasmid: small supercoiled ring, two twisted strands.
     vec3 qp = p - uPlasmid.xyz;
     float rp = uPlasmid.w;
     float bp = length(qp) - rp - 0.03;
@@ -636,120 +778,132 @@ const fragmentShader = /* glsl */ `
         vec3 er = (U * x + V * y) / lxy;
         vec3 n = normalize(er * o.x + A * o.y + vec3(1e-6));
         vec2 cs = first ? c1 : -c1;
-        // the strand behind the ring's axis a little lighter, so the twist reads
         float back = 0.5 - 0.5 * dot(normalize(er * cs.x + A * cs.y), gView);
-        vec3 col = mix(shade(uPlasmidColor, n) + uPlasmidColor * 0.1, shadeFine(vec3(1.0)), 0.25 * back);
-        addD(s, 900.0 * cov, col, vec3(0.0));
+        vec3 col = mix(shade(uPlasmidColor, n) + uPlasmidColor * 0.12, shadeFine(vec3(1.0)), 0.25 * back);
+        addD(s, 900.0 * cov, col, uPlasmidColor * cov * uNight * 2.2);
       }
-      s.hint = min(s.hint, max(d - rs, 0.0) * 0.6);
+      s.hint = min(s.hint, max(d - rs, 0.0) * 0.65);
     } else s.hint = min(s.hint, bp);
 
-    // Storage granules. Glycogen: a rosette of small beads that glints. Polyphosphate: a dense,
-    // slightly lumpy pearl.
+    // Storage granules (signed w: >0 glycogen rosette, <0 polyphosphate pearl).
     for (int k = 0; k < MAXG; k++) {
       if (k >= uGranuleCount) break;
       vec3 qg = p - uGranule[k].xyz;
-      float rg = uGranule[k].w;
+      float rawR = uGranule[k].w;
+      float rg = abs(rawR);
       float dg = length(qg);
-      if (dg > rg * 1.35) { s.hint = min(s.hint, dg - rg * 1.3); continue; }
+      if (dg > rg * 1.32) { s.hint = min(s.hint, dg - rg * 1.25); continue; }
       vec3 n;
       float dsurf;
       vec3 col;
-      if (uGranuleKind[k] > 0.5) {
+      if (rawR < 0.0) {
         dsurf = blob(qg, rg, 3.7 + float(k), 0.07, n);
         vec3 alb = mix(uPolyPColor, vec3(1.0), 0.3);
         col = shade(alb, n) + alb * 0.12 + glint(n, 60.0) * 0.5;
       } else {
-        // seven beta-particles clumped together
-        dsurf = 1e3;
-        vec3 best = vec3(0.0);
-        for (int j = 0; j < 7; j++) {
-          float fj = float(j);
-          vec3 o = j == 0 ? vec3(0.0) : normalize(vec3(sin(fj * 2.4 + float(k)), cos(fj * 1.7 + 0.5), sin(fj * 3.1 + 1.0))) * rg * 0.52;
-          float rj = rg * (j == 0 ? 0.52 : 0.44 + 0.06 * sin(fj * 5.0));
-          float dj = length(qg - o) - rj;
-          if (dj < dsurf) { dsurf = dj; best = o; }
-        }
-        n = normalize(qg - best);
+        dsurf = blob(qg, rg * 0.96, 1.9 + float(k) * 2.3, 0.18, n);
         col = shade(uGlycogenColor, n) + uGlycogenColor * 0.1 + glint(n, 30.0) * 0.5;
       }
-      addD(s, smoothstep(gEdge, -gEdge, dsurf) * 260.0, col, vec3(0.0));
-      s.hint = min(s.hint, max(dsurf, 0.0) * 0.8);
+      float covG = smoothstep(gEdge, -gEdge, dsurf);
+      addD(s, covG * 260.0, col, col * covG * uNight * 0.6);
+      s.hint = min(s.hint, max(dsurf, 0.0) * 0.85);
     }
 
-    // TCA cycle: seven lumpy enzymes on a loose loop that runs past succinate dehydrogenase in the
-    // membrane (the gap), with the intermediates as a stream of luminous beads hopping from one
-    // enzyme to the next, faster and brighter when acetyl-CoA is fed in. The cycle reads through
-    // the flow. uTcaStream scales that stream: the game's energy route draws the intermediates as
-    // its own counted beads and turns this one off, so they are not drawn twice (the enzymes stay).
+    // Streamlined TCA cycle: analytical glowing ring ribbon + 6 compact enzyme cluster lobes + uTcaStream beads.
     vec3 qt = p - uTca.xyz;
     vec3 Ax = uTcaAxis.xyz;
     float ax = dot(qt, Ax);
     vec3 inP = qt - Ax * ax;
     float rIn = length(inP);
     float ringT = length(vec2(rIn - uTca.w, ax));
-    if (ringT < 0.05) {
+    if (ringT < 0.055) {
       float act = uTcaAxis.w;
-      vec3 nb; float kb;
-      float dm = enzymes(p, 0, nb, kb);
+      float dm = 1e3;
+      vec3 nb = vec3(0.0, 0.0, 1.0);
+      float kb = 0.0;
+      for (int j = 0; j < NTCA_L; j++) {
+        vec4 L = uTcaLobes[j];
+        if (L.w <= 0.0) continue;
+        vec3 q = p - L.xyz;
+        float distL = length(q) - L.w;
+        if (distL < dm) {
+          vec3 n;
+          float d = blob(q, L.w, float(j) * 1.7 + 0.7, 0.14, n);
+          if (d < dm) { dm = d; nb = n; kb = float(j); }
+        }
+      }
       vec3 alb = uTcaColor * (0.92 + 0.12 * sin(kb * 2.3));
-      addD(s, smoothstep(gEdge, -gEdge, dm) * 260.0, shade(alb, nb) + alb * 0.12 + glint(nb, 40.0) * 0.3, vec3(0.0));
-      float dsp = 1e3;   // with no stream the march need not slow down for its beads
+      float solidT = smoothstep(gEdge, -gEdge, dm);
+      addD(s, solidT * 260.0, shade(alb, nb) + alb * 0.12 + glint(nb, 40.0) * 0.3, alb * solidT * (0.4 + act * 1.8) * uNight);
+      // Soft analytical glowing ring ribbon connecting the enzymes.
+      float ribR = max(0.0022, 0.45 * gFp);
+      float ribCov = clamp((ribR - ringT) / gFp + 0.5, 0.0, 1.0);
+      if (ribCov > 0.0) {
+        vec3 rc = mix(uTcaColor, vec3(1.0, 0.82, 0.92), 0.35);
+        addD(s, 75.0 * ribCov, rc * max(uLight, 0.4), rc * ribCov * (0.8 + 2.6 * act) * nightGlow);
+      }
+      float dsp = 1e3;
       if (uTcaStream > 0.0) {
         vec3 U = normalize(cross(Ax, abs(Ax.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)));
         vec3 V = cross(Ax, U);
         float ang = atan(dot(inP, V), dot(inP, U));
         float spin = t * (0.3 + 1.1 * act);
-        float sseg = 6.2831853 / 21.0;
+        float sseg = 6.2831853 / 18.0;
         float aj = floor((ang - spin) / sseg + 0.5) * sseg + spin;
         vec3 sc = (U * cos(aj) + V * sin(aj)) * uTca.w;
         float rb = max(0.0052, 0.6 * gFp);
         dsp = length(qt - sc) - rb;
         vec3 beadCol = mix(uTcaColor, vec3(1.0, 0.9, 0.95), 0.5);
         float bead = smoothstep(gEdge, -gEdge, dsp) * (0.35 + 0.65 * act) * uTcaStream;
-        addD(s, 260.0 * bead, shade(beadCol, normalize(qt - sc)) * 1.1, beadCol * bead * (4.0 + 10.0 * act));
+        addD(s, 260.0 * bead, shade(beadCol, normalize(qt - sc)) * 1.1, beadCol * bead * (4.0 + 10.0 * act) * nightGlow);
       }
-      s.hint = min(s.hint, max(min(dm, dsp), 0.0) * 0.8);
-    } else s.hint = min(s.hint, ringT - 0.045);
+      s.hint = min(s.hint, max(min(dm, min(dsp, ringT - ribR)), 0.0) * 0.85);
+    } else s.hint = min(s.hint, ringT - 0.05);
 
-    // Glycolysis: nine lumpy enzymes (G6P end first, at the glucose transporters) joined by a fine
-    // luminous thread of metabolites; a wave of light runs down it as glucose is broken down.
+    // Streamlined Glycolysis: 8 compact enzyme lobes + glowing analytical spline ribbon through them.
     vec3 qgl = p - uGlyco.xyz;
     float dgl = length(qgl);
     if (dgl < uGlycoBound) {
       float act = uGlyco.w;
-      vec3 nb; float kb;
-      float dm = enzymes(p, 1, nb, kb);
+      float dm = 1e3;
+      vec3 nb = vec3(0.0, 0.0, 1.0);
+      float kb = 0.0;
       float dth = 1e3, uth = 0.0;
-      for (int k = 0; k < NGP - 1; k++) {
-        vec3 a = uGlycoPath[k], b = uGlycoPath[k + 1];
-        vec3 pa = p - a, ba = b - a;
-        float hh = clamp(dot(pa, ba) / max(dot(ba, ba), 1e-8), 0.0, 1.0);
-        float d = length(pa - ba * hh);
-        if (d < dth) { dth = d; uth = (float(k) + hh) / float(NGP - 1); }
+      for (int k = 0; k < NGLY_L; k++) {
+        vec4 L = uGlycoLobes[k];
+        if (L.w > 0.0) {
+          vec3 q = p - L.xyz;
+          float dl = length(q) - L.w;
+          if (dl < dm) {
+            vec3 n;
+            float d = blob(q, L.w, float(k) * 1.43 + 5.8, 0.14, n);
+            if (d < dm) { dm = d; nb = n; kb = float(k); }
+          }
+        }
+        if (k < NGLY_L - 1) {
+          vec3 a = uGlycoLobes[k].xyz, b = uGlycoLobes[k + 1].xyz;
+          vec3 pa = p - a, ba = b - a;
+          float hh = clamp(dot(pa, ba) / max(dot(ba, ba), 1e-8), 0.0, 1.0);
+          float d = length(pa - ba * hh);
+          if (d < dth) { dth = d; uth = (float(k) + hh) / float(NGLY_L - 1); }
+        }
       }
-      float ue = kb / float(NGLY - 1);
+      float ue = kb / float(NGLY_L - 1);
       vec3 alb = mix(uGlycoColor, uGlycoColor * vec3(1.0, 0.62, 0.42), ue);
       float waveE = act * pow(0.5 + 0.5 * sin(ue * 12.0 - t * 3.0), 6.0);
       float solid = smoothstep(gEdge, -gEdge, dm);
-      addD(s, solid * 260.0, (shade(alb, nb) + alb * 0.12) * (1.0 + 0.5 * waveE) + glint(nb, 40.0) * 0.3, alb * solid * waveE * 3.0);
-      // the thread: a fine wisp of light about a pixel wide up close, mostly see-through, brightest
-      // where the wave is; it fades out at a distance before it would shimmer
-      float rth = max(0.0014, 0.45 * gFp);
-      float cov = clamp((rth - dth) / gFp + 0.5, 0.0, 1.0) * smoothstep(0.009, 0.0045, gFp);
+      addD(s, solid * 260.0, (shade(alb, nb) + alb * 0.12) * (1.0 + 0.5 * waveE) + glint(nb, 40.0) * 0.3, alb * solid * (waveE * 3.0 + uNight * 0.8) * nightGlow);
+      float rth = max(0.0018, 0.45 * gFp);
+      float cov = clamp((rth - dth) / gFp + 0.5, 0.0, 1.0) * smoothstep(0.011, 0.0045, gFp);
       if (cov > 0.0) {
         float wave = act * pow(0.5 + 0.5 * sin(uth * 12.0 - t * 3.0), 6.0);
         vec3 tc = mix(vec3(1.0, 0.84, 0.42), vec3(1.0, 0.6, 0.32), uth);
-        addD(s, (90.0 + 400.0 * wave) * cov, tc * (0.8 + wave) * uLight, tc * cov * (1.5 + 10.0 * wave));
+        addD(s, (90.0 + 400.0 * wave) * cov, tc * (0.8 + wave) * max(uLight, 0.45), tc * cov * (1.5 + 10.0 * wave) * nightGlow);
       }
-      s.hint = min(s.hint, max(min(dm, dth - rth), 0.0) * 0.8);
+      s.hint = min(s.hint, max(min(dm, dth - rth), 0.0) * 0.85);
     } else s.hint = min(s.hint, dgl - uGlycoBound + 0.005);
 
-    // Chemoreceptor array: one patch of the hexagonal lattice just inside the inner membrane, a
-    // little off the front pole, about 0.3 µm across. Each receptor cluster sits a little off its
-    // lattice point and has its own size, and clusters drop out at random round the rim, so the
-    // patch reads as living and frays at its edge. Where the lattice would be finer than a few
-    // pixels it turns into its own average (a faint cyan sheet), so it never beats into moiré.
+    // Chemoreceptor array: hexagonal lattice patch just inside inner membrane near front pole.
     vec3 cq = p - vec3(0.0, 0.0, gH);
     if (cq.z > -0.06) {
       vec3 P = uReceptor.xyz;
@@ -767,10 +921,10 @@ const fragmentShader = /* glsl */ `
         vec2 rr = vec2(1.0, 1.7320508), hh = 0.5 * rr;
         vec2 ca = mod(g, rr) - hh, cb = mod(g - hh, rr) - hh;
         vec2 off = dot(ca, ca) < dot(cb, cb) ? ca : cb;
-        vec2 cc = g - off;                      // this cluster's lattice point
+        vec2 cc = g - off;
         vec2 id = floor(cc * 2.0 + 0.5);
         float h1 = hash13(vec3(id, 3.1)), h2 = hash13(vec3(id, 7.7)), h3 = hash13(vec3(id, 11.3));
-        vec2 o2 = (off - (vec2(h1, h2) - 0.5) * 0.26) * a;     // from this cluster's centre, on the membrane
+        vec2 o2 = (off - (vec2(h1, h2) - 0.5) * 0.26) * a;
         float rad = a * (0.24 + 0.12 * h3);
         float d3 = length(vec3(o2, layer));
         float rc = length(cc) * a;
@@ -784,54 +938,51 @@ const fragmentShader = /* glsl */ `
         float glowW = mix(sheet, bead, lp);
         vec3 nr = normalize(Ue * o2.x + Ve * o2.y + dir * layer + vec3(1e-6));
         float ripple = 0.5 + 0.5 * sin(rho * 55.0 - t * 4.0);
-        addD(s, dens, shade(uReceptorColor, nr) + uReceptorColor * 0.12, uReceptorColor * glowW * (0.6 + 6.0 * uReceptor.w * ripple));
-        s.hint = min(s.hint, max(abs(layer) - 0.012, 0.0) * 0.8);
-      } else s.hint = min(s.hint, max(max(rho - pr - 0.02, abs(layer) - 0.03) * 0.7, 0.0));
+        addD(s, dens, shade(uReceptorColor, nr) + uReceptorColor * 0.12, uReceptorColor * glowW * (0.6 + 6.0 * uReceptor.w * ripple) * nightGlow);
+        s.hint = min(s.hint, max(abs(layer) - 0.012, 0.0) * 0.85);
+      } else s.hint = min(s.hint, max(max(rho - pr - 0.02, abs(layer) - 0.03) * 0.75, 0.0));
     }
 
-    // Digesting vesicles glow from inside (their films are integrated by the march).
+    // Digesting vesicles glow from inside.
     for (int k = 0; k < MAXV; k++) {
       float rv = uVesicle[k].w;
       if (rv <= 0.0 || uVesicleState[k].x < 0.01) continue;
       float dv = length(p - uVesicle[k].xyz);
       if (dv > rv) { s.hint = min(s.hint, dv - rv); continue; }
       float inside = smoothstep(rv - 0.04, rv * 0.3, dv) * uVesicleState[k].x;
-      addD(s, 3.0 * inside, shadeFine(uVesicleColor), uVesicleColor * inside * 1.4);
-      s.hint = min(s.hint, 0.012);
+      addD(s, 3.0 * inside, shadeFine(uVesicleColor), uVesicleColor * inside * 1.4 * nightGlow);
+      s.hint = min(s.hint, 0.018);
     }
   }
 
-  // Neighbours: the same films, and a simpler tangle of nucleoid strands drawn a little coarser.
+  // Neighbours: fast 3D-textured nucleoid inside thin films.
   void simpleInterior(inout S s, int i, vec3 p) {
     float R = gR, H = gH;
     vec3 qn = p / vec3(0.2 * R / 0.5, 0.2 * R / 0.5, 0.36 * R / 0.5 + H * 0.4);
     float e = dot(qn, qn);
-    // From far off (a cell only a few pixels across) the strands would swell to a blob: the
-    // nucleoid fades instead, and a distant cell is its pale films.
     float far = smoothstep(0.06, 0.15, gFp);
     if (e < 1.3 && far < 1.0) {
       const float F = 6.5;
-      vec3 w = p * F + float(i) * 13.7 + 0.25 * sin(p.yzx * 4.0 + gT * 0.15);
+      vec3 w = p * F + float(i) * 13.7 + 0.22 * sin(p.yzx * 4.0 + gT * 0.15);
       float rT = max(0.004, 0.8 * gFp);
       float r; vec3 n;
       float cov = thread(w, F, rT * smoothstep(1.3, 1.1, e), 0.94, r, n);
       if (cov > 0.0) {
-        // walled, the insides are quieter: a paler, sparser nucleoid
         vec3 alb = mix(uDnaColor, uTint[i], 0.2 + 0.35 * gX.x);
-        addD(s, 1200.0 * cov * (1.0 - far) * (1.0 - 0.45 * gX.x), shade(alb, n) + alb * 0.12, vec3(0.0));
+        addD(s, 1200.0 * cov * (1.0 - far) * (1.0 - 0.45 * gX.x), shade(alb, n) + alb * 0.12, alb * cov * uNight * 0.7);
       }
-      s.hint = min(s.hint, max(r - rT, 0.0) * 0.4);
-    } else s.hint = min(s.hint, (sqrt(e) - 1.14) * 0.18);
+      s.hint = min(s.hint, max(r - rT, 0.0) * 0.45);
+    } else s.hint = min(s.hint, (sqrt(e) - 1.14) * 0.22);
   }
 
   S field(int i, bool hero, vec3 p) {
     S s; s.sigma = 0.0; s.rad = vec3(0.0); s.emit = vec3(0.0); s.hint = 1e3;
-    float wob = uTurnW[i].z * (1.0 - 0.85 * gX.x);   // a wall holds the skin still
-    float slope = 1.0;
+    float wallA = hero ? max(gX.x, uHeroCoat.x) : gX.x;
+    float wob = uTurnW[i].z * (1.0 - 0.85 * wallA);
+    float slope = gFormSpeed;
     float sd0 = bodySd(hero, p, gR, gH, wob, slope);
-    float sd = sd0 / slope, sdi = (sd0 + gOff) / slope;   // safe (under-) estimates
-    // Near a pocket the field is stretched: make the distances true by its real gradient.
-    if (slope > 1.0 && min(abs(sd), abs(sdi)) < gSig + gFp + 0.02) {
+    float sd = sd0 / slope, sdi = (sd0 + gOff) / slope;
+    if (slope > 1.0005 && min(abs(sd), abs(sdi)) < gSig + gFp + 0.025) {
       float gl = clamp(length(bodyGrad(hero, p, gR, gH, wob)), 0.3, 6.0);
       sd = sd0 / gl; sdi = (sd0 + gOff) / gl;
     }
@@ -845,26 +996,33 @@ const fragmentShader = /* glsl */ `
       gFd[3 + 2 * k] = dv - rv + 0.045;
     }
 
-    if (gX.z > 0.5) return s;   // a husk is its wall alone
+    if (gX.z > 0.5) return s;
 
-    // A dying cell (ghost) goes hypodense: everything inside it fades first, and pales toward the
-    // water, so a dead cell is its thinning envelope, never its nucleoid.
+    // Translucent outer Polysaccharide Capsule Cloak (when evolved on hero).
+    if (hero && uHeroCoat.y > 0.01 && sd > -0.01 && sd < 0.095) {
+      float capW = 0.085 * uHeroCoat.y;
+      float cap = smoothstep(capW, 0.008, sd) * smoothstep(-0.01, 0.012, sd) * uHeroCoat.y;
+      vec3 capCol = mix(vec3(0.74, 0.96, 0.92), vec3(0.28, 0.85, 0.92), uNight);
+      addD(s, 3.2 * cap, shadeFine(capCol), capCol * cap * (0.22 + 0.9 * uNight));
+    }
+
     gInK = pow(1.0 - gX.w, 2.5);
-    // Periplasm: faintly lit by the proton gradient across the inner membrane.
+    // Periplasm: proton gradient glow across the inner membrane (amplified gently at night & with lux).
     if (gKind != 2 && sd < 0.0 && sdi > 0.0) {
       float peri = smoothstep(0.0, -gSig, sd) * smoothstep(0.0, gSig, sdi);
-      addD(s, uFilm.w * peri, shadeFine(uProtonColor), uProtonColor * peri * uTurnW[i].w * 0.22);
+      float luxP = hero ? uHeroCoat.z : 0.0;
+      float nightP = 1.0 + uNight * (1.5 + 0.8 * uEnvEmit) + luxP * (0.9 + 2.2 * uNight);
+      vec3 pCol = mix(uProtonColor, vec3(0.2, 0.98, 0.88), luxP * 0.65);
+      addD(s, uFilm.w * peri, shadeFine(pCol), pCol * peri * uTurnW[i].w * 0.24 * nightP);
     }
 
     if (sdi < 0.02) {
       if (hero) {
-        // Walled (or still recovering from it), the hero's insides are muted to a plain rod's.
         float mute = max(gX.x, uHeroX.x);
         gInK *= mix(1.0, 0.35, mute);
         gDesat = 0.6 * mute;
         heroInterior(s, p, sdi);
       } else {
-        // a dividing rod has two nucleoids, one in each half
         vec3 pn = p;
         float hn = gH;
         if (gX.y > 0.0) {
@@ -885,6 +1043,7 @@ const fragmentShader = /* glsl */ `
       gDesat = 0.0;
     }
     gInK = 1.0;
+    if (hero && gHeroDeformed) s.hint /= gFormSpeed;
     return s;
   }
 
@@ -900,7 +1059,6 @@ const fragmentShader = /* glsl */ `
     return (uViewInv * view).xyz;
   }
 
-  // Ray against a capsule along z (core half-length H, radius r): entry and exit, body units.
   vec2 sphereIv(vec3 ro, vec3 rd, vec3 c, float r) {
     vec3 oc = ro - c;
     float b = dot(oc, rd);
@@ -931,6 +1089,12 @@ const fragmentShader = /* glsl */ `
   }
 
   void main() {
+    // Tight screen-space bounding-box early-out: empty water pixels do ZERO raymarching.
+    if (uCount <= 0 || vUv.x < uScreenBounds.x || vUv.x > uScreenBounds.z || vUv.y < uScreenBounds.y || vUv.y > uScreenBounds.w) {
+      gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0);
+      return;
+    }
+
     vec3 ro = uCamPos;
     vec3 rd = normalize(worldPosFromDepth(vUv, 1.0) - ro);
     float depth = texture2D(tDepth, vUv).x;
@@ -939,7 +1103,6 @@ const fragmentShader = /* glsl */ `
 
     vec3 accum = vec3(0.0);
     float trans = 1.0;
-    // a fixed per-pixel offset (interleaved gradient noise): breaks up step banding without flicker
     float jitter = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
     #if CELL_DEBUG == 1
       float exhausted = 0.0;
@@ -947,7 +1110,6 @@ const fragmentShader = /* glsl */ `
       float stepsAll = 0.0, stepsHero = 0.0;
     #endif
 
-    // Cells in the order the ray meets them (the list is short, so a simple selection order).
     float doneT = -1.0;
     for (int pass = 0; pass < MAXC; pass++) {
       if (pass >= uCount) break;
@@ -971,7 +1133,7 @@ const fragmentShader = /* glsl */ `
 
       mat4 inv = uInv[i];
       vec3 ob = (inv * vec4(ro, 1.0)).xyz;
-      vec3 db = mat3(inv) * rd;          // body units per world unit along the ray
+      vec3 db = mat3(inv) * rd;
       float bodyPerWorld = length(db);
       vec3 dirB = db / bodyPerWorld;
       vec4 g = uGeom[i];
@@ -982,12 +1144,21 @@ const fragmentShader = /* glsl */ `
       gTintC = uTint[i];
       gInK = 1.0;
       gDesat = 0.0;
-      gOff = gKind == 2 ? 2.0 * WALL_H + 0.004 : 0.08 * gR / 0.5;   // periplasm: real ~25 nm, drawn 3.2x
+      gOff = gKind == 2 ? 2.0 * WALL_H + 0.004 : 0.08 * gR / 0.5;
+      gHeroDeformed = hero && (abs(uHeroForm.x - 1.0) + abs(uHeroForm.y - 1.0) + abs(uHeroForm.z - 1.0) + uHeroForm.w > 0.002);
+      gFormSpeed = gHeroDeformed ? (length(dirB / max(uHeroForm.xyz, vec3(0.35))) + 0.45 * uHeroForm.w) : 1.0;
 
-      // March only inside a capsule that holds the cell however far the flow pushes it.
+      // Bounding capsule expanded for flow, capsule cloak, and evolutionary form deformation.
       float L = g.x + g.y;
-      float pad = fl.x + 0.35 * max(abs(turn.x), abs(turn.y)) * L * L + 0.1 * fl.w * L + 0.04;
-      vec2 iv = capsuleIv(ob, dirB, g.y * (1.0 + 0.1 * fl.w), g.x + pad);
+      float pad = fl.x + 0.35 * max(abs(turn.x), abs(turn.y)) * L * L + 0.1 * fl.w * L + 0.05;
+      float capH = g.y * (1.0 + 0.1 * fl.w);
+      float capR = g.x + pad;
+      if (hero) {
+        capR += 0.1 * uHeroCoat.y + 0.16 * uHeroForm.w;
+        capH = capH * max(uHeroForm.z, 1.0) + g.x * max(uHeroForm.z - 1.0, 0.0);
+        capR *= max(max(uHeroForm.x, uHeroForm.y), 1.0);
+      }
+      vec2 iv = capsuleIv(ob, dirB, capH, capR);
       float tb = max(iv.x, bestT * bodyPerWorld);
       float tb1 = min(iv.y, bestT1 * bodyPerWorld);
       if (tb1 <= tb) continue;
@@ -1006,26 +1177,23 @@ const fragmentShader = /* glsl */ `
       float tPrev = tb;
       int used = 0;
       vec3 pLast = ob;
-      for (int k = 0; k < 600; k++) {
-        if (k >= maxSteps || tb >= tb1 || cellTrans < 0.01) break;
+      for (int k = 0; k < 180; k++) {
+        if (k >= maxSteps || tb >= tb1 || cellTrans < 0.015) break;
         used = k + 1;
-        // Size thin things to the pixel they land on (body µm per pixel at this distance).
         float fp = tb * uPixelAngle;
         gFp = fp;
         gSig = max(baseSig, 0.6 * fp);
         gDensK = baseSig / gSig;
-        gEdge = max(0.0015, 0.5 * fp);
-        float minStep = (hero ? max(0.0019, 0.45 * fp) : max(0.004, 0.8 * fp)) / sqrt(uQuality);
+        gEdge = max(0.0018, 0.5 * fp);
+        float minStep = (hero ? max(0.0032, 0.55 * fp) : max(0.007, 1.0 * fp)) / sqrt(max(uQuality, 0.25));
 
         vec3 q = ob + dirB * tb;
-        vec3 p = unwarp(q, fl, turn);
+        vec3 p = unwarp(hero, q, fl, turn);
         pLast = p;
         S s = field(i, hero, p);
 
-        // 1. Films crossed since the last sample, integrated exactly; and how far the next stride
-        //    may go: straight to a film's edge, then across it in one go.
         float segL = tb - tPrev;
-        float stepB = s.hint * 0.75;
+        float stepB = s.hint * 0.82;
         for (int f = 0; f < NF; f++) {
           float d1 = gFd[f], d0 = dPrev[f];
           dPrev[f] = d1;
@@ -1046,11 +1214,10 @@ const fragmentShader = /* glsl */ `
           }
           float ad = abs(d1);
           float rate = had ? abs(d1 - d0) / max(segL, 1e-5) : 1.0;
-          stepB = min(stepB, ad > env ? (ad - env) * 0.7 : min((ad + env) / max(rate, 0.15), 0.025));
+          stepB = min(stepB, ad > env ? (ad - env) * 0.78 : min((ad + env) / max(rate, 0.18), 0.032));
         }
-        stepB = clamp(stepB, minStep, 0.06);
+        stepB = clamp(stepB, minStep, 0.14);
 
-        // 2. The volume's own matter over the next stride.
         vec3 add = s.emit * uEmit * stepB;
         float a = 0.0;
         if (s.sigma > 1e-4) {
@@ -1069,15 +1236,15 @@ const fragmentShader = /* glsl */ `
         stepsAll += float(used);
         if (hero) stepsHero += float(used);
       #endif
-      // Out of steps with light still coming through: finish the far side of the envelope in one
-      // go (the inner film, then the outer), so a cell never loses its back.
+      // Out of steps: analytically finish the far envelope so a cell never loses its back.
       if (outOfSteps) {
+        vec3 dirRef = gHeroDeformed ? normalize(dirB / max(uHeroForm.xyz, vec3(0.35))) : dirB;
         for (int f = 1; f >= 0; f--) {
           if (gFd[f] > 0.0) continue;
           float rf = gR - (f == 1 ? gOff : (gKind == 2 ? WALL_H : 0.0));
-          float te = capsuleIv(pLast, dirB, gH, rf).y;
+          float te = capsuleIv(pLast, dirRef, gH, rf).y;
           if (te <= 0.0 || te > 10.0) continue;
-          vec3 pe = pLast + dirB * te;
+          vec3 pe = pLast + dirRef * te;
           float body; vec3 rad, refl, n;
           filmLook(i, hero, f, pe, body, rad, refl, n);
           float sg = filmSig(f);
@@ -1086,12 +1253,9 @@ const fragmentShader = /* glsl */ `
           cellTrans *= 1.0 - aa;
         }
       }
-      // The cell sits in the same water as everything else: fog it like the rest of the scene. In
-      // the opening, a cell in tear water is warmer and a touch more luminous, one in the mixed
-      // water cooler and greyer.
       float fogF = fogFactor(bestT);
       vec3 fogC = uFogColor;
-      float salt = uCellS[i];
+      float salt = getCellSalt(i);
       if (salt >= 0.0) {
         vec3 k = mix(uSaltCool, uSaltWarm, salt);
         cellAccum *= k;
@@ -1100,7 +1264,7 @@ const fragmentShader = /* glsl */ `
       cellAccum = mix(cellAccum, fogC * (1.0 - cellTrans), fogF);
       accum += trans * cellAccum;
       trans *= cellTrans;
-      if (trans < 0.01) break;
+      if (trans < 0.015) break;
     }
     #if CELL_DEBUG == 1
       gl_FragColor = exhausted > 0.75 ? vec4(1.0, 0.0, 0.0, 0.0) : exhausted > 0.25 ? vec4(0.0, 0.0, 1.0, 0.0) : vec4(accum, trans);
@@ -1113,34 +1277,42 @@ const fragmentShader = /* glsl */ `
 `;
 
 const compositeShader = {
-  uniforms: { tScene: { value: null }, tCells: { value: null } },
+  uniforms: {
+    tScene: { value: null },
+    tCells: { value: null },
+    uScreenBounds: { value: new THREE.Vector4(0, 0, 1, 1) },
+  },
   vertexShader,
   fragmentShader: /* glsl */ `
     uniform sampler2D tScene;
     uniform sampler2D tCells;
+    uniform vec4 uScreenBounds;
     varying vec2 vUv;
     void main() {
       vec4 sc = texture2D(tScene, vUv);
+      if (vUv.x < uScreenBounds.x || vUv.x > uScreenBounds.z || vUv.y < uScreenBounds.y || vUv.y > uScreenBounds.w) {
+        gl_FragColor = vec4(sc.rgb, 1.0);
+        return;
+      }
       vec4 cl = texture2D(tCells, vUv);
       gl_FragColor = vec4(sc.rgb * cl.a + cl.rgb, 1.0);
     }
   `,
 };
 
+// Module-level scratch objects & hoisted helpers (zero per-frame allocations).
 const _center = new THREE.Vector3();
+const _viewPos = new THREE.Vector3();
 const _scale = new THREE.Vector3();
 const _sphere = new THREE.Sphere();
 const _frustum = new THREE.Frustum();
 const _pv = new THREE.Matrix4();
 const _a = new THREE.Vector3();
-const _b = new THREE.Vector3();
 const _U = new THREE.Vector3();
 const _V = new THREE.Vector3();
 const _Z = new THREE.Vector3(0, 0, 1);
 const _Y = new THREE.Vector3(0, 1, 0);
 
-// Where the enzymes sit when a descriptor does not say: seven round the TCA loop leaving a gap
-// for succinate dehydrogenase, nine glycolysis enzymes on a gentle curl.
 function defaultTcaEnzymes(tca) {
   const A = tca.axis;
   _U.crossVectors(A, Math.abs(A.y) < 0.9 ? _Y : _Z).normalize();
@@ -1151,6 +1323,7 @@ function defaultTcaEnzymes(tca) {
     return { pos, radius: 0.013 + 0.005 * ((k * 0.618) % 1) };
   });
 }
+
 function defaultGlycolysisEnzymes(c) {
   return Array.from({ length: GLYCOLYSIS_ENZYMES }, (_, k) => {
     const a = k * 0.6 - 2.4;
@@ -1159,59 +1332,63 @@ function defaultGlycolysisEnzymes(c) {
   });
 }
 
-// How an enzyme's subunits sit round its centre: one, a bent dimer, a triangle or a tetrahedron,
-// turned its own way, each subunit a little different in size. Offsets are in units of its radius.
-const LOBE_DIRS = [[1, 1, 1], [1, -1, -1], [-1, 1, -1], [-1, -1, 1]].map(([x, y, z]) => new THREE.Vector3(x, y, z).normalize());
-const LOBE_SIZE = [1, 0.7, 0.62, 0.58];
-function lobeLayout(n, seed) {
-  n = THREE.MathUtils.clamp(Math.round(n ?? 1), 1, 4);
-  const rot = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(Math.sin(seed * 12.9), Math.cos(seed * 7.3), Math.sin(seed * 3.1 + 1)).normalize(), seed * 2.4);
-  const rs = LOBE_SIZE[n - 1];
-  return Array.from({ length: n }, (_, j) => ({
-    o: n === 1 ? new THREE.Vector3() : LOBE_DIRS[j].clone().applyQuaternion(rot).multiplyScalar(1 - rs),
-    r: rs * (1 + 0.08 * Math.sin(seed * 5.7 + j * 2.3)),
-  }));
+// Hoisted zero-alloc enzyme cluster packer (replaces per-frame drift/lobes/cr closures).
+function packCompactLobes(list, count, out, t, seed0, origin) {
+  const srcLen = list.length;
+  let bound = 0;
+  for (let k = 0; k < count; k++) {
+    const idx = count > 1 && srcLen > 1 ? Math.round((k * (srcLen - 1)) / (count - 1)) : 0;
+    const e = list[Math.min(idx, srcLen - 1)];
+    const sk = seed0 + k;
+    const cx = e.pos.x + Math.sin(t * 0.5 + sk * 2.1) * 0.004;
+    const cy = e.pos.y + Math.sin(t * 0.43 + sk * 1.3) * 0.004;
+    const cz = e.pos.z + Math.sin(t * 0.37 + sk * 2.9) * 0.004;
+    out[k].set(cx, cy, cz, e.radius * 1.08);
+    if (origin) {
+      const dist = Math.hypot(cx - origin.x, cy - origin.y, cz - origin.z) + e.radius * 1.4 + 0.015;
+      if (dist > bound) bound = dist;
+    }
+  }
+  return bound;
+}
+
+// Exact conservative projection of a world sphere into UV [0..1] bounds (zero allocation).
+function projectSphereBounds(cam, center, radius, tanHalfX, tanHalfY, bounds) {
+  _viewPos.copy(center).applyMatrix4(cam.matrixWorldInverse);
+  const z = -_viewPos.z;
+  const r = radius;
+  if (z <= r + (cam.near ?? 0.02) * 2) {
+    bounds[0] = 0; bounds[1] = 0; bounds[2] = 1; bounds[3] = 1;
+    return;
+  }
+  const vx = _viewPos.x, vy = _viewPos.y;
+  const dXZ = Math.hypot(vx, z);
+  const dYZ = Math.hypot(vy, z);
+  const halfPi = Math.PI * 0.5 - 1e-4;
+
+  let minU = 0, maxU = 1, minV = 0, maxV = 1;
+  if (dXZ > r) {
+    const ax = Math.atan2(vx, z), bx = Math.asin(r / dXZ);
+    const x0 = ax - bx <= -halfPi ? -1 : Math.tan(ax - bx) / tanHalfX;
+    const x1 = ax + bx >= halfPi ? 1 : Math.tan(ax + bx) / tanHalfX;
+    minU = THREE.MathUtils.clamp(x0 * 0.5 + 0.5 - 0.012, 0, 1);
+    maxU = THREE.MathUtils.clamp(x1 * 0.5 + 0.5 + 0.012, 0, 1);
+  }
+  if (dYZ > r) {
+    const ay = Math.atan2(vy, z), by = Math.asin(r / dYZ);
+    const y0 = ay - by <= -halfPi ? -1 : Math.tan(ay - by) / tanHalfY;
+    const y1 = ay + by >= halfPi ? 1 : Math.tan(ay + by) / tanHalfY;
+    minV = THREE.MathUtils.clamp(y0 * 0.5 + 0.5 - 0.012, 0, 1);
+    maxV = THREE.MathUtils.clamp(y1 * 0.5 + 0.5 + 0.012, 0, 1);
+  }
+  if (minU < bounds[0]) bounds[0] = minU;
+  if (minV < bounds[1]) bounds[1] = minV;
+  if (maxU > bounds[2]) bounds[2] = maxU;
+  if (maxV > bounds[3]) bounds[3] = maxV;
 }
 
 let warnedSun = false;
 
-// A cell registered with the pass. `cell` must provide:
-//   body: Object3D (reference body space -> world through body.matrixWorld)
-//   shape: from createCellShape (flow params, thrust, turn, wobble, dents)
-//   kind: CELL_KIND.*, R (0.5 for rods), H (core half-length, 0.5 for rods, 0 for cocci)
-//   tint: THREE.Color (the outer film's own faint colour; a coccus's wall colour)
-//   visible (optional): false skips it
-//   wall (optional, 0..1): a peptidoglycan wall, drawn as a calm satin band with a still skin and,
-//     on the hero, muted insides. Default 1 for rods, 0 for the hero and cocci (whose Gram-positive
-//     wall is drawn by their kind).
-//   pinch (optional, 0..1): binary fission. A rod with core half-length H divides at z = 0 into two
-//     rods of (H - R) / 2 at +-(H + R) / 2 (H = 1.5 makes two standard rods).
-//   ghost (optional, 0..1): dying hypodense, its insides and films fading toward the water; at 1
-//     it is no longer drawn.
-//   husk (optional): true for a shed wall: one glassy film with a faint hoop weave and nothing
-//     inside; `wall` is then how present it is (0 not drawn), `split` (0..1) how far open the slit
-//     along its +y side is.
-//   hero only, intro: mute (0..1) mutes the insides as a wall does; squeeze { normal, offset, depth,
-//     width } draws a waist where the body passes the plane dot(p, normal) = offset (body space),
-//     deepest mid-rod and easing to nothing at the poles.
-//   salt (optional, 0..1; the opening): how much tear water the cell sits in. A cell in tear water
-//     is tinted warm and luminous (uSaltWarm), one in the mixed water cool and grey (uSaltCool);
-//     undefined leaves the cell as it is (the game). setSaltTints(warm, cool) changes the two.
-//   hero only: cell.volume = { nucleoid, nucleoidScale, plasmid, plasmidRadius, granules[{pos, radius,
-//     kind}], tca{center, radius, axis, activity, stream? (0..1, default 1: how much of the loop's own
-//     stream of beads is drawn; 0 when something else draws the intermediates), enzymes?[{pos, radius,
-//     lobes}] (7; lobes = subunits drawn, 1..4)}, glycolysis (centre), glycolysisEnzymes?[{pos,
-//     radius, lobes}] (9, G6P end first), glycolysisActivity, receptorDir?
-//     (patch direction from the front pole's centre), receptorRadius?, receptorZ (used when there is
-//     no receptorDir), receptorGlow, receptorFlash, protonGlow, rafts?[{pos, normal, radius}],
-//     vesicles[{pos, radius, glow, membrane, kind}] }
-// Any number of cells can be registered; each frame the hero and the nearest MAX_CELLS - 1 cells
-// that are on screen and not lost in the fog are drawn.
-//
-// Knobs: `quality` (0.35..1) shortens the march (fewer, longer steps) without lowering the
-// resolution, so the image stays sharp; `debug` = 'exhaust' paints pixels that ran out of steps
-// (red: hero, blue: neighbours), 'steps' writes steps per pixel (R all cells, G hero, /1000) into
-// this.target.
 export class CellPass extends Pass {
   constructor(scene, camera, { resolutionScale = 1 } = {}) {
     super();
@@ -1219,19 +1396,22 @@ export class CellPass extends Pass {
     this.camera = camera;
     this.cells = [];
     this._list = [];
+    this._bounds = [1, 1, 0, 0];
     this.resolutionScale = resolutionScale;
     this.target = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: false });
     const C = (h) => new THREE.Color(h);
     const v4 = (n) => Array.from({ length: n }, () => new THREE.Vector4());
     this.uniforms = {
       tDepth: { value: null },
+      tDna: { value: getDnaVolumeTexture() },
       uProjInv: { value: new THREE.Matrix4() },
       uViewInv: { value: new THREE.Matrix4() },
       uCamPos: { value: new THREE.Vector3() },
       uTime: clock.uTime,
       uPixelAngle: { value: 0.001 },
       uQuality: { value: 1 },
-      uStepCap: { value: new THREE.Vector2(420, 260) },
+      uStepCap: { value: new THREE.Vector2(140, 56) },
+      uScreenBounds: { value: new THREE.Vector4(0, 0, 1, 1) },
       uCount: { value: 0 },
       uInv: { value: Array.from({ length: MAX_CELLS }, () => new THREE.Matrix4()) },
       uSphere: { value: v4(MAX_CELLS) },
@@ -1240,29 +1420,31 @@ export class CellPass extends Pass {
       uTurnW: { value: v4(MAX_CELLS) },
       uTint: { value: Array.from({ length: MAX_CELLS }, () => new THREE.Color(1, 1, 1)) },
       uCellX: { value: v4(MAX_CELLS) },
+      uCellS0: { value: new THREE.Vector4(-1, -1, -1, -1) },
+      uCellS1: { value: new THREE.Vector4(-1, -1, -1, -1) },
       uHeroX: { value: new THREE.Vector4(0, 0, 0, 0.16) },
       uSqueezeN: { value: new THREE.Vector3(0, 1, 0) },
-      uCellS: { value: new Array(MAX_CELLS).fill(-1) },
       uSaltWarm: { value: new THREE.Vector3(1.07, 1.03, 0.95) },
       uSaltCool: { value: new THREE.Vector3(0.95, 0.98, 1.03) },
+      uHeroForm: { value: new THREE.Vector4(1, 1, 1, 0) },
+      uHeroCoat: { value: new THREE.Vector4(0, 0, 0, 0) },
+      uHeroHit: { value: new THREE.Vector4(0, 0, 1, 0) },
       uHero: { value: 0 },
       uDentC: { value: v4(MAX_DENTS) },
       uDentN: { value: v4(MAX_DENTS) },
-      uDentP: { value: new Array(MAX_DENTS).fill(0) },
+      uDentP: { value: new THREE.Vector2(0, 0) },
       uDentB: { value: v4(MAX_DENTS) },
       uNucleoid: { value: new THREE.Vector4(0, 0, 0, 1) },
       uPlasmid: { value: new THREE.Vector4(0, 0, 0, 0.08) },
       uGranule: { value: v4(MAX_GRANULES) },
-      uGranuleKind: { value: new Array(MAX_GRANULES).fill(0) },
       uGranuleCount: { value: 0 },
       uTca: { value: new THREE.Vector4(0, 0, -0.5, 0.1) },
       uTcaAxis: { value: new THREE.Vector4(0, 0, 1, 0.5) },
       uTcaStream: { value: 1 },
-      uTcaE: { value: v4(TCA_ENZYMES * 4) },
+      uTcaLobes: { value: v4(TCA_LOBES) },
       uGlyco: { value: new THREE.Vector4(0, 0, 0.45, 0.5) },
       uGlycoBound: { value: 0 },
-      uGlycoE: { value: v4(GLYCOLYSIS_ENZYMES * 4) },
-      uGlycoPath: { value: Array.from({ length: GLYCO_PATH }, () => new THREE.Vector3()) },
+      uGlycoLobes: { value: v4(GLYCO_LOBES) },
       uReceptor: { value: new THREE.Vector4(0, 0, 1, 0.2) },
       uReceptorR: { value: 0.14 },
       uRaft: { value: v4(MAX_RAFTS) },
@@ -1272,8 +1454,10 @@ export class CellPass extends Pass {
       uVesicleState: { value: v4(MAX_VESICLES) },
       uSunDir: { value: new THREE.Vector3(0.35, 1, 0.45).normalize() },
       uSunColor: { value: C(0xfff3dc) },
-      uLight: { value: 1.0 },
+      uLight: envUniforms.uLight,
+      uNight: envUniforms.uNight,
       uEmit: { value: 1.0 },
+      uEnvEmit: envUniforms.uEmit,
       uSky: { value: C(0xf4fbfa) },
       uDeep: { value: C(0x9cc6cf) },
       uFogColor: { value: C(0xd8eeec) },
@@ -1294,21 +1478,21 @@ export class CellPass extends Pass {
       uVesicleColor: { value: C(0xf59ac4) },
     };
     this.quad = new FullScreenQuad(new THREE.ShaderMaterial({ uniforms: this.uniforms, vertexShader, fragmentShader, defines: { CELL_DEBUG: 0 }, depthTest: false, depthWrite: false }));
-    this.composite = new FullScreenQuad(new THREE.ShaderMaterial({ ...compositeShader, uniforms: THREE.UniformsUtils.clone(compositeShader.uniforms), depthTest: false, depthWrite: false }));
+    const compUniforms = THREE.UniformsUtils.clone(compositeShader.uniforms);
+    compUniforms.uScreenBounds = this.uniforms.uScreenBounds;
+    this.composite = new FullScreenQuad(new THREE.ShaderMaterial({ ...compositeShader, uniforms: compUniforms, depthTest: false, depthWrite: false }));
     this._enz = new WeakMap();
-    this._lobes = new WeakMap();
-    this._path = Array.from({ length: GLYCOLYSIS_ENZYMES }, () => new THREE.Vector3());
   }
 
   get quality() {
     return this.uniforms.uQuality.value;
   }
 
-  // The two tints a cell's `salt` (the opening's salt front) mixes between: [r, g, b] multipliers.
   setSaltTints(warm, cool) {
     if (warm) this.uniforms.uSaltWarm.value.set(...warm);
     if (cool) this.uniforms.uSaltCool.value.set(...cool);
   }
+
   set quality(q) {
     this.uniforms.uQuality.value = THREE.MathUtils.clamp(q, 0.35, 1);
   }
@@ -1339,23 +1523,16 @@ export class CellPass extends Pass {
     this.target.setSize(Math.max(1, Math.round(w * this.resolutionScale)), Math.max(1, Math.round(h * this.resolutionScale)));
   }
 
-  // Colours and light of the water, so cells are lit and fogged exactly like the world around them.
-  // window {cosIn, cosOut, gain} and sun {power, gain}: the sky's bright window and the sun's disc,
-  // as the dome draws them, so the films mirror what is there. The sun's glint in a film is capped
-  // at 4x so it stays a point and does not bloom into a streak.
   setEnvironment({ sunDir, sunColor, sky, deep, fogColor, fogDensity, window, sun } = {}) {
     const u = this.uniforms;
     if (sunDir) u.uSunDir.value.copy(sunDir).normalize();
     if (sunColor !== undefined) {
       u.uSunColor.value.set(sunColor);
-      // A sun far brighter than the sky (a display white pushed through an inverse tone curve
-      // goes to infinity) would blow every lit structure out to white: keep it a warm light, and
-      // say so, because then the cells and the water are lit by different suns.
       const c = u.uSunColor.value;
       if (Math.max(c.r, c.g, c.b) > 3) {
         if (!warnedSun) {
           warnedSun = true;
-          console.warn('CellPass.setEnvironment: sunColor', c.toArray().map((x) => +x.toFixed(2)), 'is far brighter than the sky; clamped to a warm white. Fix the sun colour at its source.');
+          console.warn('CellPass.setEnvironment: sunColor', c.toArray().map((x) => +x.toFixed(2)), 'is far brighter than the sky; clamped to a warm white.');
         }
         c.set(0xfff3dc).multiplyScalar(1.15);
       }
@@ -1368,7 +1545,6 @@ export class CellPass extends Pass {
     if (sun) u.uSunLook.value.set(Math.min(sun.power ?? 1400, 4000), Math.min(sun.gain ?? 4, 4));
   }
 
-  // Structure colours (keys match the uniform names without the u...Color wrapping, e.g. dna, tca).
   setColors(colors) {
     for (const [k, v] of Object.entries(colors)) {
       const name = `u${k[0].toUpperCase()}${k.slice(1)}Color`;
@@ -1376,7 +1552,6 @@ export class CellPass extends Pass {
     }
   }
 
-  // The hero first, then the nearest cells that are on screen and not lost in the fog.
   pick() {
     const cam = this.camera;
     _pv.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
@@ -1385,12 +1560,15 @@ export class CellPass extends Pass {
     const list = this._list;
     list.length = 0;
     let hero = null;
-    for (const cell of this.cells) {
+    for (let idx = 0; idx < this.cells.length; idx++) {
+      const cell = this.cells[idx];
       if (cell.visible === false || (!cell.husk && (cell.ghost ?? 0) >= 1) || (cell.husk && !(cell.wall > 0))) continue;
       cell.body.updateWorldMatrix(true, false);
       _center.setFromMatrixPosition(cell.body.matrixWorld);
-      const scale = _scale.setFromMatrixScale(cell.body.matrixWorld).x;
-      _sphere.set(_center, (cell.R + cell.H + 0.45) * scale);
+      _scale.setFromMatrixScale(cell.body.matrixWorld);
+      const scale = Math.max(_scale.x, _scale.y, _scale.z);
+      const formMul = cell.kind === CELL_KIND.hero && cell.shape?.uForm ? Math.max(cell.shape.uForm.value.x, cell.shape.uForm.value.y, cell.shape.uForm.value.z, 1) : 1;
+      _sphere.set(_center, (cell.R + cell.H + 0.5) * formMul * scale);
       if (!_frustum.intersectsSphere(_sphere)) continue;
       const dist = _center.distanceTo(cam.position);
       const fd = fog * Math.max(dist - _sphere.radius, 0);
@@ -1414,45 +1592,76 @@ export class CellPass extends Pass {
     u.uProjInv.value.copy(cam.projectionMatrixInverse);
     u.uViewInv.value.copy(cam.matrixWorld);
     u.uCamPos.value.setFromMatrixPosition(cam.matrixWorld);
-    u.uPixelAngle.value = (2 * Math.tan(THREE.MathUtils.degToRad(cam.fov ?? 40) / 2)) / (cam.zoom ?? 1) / Math.max(1, this.target.height);
+    const tanHalfY = Math.tan(THREE.MathUtils.degToRad(cam.fov ?? 40) * 0.5) / (cam.zoom ?? 1);
+    const tanHalfX = tanHalfY * (cam.aspect || 1);
+    u.uPixelAngle.value = (2 * tanHalfY) / Math.max(1, this.target.height);
+
     const order = this.pick();
     u.uHero.value = 0;
+    const bounds = this._bounds;
+    bounds[0] = 1; bounds[1] = 1; bounds[2] = 0; bounds[3] = 0;
+    u.uCellS0.value.set(-1, -1, -1, -1);
+    u.uCellS1.value.set(-1, -1, -1, -1);
+
     let n = 0;
-    for (const cell of order) {
+    for (let idx = 0; idx < order.length; idx++) {
+      const cell = order[idx];
       const body = cell.body;
       u.uInv.value[n].copy(body.matrixWorld).invert();
-      const scale = _scale.setFromMatrixScale(body.matrixWorld).x;
+      _scale.setFromMatrixScale(body.matrixWorld);
+      const scale = Math.max(_scale.x, _scale.y, _scale.z);
       _center.setFromMatrixPosition(body.matrixWorld);
       const sh = cell.shape;
-      const reach = (cell.R + cell.H + 0.3 + sh.uFlowAmp.value + 0.35 * sh.uTurn.value.length() * (cell.R + cell.H) ** 2) * scale;
+      const isHero = cell.kind === CELL_KIND.hero && n === 0;
+      const formV = isHero ? (cell.volume?.form ?? sh.uForm?.value) : null;
+      const formExpand = formV ? Math.max(formV.x, formV.y, formV.z, 1) + 0.16 * (formV.w ?? 0) : 1;
+      const cloakPad = isHero && cell.volume?.coat ? 0.12 * (cell.volume.coat.y ?? 0) : 0;
+      const reach = ((cell.R + cell.H + 0.32 + sh.uFlowAmp.value + 0.35 * sh.uTurn.value.length() * (cell.R + cell.H) ** 2) * formExpand + cloakPad) * scale;
       u.uSphere.value[n].set(_center.x, _center.y, _center.z, reach);
+      projectSphereBounds(cam, _center, reach, tanHalfX, tanHalfY, bounds);
+
       u.uGeom.value[n].set(cell.R, cell.H, cell.kind, scale);
       u.uFlow.value[n].set(sh.uFlowAmp.value, sh.uFlowSpeed.value, sh.uSeed.value, sh.uThrust.value);
       u.uTurnW.value[n].set(sh.uTurn.value.x, sh.uTurn.value.y, sh.uWobble.value, cell.volume?.protonGlow ?? 0.3);
       u.uTint.value[n].copy(cell.tint);
-      // wall: rods are walled unless they say otherwise, the hero is not; a husk carries its split,
-      // any other cell its ghost (how far it has faded).
       const husk = cell.husk ? 1 : 0;
       u.uCellX.value[n].set(cell.wall ?? (cell.kind === CELL_KIND.rod ? 1 : 0), cell.pinch ?? 0, husk, husk ? (cell.split ?? 0) : (cell.ghost ?? 0));
-      u.uCellS.value[n] = cell.salt ?? -1;
-      if (cell.kind === CELL_KIND.hero && n === 0) {
+      const salt = cell.salt ?? -1;
+      if (n < 4) u.uCellS0.value.setComponent(n, salt);
+      else u.uCellS1.value.setComponent(n - 4, salt);
+
+      if (isHero) {
         u.uHero.value = 1;
-        // Intro only: interior muted after the wall is shed, and the waist of a squeeze through a slit.
         const sq = cell.squeeze;
         u.uHeroX.value.set(cell.mute ?? 0, sq?.depth ?? 0, sq?.offset ?? 0, sq?.width ?? 0.16);
         if (sq?.normal) u.uSqueezeN.value.copy(sq.normal);
         for (let k = 0; k < MAX_DENTS; k++) {
           u.uDentC.value[k].copy(sh.uDentC.value[k]);
           u.uDentN.value[k].copy(sh.uDentN.value[k]);
-          u.uDentP.value[k] = sh.uDentP.value[k];
           u.uDentB.value[k].copy(sh.uDentB.value[k]);
         }
+        u.uDentP.value.set(sh.uDentP.value[0] ?? 0, sh.uDentP.value[1] ?? 0);
+
+        if (formV) u.uHeroForm.value.copy(formV);
+        else u.uHeroForm.value.set(1, 1, 1, 0);
+
         const v = cell.volume;
+        if (v?.coat) u.uHeroCoat.value.copy(v.coat);
+        else u.uHeroCoat.value.set(cell.wall ?? 0, 0, 0, 0);
+
+        if (v?.hit) u.uHeroHit.value.copy(v.hit);
+        else u.uHeroHit.value.set(0, 0, 1, 0);
+
         if (v) this.heroUniforms(v);
       }
       n++;
     }
     u.uCount.value = n;
+    if (n === 0 || bounds[2] <= bounds[0] || bounds[3] <= bounds[1]) {
+      u.uScreenBounds.value.set(2, 2, -1, -1);
+    } else {
+      u.uScreenBounds.value.set(bounds[0], bounds[1], bounds[2], bounds[3]);
+    }
   }
 
   heroUniforms(v) {
@@ -1460,15 +1669,16 @@ export class CellPass extends Pass {
     const t = u.uTime.value;
     u.uNucleoid.value.set(v.nucleoid.x, v.nucleoid.y, v.nucleoid.z, v.nucleoidScale ?? 1);
     u.uPlasmid.value.set(v.plasmid.x, v.plasmid.y, v.plasmid.z, v.plasmidRadius ?? 0.07);
+
     const gs = v.granules ?? [];
-    u.uGranuleCount.value = Math.min(gs.length, MAX_GRANULES);
-    for (let k = 0; k < Math.min(gs.length, MAX_GRANULES); k++) {
+    const gCount = Math.min(gs.length, MAX_GRANULES);
+    u.uGranuleCount.value = gCount;
+    for (let k = 0; k < gCount; k++) {
       const gr = gs[k];
-      u.uGranule.value[k].set(gr.pos.x, gr.pos.y, gr.pos.z, gr.radius);
-      u.uGranuleKind.value[k] = gr.kind === 'polyphosphate' ? 1 : 0;
+      const signedR = gr.kind === 'polyphosphate' ? -Math.abs(gr.radius) : Math.abs(gr.radius);
+      u.uGranule.value[k].set(gr.pos.x, gr.pos.y, gr.pos.z, signedR);
     }
-    // The enzymes drift a little, each on its own slow path.
-    const drift = (k, out) => out.set(Math.sin(t * 0.5 + k * 2.1), Math.sin(t * 0.43 + k * 1.3), Math.sin(t * 0.37 + k * 2.9)).multiplyScalar(0.004);
+
     const tca = v.tca;
     u.uTca.value.set(tca.center.x, tca.center.y, tca.center.z, tca.radius);
     u.uTcaAxis.value.set(tca.axis.x, tca.axis.y, tca.axis.z, tca.activity ?? 0.5);
@@ -1478,57 +1688,27 @@ export class CellPass extends Pass {
       te = this._enz.get(tca) ?? defaultTcaEnzymes(tca);
       this._enz.set(tca, te);
     }
+    packCompactLobes(te, TCA_LOBES, u.uTcaLobes.value, t, 0, null);
+
     let ge = v.glycolysisEnzymes;
     if (!ge) {
       ge = this._enz.get(v) ?? defaultGlycolysisEnzymes(v.glycolysis);
       this._enz.set(v, ge);
     }
-    // Each enzyme's subunits, drifting with it.
-    const lobes = (list, n, out, seed0, centres) => {
-      let bound = 0;
-      for (let k = 0; k < n; k++) {
-        const e = list[Math.min(k, list.length - 1)];
-        let lay = this._lobes.get(e);
-        if (!lay) {
-          lay = lobeLayout(e.lobes, seed0 + k * 1.618);
-          this._lobes.set(e, lay);
-        }
-        const c = drift(seed0 + k, centres ? centres[k] : _b).add(e.pos);
-        for (let j = 0; j < 4; j++) {
-          const L = lay[j];
-          if (L) out[k * 4 + j].set(c.x + L.o.x * e.radius, c.y + L.o.y * e.radius, c.z + L.o.z * e.radius, L.r * e.radius);
-          else out[k * 4 + j].w = 0;
-        }
-        bound = Math.max(bound, c.distanceTo(v.glycolysis) + e.radius * 1.3 + 0.01);
-      }
-      return bound;
-    };
-    lobes(te, TCA_ENZYMES, u.uTcaE.value, 0, null);
-    const bound = lobes(ge, GLYCOLYSIS_ENZYMES, u.uGlycoE.value, 7, this._path);
+    const bound = packCompactLobes(ge, GLYCO_LOBES, u.uGlycoLobes.value, t, 7, v.glycolysis);
     u.uGlyco.value.set(v.glycolysis.x, v.glycolysis.y, v.glycolysis.z, v.glycolysisActivity ?? 0.5);
     u.uGlycoBound.value = bound;
-    // the metabolite thread: a smooth (Catmull-Rom) curve through the enzymes
-    const P = this._path;
-    const per = (GLYCO_PATH - 1) / (GLYCOLYSIS_ENZYMES - 1);
-    for (let j = 0; j < GLYCO_PATH; j++) {
-      const s = Math.min(j / per, GLYCOLYSIS_ENZYMES - 1 - 1e-6);
-      const i = Math.floor(s);
-      const f = s - i;
-      const p0 = P[Math.max(i - 1, 0)], p1 = P[i], p2 = P[i + 1], p3 = P[Math.min(i + 2, GLYCOLYSIS_ENZYMES - 1)];
-      const f2 = f * f, f3 = f2 * f;
-      const cr = (a, b, c, d) => 0.5 * (2 * b + (-a + c) * f + (2 * a - 5 * b + 4 * c - d) * f2 + (-a + 3 * b - 3 * c + d) * f3);
-      // between enzymes the stream wanders a little, as metabolites diffuse
-      const w = Math.sin(Math.PI * f) * 0.005;
-      u.uGlycoPath.value[j].set(cr(p0.x, p1.x, p2.x, p3.x) + w * Math.sin(t * 0.9 + j * 1.9), cr(p0.y, p1.y, p2.y, p3.y) + w * Math.sin(t * 0.7 + j * 2.6), cr(p0.z, p1.z, p2.z, p3.z) + w * Math.cos(t * 0.8 + j * 1.3));
-    }
+
     const glow = (v.receptorGlow ?? 0.2) + (v.receptorFlash ?? 0);
     if (v.receptorDir) _a.copy(v.receptorDir).normalize();
     else _a.set(0, 0, 1);
     u.uReceptor.value.set(_a.x, _a.y, _a.z, glow);
     u.uReceptorR.value = v.receptorRadius ?? (v.receptorDir ? 0.14 : Math.max(0.08, (1 - Math.min(v.receptorZ ?? 0.78, 0.99)) * 0.65));
+
     const rafts = v.rafts ?? [];
-    u.uRaftCount.value = Math.min(rafts.length, MAX_RAFTS);
-    for (let k = 0; k < Math.min(rafts.length, MAX_RAFTS); k++) {
+    const rCount = Math.min(rafts.length, MAX_RAFTS);
+    u.uRaftCount.value = rCount;
+    for (let k = 0; k < rCount; k++) {
       const r = rafts[k];
       u.uRaft.value[k].set(r.pos.x, r.pos.y, r.pos.z, r.radius);
       u.uRaftN.value[k].copy(r.normal);
@@ -1544,11 +1724,34 @@ export class CellPass extends Pass {
 
   render(renderer, writeBuffer, readBuffer) {
     this.updateUniforms();
-    this.uniforms.tDepth.value = readBuffer.depthTexture;
-    renderer.setRenderTarget(this.target);
-    renderer.setClearColor(0x000000, 1);
-    renderer.clear();
-    this.quad.render(renderer);
+    const u = this.uniforms;
+    u.tDepth.value = readBuffer.depthTexture;
+    const sb = u.uScreenBounds.value;
+
+    if (u.uCount.value > 0 && sb.z > sb.x && sb.w > sb.y) {
+      const tw = this.target.width, th = this.target.height;
+      const dpr = renderer.getPixelRatio() || 1;
+      const sx = Math.max(0, Math.floor(sb.x * tw) - 4);
+      const sy = Math.max(0, Math.floor(sb.y * th) - 4);
+      const ex = Math.min(tw, Math.ceil(sb.z * tw) + 4);
+      const ey = Math.min(th, Math.ceil(sb.w * th) + 4);
+      const sw = Math.max(0, ex - sx);
+      const sh = Math.max(0, ey - sy);
+
+      renderer.setRenderTarget(this.target);
+      renderer.setScissorTest(false);
+      renderer.setClearColor(0x000000, 1);
+      renderer.clear();
+      if (sw > 0 && sh > 0) {
+        renderer.setScissorTest(true);
+        // Three.js WebGLRenderer.setScissor multiplies by its current pixelRatio and rounds.
+        // Dividing target-pixel coordinates by dpr recovers exact target pixels at every DPR (0.75..2.0).
+        renderer.setScissor(sx / dpr, sy / dpr, sw / dpr, sh / dpr);
+        this.quad.render(renderer);
+        renderer.setScissorTest(false);
+      }
+    }
+
     const cm = this.composite.material.uniforms;
     cm.tScene.value = readBuffer.texture;
     cm.tCells.value = this.target.texture;

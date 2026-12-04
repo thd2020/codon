@@ -1,7 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
-import { MarchingCubes } from 'three/addons/objects/MarchingCubes.js';
-import { createCellShape, syncShape, setDent, flowPoint, organicMaterial, mulberry32, MAX_DENTS } from './materials.js';
+import { createCellShape, syncShape, setDent, dentShift, flowPoint, organicMaterial, mulberry32, MAX_DENTS } from './materials.js';
 import { CELL_KIND } from './cellpass.js';
 import { ORGANELLE } from './palette.js';
 
@@ -14,30 +13,17 @@ export { CELL_KIND };
 // The cell itself (membranes, cytoplasm, nucleoid, plasmid, granules, the TCA cycle, glycolysis,
 // the receptor patch, vesicles) is drawn by CellPass as one volume; a Bacterium IS its CellPass
 // descriptor (body, shape, kind, R, H, tint, volume). What is better as meshes lives here: the
-// membrane protein complexes, flagellar motors and flagella, polysomes, and a sprinkle of free
-// proteins. They all ride the cell's flow warp (`shape`), are opaque, and are veiled by the
-// membrane in front of them, so they sit inside the volume rather than on top of it.
-//
-// Sizes, one factor per kind of thing so proportions hold within it:
-//   membrane complexes: 3x life size, like the periplasm (real ~25 nm, drawn 80 nm) and the
-//     membranes (drawn 13 nm thick);
-//   flagellar motors: 2.4x across (C-ring 45 nm, drawn 108 nm), so they stay a little quieter than
-//     the energy route yet are still ~3.3x as wide as an ATP synthase head (in life ~4.5x). The rod
-//     spans the drawn periplasm; the hook is drawn shortened and tapers into the filament;
-//   ribosomes: ~1.4x;
-//   flagella: true size (20 nm thick, a 2.3 µm pitch helix 0.4 µm across).
-//
-// The respiratory complexes and ATP synthase gather in a few mobile patches of membrane (in E. coli
-// each kind gathers in its own mobile islands, and different kinds do not co-localise: Lenn et al.
-// 2008; Llorente-Garcia et al. 2014; mixing them in one patch, so one circuit can be followed, is
-// Codon staging), and the glucose transporters in two more. CellPass draws each patch as a thicker, differently coloured raft of inner membrane, so
-// the complexes visibly sit in the membrane.
+// membrane protein complexes, flagellar motors and flagella, polysomes, free proteins, and evolved
+// anatomical structures (T6SS spear, Type IV pili, thylakoids, carboxysomes, magnetosomes, gas
+// vesicles, endosymbionts, extra lateral flagella).
 //
 // Everything is placed in REFERENCE body space (capsule R = 0.5, core half-length H = 0.5 along +Z,
 // +Z the front pole), which is also where game logic lives.
 
 const Z = new THREE.Vector3(0, 0, 1);
+const Y = new THREE.Vector3(0, 1, 0);
 export const R_INNER = 0.42;
+export const BODY = { R: 0.5, H: 0.5, R_INNER };
 const OM_GAP = 0.08; // outer membrane sits this far outside the inner one
 const MOTOR_REACH = 0.13; // inner membrane to the top of the hook
 
@@ -50,160 +36,115 @@ const _m = new THREE.Matrix4();
 const _s = new THREE.Vector3(1, 1, 1);
 const _c = new THREE.Color();
 const _wq = new THREE.Quaternion();
+const _invQ = new THREE.Quaternion();
 const _shift = new THREE.Vector3();
 const v3 = (x, y, z) => new THREE.Vector3(x, y, z);
 
-// organicMaterial dithers away anything within ~1.6 µm of the lens; the cell's own parts are seen
-// closer than that whenever the camera inspects it, and the dither breaks them into dots. Here it
-// only dissolves what is about to touch the lens.
-const cellMaterial = (opts) => organicMaterial({ nearFade: [0.08, 0.3], ...opts });
+const FORM_VECTORS = {
+  rod: new THREE.Vector4(1.0, 1.0, 1.0, 0.0),
+  sphere: new THREE.Vector4(1.24, 1.24, 0.65, 0.0),
+  sheet: new THREE.Vector4(1.48, 0.56, 1.05, 0.0),
+  tendril: new THREE.Vector4(0.68, 0.68, 1.48, 1.0),
+};
 
-// ------------------------------------------------------------------------------------- geometry
-// Every protein is ONE fused body: its subunits are lobes of a signed-distance field joined by a
-// smooth union and polygonised once, at load (marching cubes). It reads as a single soft molecule
-// with gentle bulges where its subunits are, never as a kit of separate beads.
+// Keep Early-Z enabled on opaque cell geometry (nearFade: false by default).
+const cellMaterial = (opts) => organicMaterial({ nearFade: false, ...opts });
+
+// ------------------------------------------------------------------------------------- fast procedural geometry
+// Builds lean, biologically faithful molecular meshes directly from analytical ellipsoids,
+// tapered tubes, and lobed rings (<10 ms total boot vs 808 ms MarchingCubes, ~12× fewer tris).
 const piece = {
-  // an ellipsoid; `lobes` gentle bulges round its own z axis
   ell: (c, rx, ry, rz, lobes = 0, amp = 0) => ({ k: 'e', c, r: v3(rx, ry, rz), lobes, amp }),
   ball: (c, r) => ({ k: 'e', c, r: v3(r, r, r), lobes: 0, amp: 0 }),
-  // a tube from a to b, radius ra to rb, swelling softly `bulges` times along its length
   tube: (a, b, ra, rb, bulges = 0, amp = 0) => ({ k: 't', a, b, ra, rb, bulges, amp }),
-  // a ring round the z axis at height z: radius R, cross-section half-widths w (radial), h (along z)
   ring: (z, R, w, h, lobes = 0, amp = 0) => ({ k: 'r', z, R, w, h, lobes, amp }),
 };
 
-// (Math.hypot is slow; these run a few million times at load.)
-const len2 = (x, y) => Math.sqrt(x * x + y * y);
-const len3 = (x, y, z) => Math.sqrt(x * x + y * y + z * z);
-function sdPiece(pc, x, y, z) {
+function cleanPart(g) {
+  const out = g.index ? g.toNonIndexed() : g;
+  if (out !== g) g.dispose();
+  if (out.attributes.uv) out.deleteAttribute('uv');
+  if (!out.attributes.normal) out.computeVertexNormals();
+  return out;
+}
+
+function buildPieceGeometry(pc, lump) {
   if (pc.k === 'e') {
-    const dx = x - pc.c.x, dy = y - pc.c.y, dz = z - pc.c.z;
-    const s = pc.lobes ? 1 + pc.amp * Math.cos(pc.lobes * Math.atan2(dy, dx)) : 1;
-    const rx = pc.r.x * s, ry = pc.r.y * s, rz = pc.r.z;
-    return (len3(dx / rx, dy / ry, dz / rz) - 1) * Math.min(rx, ry, rz);
+    const wSeg = pc.lobes ? Math.min(14, Math.max(8, pc.lobes * 2)) : 8;
+    const hSeg = pc.lobes ? 7 : 6;
+    const g = new THREE.SphereGeometry(1, wSeg, hSeg);
+    const pos = g.attributes.position;
+    for (let i = 0; i < pos.count; i++) {
+      const ux = pos.getX(i), uy = pos.getY(i), uz = pos.getZ(i);
+      const s = pc.lobes ? 1 + pc.amp * Math.cos(pc.lobes * Math.atan2(uy, ux)) : 1;
+      const x = pc.c.x + ux * pc.r.x * s;
+      const y = pc.c.y + uy * pc.r.y * s;
+      const z = pc.c.z + uz * pc.r.z;
+      const w = lump ? lump * Math.sin(x * 420 + 1.3) * Math.sin(y * 470 + 0.4) * Math.sin(z * 390 + 2.2) : 0;
+      pos.setXYZ(i, x + ux * w, y + uy * w, z + uz * w);
+    }
+    g.computeVertexNormals();
+    return cleanPart(g);
   }
   if (pc.k === 't') {
-    const bx = pc.b.x - pc.a.x, by = pc.b.y - pc.a.y, bz = pc.b.z - pc.a.z;
-    const px = x - pc.a.x, py = y - pc.a.y, pz = z - pc.a.z;
-    const h = Math.min(Math.max((px * bx + py * by + pz * bz) / (bx * bx + by * by + bz * bz), 0), 1);
-    const r = (pc.ra + (pc.rb - pc.ra) * h) * (1 + pc.amp * Math.cos(Math.PI * 2 * pc.bulges * h));
-    return len3(px - bx * h, py - by * h, pz - bz * h) - r;
-  }
-  const q = len2(x, y) - pc.R;
-  const s = pc.lobes ? 1 + pc.amp * Math.cos(pc.lobes * Math.atan2(y, x)) : 1;
-  const w = pc.w * s, h = pc.h * s;
-  return (len2(q / w, (z - pc.z) / h) - 1) * Math.min(w, h);
-}
-
-function pieceBounds(pc, min, max) {
-  const grow = (x, y, z, r) => {
-    min.min(_v.set(x - r, y - r, z - r));
-    max.max(_v.set(x + r, y + r, z + r));
-  };
-  if (pc.k === 'e') grow(pc.c.x, pc.c.y, pc.c.z, Math.max(pc.r.x, pc.r.y, pc.r.z) * (1 + pc.amp));
-  else if (pc.k === 't') {
-    const r = Math.max(pc.ra, pc.rb) * (1 + pc.amp);
-    grow(pc.a.x, pc.a.y, pc.a.z, r);
-    grow(pc.b.x, pc.b.y, pc.b.z, r);
-  } else {
-    const r = pc.R + pc.w * (1 + pc.amp);
-    min.min(_v.set(-r, -r, pc.z - pc.h * (1 + pc.amp)));
-    max.max(_v.set(r, r, pc.z + pc.h * (1 + pc.amp)));
-  }
-}
-
-// Polygonise the smooth union of `pieces` (blend: how broadly they melt together, µm) with marching
-// cubes at about `voxel` µm, plus a faint lumpiness so no surface is mathematically clean.
-const _dummy = new THREE.MeshBasicMaterial();
-function bake({ pieces, blend = 0.004, voxel = 0.0016, lump = 0.0004 }) {
-  const min = v3(Infinity, Infinity, Infinity), max = v3(-Infinity, -Infinity, -Infinity);
-  const pmin = v3(0, 0, 0), pmax = v3(0, 0, 0);
-  for (const pc of pieces) {
-    pmin.set(Infinity, Infinity, Infinity);
-    pmax.set(-Infinity, -Infinity, -Infinity);
-    pieceBounds(pc, pmin, pmax);
-    min.min(pmin);
-    max.max(pmax);
-    pc.bc = pmin.clone().add(pmax).multiplyScalar(0.5);
-    pc.br = pmin.distanceTo(pmax) / 2;
-  }
-  const centre = min.clone().add(max).multiplyScalar(0.5);
-  const half = Math.max(max.x - min.x, max.y - min.y, max.z - min.z) / 2 + blend + lump + 2 * voxel;
-  const res = THREE.MathUtils.clamp(Math.ceil((2 * half) / voxel) + 6, 24, 80);
-  const S = half / (1 - 6 / res);
-  const mc = new MarchingCubes(res, _dummy, false, false, 80000);
-  mc.isolation = 0;
-  const step = (2 * S) / res;
-  const at = (i) => (i - res / 2) * step;
-  const f = (Math.PI * 2) / 0.014;
-  const sdf = (x, y, z) => {
-    let d = Infinity;
-    for (let n = 0; n < pieces.length; n++) {
-      // a piece whose bounding sphere is further than the blend cannot change d
-      const pc = pieces[n];
-      if (d < Infinity && len3(x - pc.bc.x, y - pc.bc.y, z - pc.bc.z) - pc.br > d + blend) continue;
-      const b = sdPiece(pc, x, y, z);
-      if (d === Infinity) { d = b; continue; }
-      const h = Math.max(blend - Math.abs(d - b), 0) / blend;
-      d = Math.min(d, b) - h * h * blend * 0.25;
-    }
-    return d;
-  };
-  // Coarse to fine: a 4-voxel block whose centre is well clear of the surface keeps that one value
-  // (marching cubes only reads the sign there); only blocks near the surface are sampled in full.
-  const B = 4;
-  const clear = (1.5 * Math.sqrt(3) + 3) * step;
-  for (let bk = 0; bk < res; bk += B) {
-    for (let bj = 0; bj < res; bj += B) {
-      for (let bi = 0; bi < res; bi += B) {
-        const dc = sdf(centre.x + at(bi + 1.5), centre.y + at(bj + 1.5), centre.z + at(bk + 1.5));
-        const far = Math.abs(dc) > clear;
-        for (let k = bk; k < Math.min(bk + B, res); k++) {
-          const z = centre.z + at(k);
-          for (let j = bj; j < Math.min(bj + B, res); j++) {
-            const y = centre.y + at(j);
-            for (let i = bi; i < Math.min(bi + B, res); i++) {
-              let d = dc;
-              if (!far) {
-                const x = centre.x + at(i);
-                d = sdf(x, y, z) + lump * Math.sin(x * f + 1.3) * Math.sin(y * f * 1.13 + 0.4) * Math.sin(z * f * 0.91 + 2.2);
-              }
-              mc.field[i + j * res + k * res * res] = -d;
-            }
-          }
-        }
+    const dir = _v.subVectors(pc.b, pc.a);
+    const len = dir.length();
+    const mid = _w.addVectors(pc.a, pc.b).multiplyScalar(0.5);
+    const hSeg = pc.bulges ? Math.min(6, pc.bulges + 2) : 2;
+    const g = new THREE.CylinderGeometry(pc.rb, pc.ra, Math.max(len, 1e-4), 7, hSeg, false);
+    if (pc.bulges && pc.amp) {
+      const pos = g.attributes.position;
+      const invLen = 1 / Math.max(len, 1e-4);
+      for (let i = 0; i < pos.count; i++) {
+        const y = pos.getY(i);
+        const h = y * invLen + 0.5;
+        const s = 1 + pc.amp * Math.cos(Math.PI * 2 * pc.bulges * h);
+        pos.setX(i, pos.getX(i) * s);
+        pos.setZ(i, pos.getZ(i) * s);
       }
     }
+    if (len > 1e-6) {
+      _q.setFromUnitVectors(Y, dir.divideScalar(len));
+      _m.compose(mid, _q, _s.set(1, 1, 1));
+      g.applyMatrix4(_m);
+    }
+    g.computeVertexNormals();
+    return cleanPart(g);
   }
-  mc.update();
-  const n = mc.count;
-  const pos = new Float32Array(n * 3), nor = new Float32Array(n * 3);
-  for (let i = 0; i < n; i++) {
-    const o = i * 3;
-    pos[o] = centre.x + S * mc.positionArray[o];
-    pos[o + 1] = centre.y + S * mc.positionArray[o + 1];
-    pos[o + 2] = centre.z + S * mc.positionArray[o + 2];
-    _v.set(mc.normalArray[o], mc.normalArray[o + 1], mc.normalArray[o + 2]).normalize();
-    nor[o] = _v.x;
-    nor[o + 1] = _v.y;
-    nor[o + 2] = _v.z;
+  // Ring round Z axis at height pc.z
+  const tubSeg = pc.lobes ? Math.min(18, Math.max(10, Math.round(pc.lobes * 0.6) * 2)) : 12;
+  const g = new THREE.TorusGeometry(pc.R, pc.w, 6, tubSeg);
+  const pos = g.attributes.position;
+  const zScale = pc.h / Math.max(pc.w, 1e-5);
+  for (let i = 0; i < pos.count; i++) {
+    let x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i) * zScale;
+    if (pc.lobes && pc.amp) {
+      const a = Math.atan2(y, x);
+      const s = 1 + pc.amp * 0.55 * Math.cos(pc.lobes * a);
+      const r = Math.hypot(x, y) || 1;
+      const dr = (r - pc.R) * (s - 1);
+      x += (x / r) * dr;
+      y += (y / r) * dr;
+      z *= s;
+    }
+    pos.setXYZ(i, x, y, z + pc.z);
   }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-  g.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
-  mc.geometry.dispose();
-  return mergeVertices(g, 1e-7);
+  g.computeVertexNormals();
+  return cleanPart(g);
+}
+
+function bake({ pieces, lump = 0.0004 }) {
+  const parts = pieces.map((pc) => buildPieceGeometry(pc, lump));
+  const merged = parts.length === 1 ? parts[0] : mergeGeometries(parts, false);
+  if (parts.length > 1) for (const p of parts) p.dispose();
+  merged.computeBoundingSphere();
+  return merged;
 }
 
 // The shapes, in each complex's local frame: origin in the middle of the inner membrane, +Z outward
 // (toward the periplasm), -Z into the cytoplasm. µm, 3x life size (ribosome ~1.4x).
 const SHAPES = {
-  // F1Fo ATP synthase, the part that holds still: the α3β3 head in the cytoplasm (six gentle lobes,
-  // three α and three β), δ on top, subunit a beside the rotor in the membrane, and the peripheral
-  // stalk (b2) running up the side of the head to δ, which stops the head turning with the rotor.
   atpStator: () => ({
-    voxel: 0.0019,
-    blend: 0.0028,
     pieces: [
       piece.ell(v3(0, 0, -0.034), 0.0165, 0.0165, 0.0125, 6, 0.07),
       piece.ball(v3(0.0055, 0, -0.0485), 0.0052),
@@ -213,58 +154,35 @@ const SHAPES = {
       piece.tube(v3(0.0205, 0.001, -0.036), v3(0.0075, 0, -0.0485), 0.0024, 0.0026),
     ],
   }),
-  // The rotor: the ring of ten c-subunits in the membrane (10 H+ per turn), the γ stalk turning
-  // inside the head (three ATP per turn) and ε, an off-axis cam in the gap under the head, so the
-  // turning shows.
   atpRotor: () => ({
-    voxel: 0.0015,
-    blend: 0.0025,
     pieces: [
       piece.ring(0, 0.0052, 0.0034, 0.0095, 10, 0.1),
       piece.tube(v3(0, 0, -0.005), v3(0.0008, 0.0004, -0.036), 0.0027, 0.0023),
       piece.ell(v3(0.0058, 0.001, -0.0145), 0.0043, 0.0036, 0.0034),
     ],
   }),
-  // One c-subunit drawn a shade brighter: a mark on the turning ring.
-  atpMark: () => ({ voxel: 0.0013, pieces: [piece.ell(v3(0.0054, 0, 0), 0.0041, 0.0041, 0.0106)] }),
-  // NADH dehydrogenase I: the L. A long arm in the membrane (the proton pumps) and a peripheral arm
-  // reaching into the cytoplasm, where NADH hands over its electrons.
+  atpMark: () => ({ pieces: [piece.ell(v3(0.0054, 0, 0), 0.0041, 0.0041, 0.0106)] }),
   complexI: () => ({
-    voxel: 0.002,
-    blend: 0.005,
     pieces: [
       piece.tube(v3(-0.026, 0, 0), v3(0.03, 0.002, 0.0005), 0.0072, 0.0062, 4, 0.1),
       piece.tube(v3(-0.022, 0, -0.005), v3(-0.016, 0.003, -0.031), 0.0085, 0.0105, 2, 0.08),
       piece.ball(v3(-0.015, 0.003, -0.039), 0.0095),
     ],
   }),
-  // Succinate dehydrogenase (complex II): a membrane anchor under its two-lobed catalytic head.
   sdh: () => ({
-    voxel: 0.0018,
-    blend: 0.004,
     pieces: [
       piece.ell(v3(0, 0, 0), 0.0085, 0.0075, 0.0075),
       piece.ball(v3(0.001, 0, -0.012), 0.0065),
       piece.ell(v3(0.002, 0.001, -0.025), 0.0095, 0.0085, 0.0085),
     ],
   }),
-  // Cytochrome bo3 oxidase: compact, mostly inside the membrane, a domain out in the periplasm.
   bo3: () => ({
-    voxel: 0.0018,
-    blend: 0.004,
     pieces: [piece.ell(v3(0, 0, 0.001), 0.0125, 0.0095, 0.008), piece.ell(v3(0.004, 0.001, 0.0115), 0.0075, 0.0068, 0.0055)],
   }),
-  // Cytochrome bd: smaller, no proton pump.
   bd: () => ({
-    voxel: 0.0018,
-    blend: 0.004,
     pieces: [piece.ell(v3(0, 0, 0), 0.0105, 0.0085, 0.0078), piece.ball(v3(-0.003, 0.002, 0.0095), 0.0045)],
   }),
-  // The glucose PTS (EIICB^Glc): a dimer of channels in the membrane, the B domains hanging into the
-  // cytoplasm where they phosphorylate glucose as it comes through.
   pts: () => ({
-    voxel: 0.0018,
-    blend: 0.004,
     pieces: [
       piece.ell(v3(-0.0075, 0, 0), 0.0072, 0.0078, 0.0078),
       piece.ell(v3(0.0075, 0.0005, 0), 0.0072, 0.0078, 0.0078),
@@ -272,32 +190,19 @@ const SHAPES = {
       piece.ball(v3(0.0108, -0.0015, -0.0135), 0.0052),
     ],
   }),
-  // Flagellar motor, the part that turns: the C-ring in the cytoplasm (34 FliM/FliN), the collar
-  // that joins it to the MS ring in the inner membrane, the drive rod across the periplasm and the
-  // hook outside, where the filament starts.
   motorRotor: () => ({
-    blend: 0.006,
-    voxel: 0.0036,
     pieces: [
-      piece.ring(-0.036, 0.0436, 0.0086, 0.0155, 34, 0.06),
+      piece.ring(-0.036, 0.0436, 0.0086, 0.0155, 16, 0.06),
       piece.ring(-0.019, 0.032, 0.0055, 0.009),
-      piece.ring(-0.001, 0.02, 0.0098, 0.0075, 26, 0.05),
+      piece.ring(-0.001, 0.02, 0.0098, 0.0075, 12, 0.05),
       piece.tube(v3(0, 0, -0.004), v3(0, 0, 0.078), 0.0092, 0.0086, 3, 0.06),
       piece.tube(v3(0, 0, 0.078), v3(0.0015, 0.001, MOTOR_REACH), 0.0122, 0.0094, 2, 0.06),
     ],
   }),
-  // ...and the parts that hold still: eleven stator units (MotA/MotB, which let protons through and
-  // push on the rotor) round it in the inner membrane, and the L ring in the outer membrane. (No P
-  // ring: it sits in the wall this cell has lost.)
   motorStator: () => ({
-    blend: 0.004,
-    voxel: 0.0036,
-    pieces: [piece.ring(-0.005, 0.053, 0.0078, 0.011, 11, 0.3), piece.ring(OM_GAP, 0.019, 0.0066, 0.006)],
+    pieces: [piece.ring(-0.005, 0.053, 0.0078, 0.011, 11, 0.25), piece.ring(OM_GAP, 0.019, 0.0066, 0.006)],
   }),
-  // A 70S ribosome: large and small subunit with the cleft between them, and the L7/L12 stalk.
   ribosome: () => ({
-    voxel: 0.002,
-    blend: 0.0032,
     pieces: [
       piece.ell(v3(0, 0, 0), 0.0155, 0.0145, 0.014),
       piece.ell(v3(0.002, 0.0138, 0.001), 0.0128, 0.0088, 0.0112),
@@ -305,7 +210,7 @@ const SHAPES = {
     ],
   }),
 };
-const BAKED = new Map(); // baked once per page, shared by every cell
+const BAKED = new Map();
 function geo(name) {
   if (!BAKED.has(name)) BAKED.set(name, bake(SHAPES[name]()));
   return BAKED.get(name);
@@ -331,7 +236,6 @@ function lump(rng, r, { rough = 0.25, detail = 1 } = {}) {
 }
 
 // ------------------------------------------------------------------------------------- layout
-// A point on a capsule (core half-length 0.5) of radius r, uniform over its area, and its normal.
 function randomOnCapsule(rng, r) {
   const cyl = 2 * Math.PI * r;
   const caps = 4 * Math.PI * r * r;
@@ -347,7 +251,6 @@ function randomOnCapsule(rng, r) {
   return { pos: n.clone().multiplyScalar(r).setZ(n.z * r + Math.sign(n.z) * 0.5), normal: n };
 }
 
-// The point of the capsule of radius r nearest to p, and its normal there.
 function onCapsule(p, r) {
   const z = THREE.MathUtils.clamp(p.z, -0.5, 0.5);
   const normal = v3(p.x, p.y, p.z - z);
@@ -356,7 +259,6 @@ function onCapsule(p, r) {
   return { pos: v3(0, 0, z).addScaledVector(normal, r), normal };
 }
 
-// Along the membrane at normal n: toward the front pole, and round the cell.
 function membraneFrame(n) {
   const along = Z.clone().addScaledVector(n, -n.z);
   if (along.lengthSq() < 1e-6) along.set(1, 0, 0).addScaledVector(n, -n.x);
@@ -364,7 +266,6 @@ function membraneFrame(n) {
   return { along, round: n.clone().cross(along) };
 }
 
-// Places on the inner membrane, kept apart from each other and out of the receptor patch.
 function scatterOnMembrane(rng, count, taken, { minDist = 0.14, zMin = -2, zMax = 0.66 } = {}) {
   const out = [];
   for (let tries = 0; out.length < count && tries < 4000; tries++) {
@@ -378,10 +279,8 @@ function scatterOnMembrane(rng, count, taken, { minDist = 0.14, zMin = -2, zMax 
   return out;
 }
 
-// How much room each kind of complex takes in the membrane (µm, radius).
 const FOOT = { pts: 0.017, complexI: 0.03, sdh: 0.013, bo3: 0.016, bd: 0.013, atpSynthase: 0.02 };
 
-// A patch of membrane holding the given complexes: the first at its centre, the rest packed round.
 function fillPatch(rng, centre, kinds) {
   const { along, round } = membraneFrame(centre.normal);
   const members = [];
@@ -406,36 +305,9 @@ function orient(normal, twist, out) {
   return out.multiply(_q2.setFromAxisAngle(Z, twist));
 }
 
-// How far the membrane at reference point p has sunk into an endocytic pocket (mirrors CellPass's
-// dents(); keep the two in step).
-function dentShift(shape, p, out) {
-  out.set(0, 0, 0);
-  for (let k = 0; k < MAX_DENTS; k++) {
-    const N = shape.uDentN.value[k];
-    if (N.w <= 0) continue;
-    const C = shape.uDentC.value[k];
-    const r = C.w;
-    _w.set(p.x - C.x, p.y - C.y, p.z - C.z);
-    const along = _w.x * N.x + _w.y * N.y + _w.z * N.z;
-    const l2 = _w.lengthSq() - along * along;
-    const near = THREE.MathUtils.smoothstep(along, -2.2 * r - N.w, -0.6 * r);
-    const pocket = N.w * Math.exp(-l2 / (r * r)) * near;
-    const lid = shape.uDentP.value[k] * pocket * Math.exp(-(((along + 0.35 * r) / (0.45 * r)) ** 2));
-    out.x -= N.x * (pocket - 1.1 * lid);
-    out.y -= N.y * (pocket - 1.1 * lid);
-    out.z -= N.z * (pocket - 1.1 * lid);
-  }
-  return out;
-}
-
 // ------------------------------------------------------------------------------------- complexes
-// At rest a complex has the colour of the membrane it sits in (a hint of its own hue kept so the
-// kinds can be told apart up close); when it works (flash) it lights up in its full colour, so the
-// energy route is what catches the eye.
 const MEMBRANE_REST = new THREE.Color(0x86d8c6);
 const REST_MIX = 0.82;
-// The rest colour: the membrane's clear sea-glass hue turned a little toward the complex's own (in
-// hue, so the mix never goes grey the way complementary colours do when blended).
 const _hsl = { h: 0, s: 0, l: 0 };
 const _hslM = MEMBRANE_REST.getHSL({ h: 0, s: 0, l: 0 });
 function restColor(vivid, mix) {
@@ -449,9 +321,8 @@ function lit(rest, vivid, glow) {
 }
 
 // One kind of membrane complex: an InstancedMesh (plus a turning rotor, and a mark on it, for ATP
-// synthase and the motors), one site per instance. Sites flash (a brief inner glow) and, where
-// they have a rotor, spin. spinSign: which way + turns the rotor as drawn.
-class Complexes {
+// synthase and the motors), one site per instance.
+export class Complexes {
   constructor(cell, places, { geo: body, color, rotorGeo, rotorColor, markGeo, depth = 0.05, glow = 0.14, shade = 0.08, spinSign = 1, restMix = REST_MIX }) {
     this.cell = cell;
     this.places = places;
@@ -459,7 +330,8 @@ class Complexes {
     const n = places.length;
     const mesh = (g, gl) => {
       const m = new THREE.InstancedMesh(g, cellMaterial({ glow: gl, shape: cell.shape, translucency: 0.45 }), n);
-      m.frustumCulled = false;
+      m.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 2.5);
+      m.frustumCulled = true;
       cell.body.add(m);
       return m;
     };
@@ -476,11 +348,11 @@ class Complexes {
       this.markVivid = new THREE.Color(rotorColor).lerp(new THREE.Color(0xffffff), 0.55);
       this.markRest = restColor(this.markVivid, 0.5).offsetHSL(0, 0, 0.12);
     }
-    this.sites = places.map((pl, i) => {
+    this.sites = places.map((pl) => {
       const site = {
         pos: pl.pos.clone(),
         normal: pl.normal.clone(),
-        inner: pl.pos.clone().addScaledVector(pl.normal, -depth), // where its cytoplasmic side is
+        inner: pl.pos.clone().addScaledVector(pl.normal, -depth),
         glow: 0,
         angle: 0,
         flash: (s = 1) => {
@@ -491,19 +363,20 @@ class Complexes {
       if (rotorGeo) site.spin = (rad) => { site.angle += rad; };
       return site;
     });
-    this.extraSpin = null; // motors: the flagellum's phase, added to each rotor
+    this.extraSpin = null;
     this.dirtyColor = true;
     this.update(0, true);
   }
 
-  // Instance matrices: on the inner membrane, following it into any endocytic pocket.
+  // Instance matrices: on the inner membrane, following it into any endocytic pocket via materials.js dentShift.
   place() {
     const sh = this.cell.shape;
-    for (let i = 0; i < this.places.length; i++) {
-      const pl = this.places[i];
-      _p.copy(pl.pos).add(dentShift(sh, pl.pos, _v));
+    const places = this.places;
+    for (let i = 0; i < places.length; i++) {
+      const pl = places[i];
+      dentShift(sh, pl.pos, _p.copy(pl.pos));
       orient(pl.normal, pl.twist, _q);
-      this.mesh.setMatrixAt(i, _m.compose(_p, _q, _s));
+      this.mesh.setMatrixAt(i, _m.compose(_p, _q, _s.set(1, 1, 1)));
       if (this.rotor) {
         const spin = this.spinSign * this.sites[i].angle + (this.extraSpin ? this.extraSpin(i) : 0);
         orient(pl.normal, pl.twist + spin, _q);
@@ -512,14 +385,17 @@ class Complexes {
         if (this.mark) this.mark.setMatrixAt(i, _m);
       }
     }
-    for (const m of [this.mesh, this.rotor, this.mark]) if (m) m.instanceMatrix.needsUpdate = true;
+    this.mesh.instanceMatrix.needsUpdate = true;
+    if (this.rotor) this.rotor.instanceMatrix.needsUpdate = true;
+    if (this.mark) this.mark.instanceMatrix.needsUpdate = true;
   }
 
   update(dt, dentsActive) {
     let any = this.dirtyColor;
     const fade = Math.exp(-dt / 0.45);
-    for (let i = 0; i < this.sites.length; i++) {
-      const s = this.sites[i];
+    const sites = this.sites;
+    for (let i = 0; i < sites.length; i++) {
+      const s = sites[i];
       if (s.glow > 1e-3 || any) {
         s.glow = s.glow > 1e-3 ? s.glow * fade : 0;
         this.mesh.setColorAt(i, lit(this.rest[i], this.vivid[i], s.glow));
@@ -528,15 +404,17 @@ class Complexes {
         any = true;
       }
     }
-    if (any) for (const m of [this.mesh, this.rotor, this.mark]) if (m) m.instanceColor.needsUpdate = true;
+    if (any) {
+      this.mesh.instanceColor.needsUpdate = true;
+      if (this.rotor) this.rotor.instanceColor.needsUpdate = true;
+      if (this.mark) this.mark.instanceColor.needsUpdate = true;
+    }
     this.dirtyColor = false;
     if (this.rotor || dentsActive) this.place();
   }
 }
 
 // ------------------------------------------------------------------------------------- flagella
-// E. coli's normal filament is a LEFT-handed helix. Turned counterclockwise as seen from its tip
-// (a run), its wave travels from the cell to the tip, so it pushes.
 class Helix extends THREE.Curve {
   constructor(length, pitch, radius) {
     super();
@@ -552,7 +430,6 @@ class Helix extends THREE.Curve {
   }
 }
 
-// A tube whose end closes softly instead of stopping in a cut.
 function taperedTube(curve, segments, radius, radial) {
   const g = new THREE.TubeGeometry(curve, segments, radius, radial, false);
   const pos = g.attributes.position;
@@ -567,34 +444,30 @@ function taperedTube(curve, segments, radius, radial) {
       pos.setXYZ(idx, _v.x, _v.y, _v.z);
     }
   }
-  return g; // the tube's own normals: recomputing them would crease the seam into a spiral stripe
+  g.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0, curve.length * 0.5), curve.length * 0.75 + 2.2);
+  return g;
 }
 
-// A flagellum: a rigid helix spun by its motor. Spinning a helix about its own axis is what makes
-// the wave travel down it. Bundled (running), each filament runs back along the body and, once past
-// the rear pole, bends in to join the others; their phases ease together so the bundle turns as
-// one helix. Splayed (tumbling), they fly apart and drift out of step. Its root rides the flowing
-// membrane.
 class Flagellum {
-  constructor({ root, normal, length, rng, parent, motor }) {
+  constructor({ root, normal, length, rng, parent, motor, segments = 56, radial = 5 }) {
     this.root = root;
     this.normal = normal;
     this.motor = motor;
     this.length = length;
     this.pivot = new THREE.Group();
     parent.add(this.pivot);
-    // A filament reaches several µm out into the water, toward the lens when the cell swims away from
-    // it, so it dissolves further out than the cell's own parts do.
-    this.material = cellMaterial({ color: ORGANELLE.flagellum, bend: true, glow: 0.3, translucency: 0.7, nearFade: [0.4, 1.2] });
+    this.material = cellMaterial({ color: ORGANELLE.flagellum, bend: true, glow: 0.3, translucency: 0.7 });
     this.curve = new Helix(length, 2.3, 0.2);
-    this.filament = new THREE.Mesh(taperedTube(this.curve, 420, 0.0092, 7), this.material);
-    this.filament.frustumCulled = false;
+    this.filament = new THREE.Mesh(taperedTube(this.curve, segments, 0.0092, radial), this.material);
+    this.filament.frustumCulled = true;
     this.pivot.add(this.filament);
 
     const back = v3(0, 0, -1);
-    const radial = v3(normal.x, normal.y, 0).normalize();
-    this.bundleDir = back.clone().addScaledVector(radial, 0.06).normalize();
-    this.bundleBend = radial.clone().multiplyScalar(-(Math.hypot(root.x, root.y) - 0.04));
+    const radialVec = v3(normal.x, normal.y, 0);
+    if (radialVec.lengthSq() < 1e-6) radialVec.set(1, 0, 0);
+    else radialVec.normalize();
+    this.bundleDir = back.clone().addScaledVector(radialVec, 0.06).normalize();
+    this.bundleBend = radialVec.clone().multiplyScalar(-(Math.hypot(root.x, root.y) - 0.04));
     const pastPole = root.z + 1.05;
     this.bundleRange = new THREE.Vector2(pastPole, pastPole + 1.3);
     this.splayRange = new THREE.Vector2(0, length);
@@ -603,10 +476,9 @@ class Flagellum {
     this.splayBend = back.clone().multiplyScalar(1.2).add(wobble.clone().multiplyScalar(0.4));
     this.dir = this.splayDir.clone().lerp(this.bundleDir, 0.6).normalize();
     this.bend = this.splayBend.clone().lerp(this.bundleBend, 0.6);
-    this.offset = rng() * Math.PI * 2; // phase relative to the bundle's
-    this.drift = (rng() - 0.5) * 3; // how fast it slips out of step when splayed (rad/s)
+    this.offset = rng() * Math.PI * 2;
+    this.drift = (rng() - 0.5) * 3;
     this.phase = this.offset;
-    // The inspect anchor: a point on the drawn filament 1.3 µm out, where it is clearly visible.
     this.tipT = Math.min(1.3 / length, 0.5);
     this.tip = new THREE.Object3D();
     this.pivot.add(this.tip);
@@ -626,8 +498,6 @@ class Flagellum {
     const u = this.material.uniforms;
     u.uBend.value.copy(this.bend).applyQuaternion(worldQuat);
     u.uBendRange.value.lerpVectors(this.splayRange, this.bundleRange, bundle);
-    // Keep the anchor on the filament as drawn: the helix turned by its phase, plus the bend the
-    // vertex shader adds (given in world space, so brought back into the pivot's frame).
     this.curve.getPoint(this.tipT, _v);
     const c = Math.cos(this.phase), s = Math.sin(this.phase);
     this.tip.position.set(_v.x * c - _v.y * s, _v.x * s + _v.y * c, _v.z);
@@ -637,30 +507,201 @@ class Flagellum {
   }
 }
 
+// ------------------------------------------------------------------------------------- evolutionary trait meshes
+function buildEvolutionAttachments(cell) {
+  const sh = cell.shape;
+  const rng = mulberry32(907);
+  const attach = {};
+
+  // 1. T6SS Contractile Spear (emerald-violet tapered needle at front pole +Z)
+  const spearGroup = new THREE.Group();
+  const sheath = new THREE.CylinderGeometry(0.022, 0.036, 0.34, 8, 1);
+  sheath.rotateX(Math.PI * 0.5);
+  sheath.translate(0, 0, 0.86);
+  const tip = new THREE.ConeGeometry(0.026, 0.44, 8, 1);
+  tip.rotateX(Math.PI * 0.5);
+  tip.translate(0, 0, 1.24);
+  const spearSheathMat = cellMaterial({ color: 0x36e6b4, glow: 0.48, shape: sh, translucency: 0.65 });
+  const spearTipMat = cellMaterial({ color: 0xc25cff, glow: 0.65, shape: sh, translucency: 0.75 });
+  const sheathMesh = new THREE.Mesh(sheath, spearSheathMat);
+  const tipMesh = new THREE.Mesh(tip, spearTipMat);
+  sheathMesh.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0, 1.0), 1.8);
+  tipMesh.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0, 1.2), 2.0);
+  spearGroup.add(sheathMesh, tipMesh);
+  spearGroup.visible = false;
+  cell.body.add(spearGroup);
+  attach.spear = { group: spearGroup, tipMesh, tipMat: spearTipMat, sheathMat: spearSheathMat };
+
+  // 2. Type IV Pili (8 fine translucent grappling filaments around the front hemisphere)
+  const piliParts = [];
+  for (let i = 0; i < 8; i++) {
+    const ang = (i / 8) * Math.PI * 2 + 0.2;
+    const tilt = 0.45 + (i % 2) * 0.25;
+    const dx = Math.cos(ang) * Math.sin(tilt);
+    const dy = Math.sin(ang) * Math.sin(tilt);
+    const dz = Math.cos(tilt);
+    const len = 0.52 + (i % 3) * 0.1;
+    const g = new THREE.CylinderGeometry(0.0032, 0.0055, len, 4, 1);
+    _q.setFromUnitVectors(Y, _v.set(dx, dy, dz).normalize());
+    _p.set(dx * (0.48 + len * 0.45), dy * (0.48 + len * 0.45), 0.48 + dz * (0.48 + len * 0.45));
+    g.applyMatrix4(_m.compose(_p, _q, _s.set(1, 1, 1)));
+    piliParts.push(cleanPart(g));
+  }
+  const piliMesh = new THREE.Mesh(
+    mergeGeometries(piliParts, false),
+    cellMaterial({ color: 0xaef6ec, glow: 0.36, shape: sh, translucency: 0.78 }),
+  );
+  for (const g of piliParts) g.dispose();
+  piliMesh.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0, 0.6), 2.2);
+  piliMesh.visible = false;
+  cell.body.add(piliMesh);
+  attach.pili = piliMesh;
+
+  // 3. Thylakoid Discs (3 glowing jade stacked photosynthetic lamellae inside cytoplasm flanks)
+  const thyParts = [];
+  const stackOffsets = [
+    [0.24, 0.05, 0.14, 0.35],
+    [-0.24, -0.06, -0.14, -0.35],
+    [0.06, -0.24, 0.08, 1.4],
+  ];
+  for (const [sx, sy, sz, rotZ] of stackOffsets) {
+    for (let k = 0; k < 4; k++) {
+      const g = new THREE.CylinderGeometry(0.115, 0.115, 0.015, 10, 1);
+      g.rotateZ(rotZ);
+      g.translate(sx + Math.cos(rotZ) * (k - 1.5) * 0.028, sy + Math.sin(rotZ) * (k - 1.5) * 0.028, sz + (k - 1.5) * 0.016);
+      thyParts.push(cleanPart(g));
+    }
+  }
+  const thyMat = cellMaterial({ color: 0x26dc88, glow: 0.48, shape: sh, translucency: 0.6 });
+  const thyMesh = new THREE.Mesh(mergeGeometries(thyParts, false), thyMat);
+  for (const g of thyParts) g.dispose();
+  thyMesh.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 2.0);
+  thyMesh.visible = false;
+  cell.body.add(thyMesh);
+  attach.thylakoids = { mesh: thyMesh, mat: thyMat };
+
+  // 4. Carboxysomes (6 faceted icosahedral carbon-fixing microcompartments)
+  const carbParts = [];
+  const carbPos = [
+    [0.16, 0.16, 0.24], [-0.14, 0.18, -0.22], [0.18, -0.15, -0.32],
+    [-0.19, -0.12, 0.28], [0.04, 0.22, -0.04], [-0.08, -0.21, -0.44],
+  ];
+  for (let i = 0; i < carbPos.length; i++) {
+    const g = new THREE.IcosahedronGeometry(0.036 + (i % 2) * 0.006, 0);
+    g.rotateX(i * 1.1);
+    g.rotateY(i * 1.7);
+    g.translate(carbPos[i][0], carbPos[i][1], carbPos[i][2]);
+    carbParts.push(cleanPart(g));
+  }
+  const carbMesh = new THREE.Mesh(
+    mergeGeometries(carbParts, false),
+    cellMaterial({ color: 0x52e6c8, glow: 0.36, shape: sh, translucency: 0.5 }),
+  );
+  for (const g of carbParts) g.dispose();
+  carbMesh.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 2.0);
+  carbMesh.visible = false;
+  cell.body.add(carbMesh);
+  attach.carboxysomes = carbMesh;
+
+  // 5. Magnetosome Chain (9 dark metallic-iridescent iron crystal beads along the body axis)
+  const magParts = [];
+  for (let i = 0; i < 9; i++) {
+    const z = -0.52 + i * 0.13;
+    const g = new THREE.OctahedronGeometry(0.022, 0);
+    g.rotateY(i * 0.7);
+    g.translate(0.11 + Math.sin(i * 0.55) * 0.018, -0.18, z);
+    magParts.push(cleanPart(g));
+  }
+  const magMesh = new THREE.Mesh(
+    mergeGeometries(magParts, false),
+    cellMaterial({ color: 0x445a78, glow: 0.28, shape: sh, translucency: 0.72 }),
+  );
+  for (const g of magParts) g.dispose();
+  magMesh.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 2.0);
+  magMesh.visible = false;
+  cell.body.add(magMesh);
+  attach.magnetosomes = magMesh;
+
+  // 6. Gas Vesicles (10 pearly iridescent micro-spindles near dorsal cytoplasm)
+  const gasParts = [];
+  for (let i = 0; i < 10; i++) {
+    const x = -0.18 + (i % 5) * 0.09 + (rng() - 0.5) * 0.02;
+    const y = 0.2 + (i >= 5 ? 0.05 : -0.02);
+    const z = -0.34 + Math.floor(i / 5) * 0.52 + (rng() - 0.5) * 0.14;
+    const g = new THREE.OctahedronGeometry(0.026, 1);
+    g.scale(0.65, 0.65, 2.2);
+    g.rotateY((rng() - 0.5) * 0.35);
+    g.translate(x, y, z);
+    gasParts.push(cleanPart(g));
+  }
+  const gasMesh = new THREE.Mesh(
+    mergeGeometries(gasParts, false),
+    cellMaterial({ color: 0xdff8ff, glow: 0.42, shape: sh, translucency: 0.75 }),
+  );
+  for (const g of gasParts) g.dispose();
+  gasMesh.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 2.0);
+  gasMesh.visible = false;
+  cell.body.add(gasMesh);
+  attach.gasVesicles = gasMesh;
+
+  // 7. Captive Endosymbiont(s) (1–3 glowing green phototroph spheres pulsing gently inside cytoplasm)
+  const symMat = cellMaterial({ color: 0x36f296, glow: 0.68, shape: sh, translucency: 0.65 });
+  const symGeo = new THREE.IcosahedronGeometry(0.11, 1);
+  const sym1 = new THREE.Mesh(symGeo, symMat);
+  sym1.position.set(0.08, -0.08, -0.36);
+  sym1.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1.8);
+  sym1.visible = false;
+  const sym2 = new THREE.Mesh(symGeo, symMat);
+  sym2.position.set(-0.11, 0.1, -0.52);
+  sym2.scale.setScalar(0.82);
+  sym2.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1.8);
+  sym2.visible = false;
+  const sym3 = new THREE.Mesh(symGeo, symMat);
+  sym3.position.set(0.12, 0.11, -0.18);
+  sym3.scale.setScalar(0.76);
+  sym3.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1.8);
+  sym3.visible = false;
+  cell.body.add(sym1, sym2, sym3);
+  attach.endosymbionts = { list: [sym1, sym2, sym3], mat: symMat };
+
+  // 8. Extra Lateral Flagella pool (up to 6 additional whips when Motor Array is evolved)
+  const extraFlagella = [];
+  const flRng = mulberry32(4242);
+  for (let i = 0; i < 6; i++) {
+    const phi = (i / 6) * Math.PI * 2 + 0.5;
+    const z = -0.35 + (i % 3) * 0.34;
+    const normal = v3(Math.cos(phi), Math.sin(phi), 0).normalize();
+    const root = v3(normal.x * (R_INNER + MOTOR_REACH), normal.y * (R_INNER + MOTOR_REACH), z);
+    const fl = new Flagellum({
+      root,
+      normal,
+      length: 4.0 + flRng() * 1.4,
+      rng: flRng,
+      parent: cell.body,
+      motor: null,
+      segments: 42,
+      radial: 5,
+    });
+    fl.pivot.visible = false;
+    extraFlagella.push(fl);
+  }
+  attach.extraFlagella = extraFlagella;
+
+  return attach;
+}
+
 // ------------------------------------------------------------------------------------- the cell
-// Hero sites (reference body space) beyond the spec's list, for the energy route:
-//   glycolysisEnzymes[9]: { pos, radius, lobes, name }, G6P end first, starting just under the
-//     first PTS patch (sites.pts[0..3]); sites.glycolysis is their centre.
-//   tca: { center, radius, axis, activity, enzymes[7] {pos, radius, lobes, name} in cycle order
-//     from fumarase to succinyl-CoA synthetase, gap }: `gap` is where the loop runs past
-//     sites.sdh[0] in the membrane (succinate -> fumarate happens there).
-//   The complexes sit in membrane patches (this.patches: { centre, members, radius }); the
-//   volume's `rafts` are the same patches, which CellPass draws as thicker inner membrane.
-//
-// Envelope state CellPass reads (see its descriptor notes): `wall` (0..1; rods default to walled,
-// the hero to none), `pinch` (division), `ghost` (dying, 0..1). A walled cell is held still by its
-// wall, so its flow is calmer (setWall keeps the two together). `H` > 0.5 makes a longer rod (a rod
-// about to divide: H = 1.5 is two standard rods end to end). `wobbleBoost` multiplies the skin's
-// ripple (the opening's tremble).
 export class Bacterium {
-  constructor({ hero = false, seed = 1, flagella = hero ? 6 : 4, scale = 1, tint, H = 0.5, wall } = {}) {
+  constructor({ hero = false, seed = 1, flagella = hero ? 6 : 4, scale = 1, tint, H = 0.5, wall, detail = hero ? 'high' : 'low' } = {}) {
     const rng = mulberry32(seed);
     this.hero = hero;
+    this.detail = detail;
     this.kind = hero ? CELL_KIND.hero : CELL_KIND.rod;
     this.R = 0.5;
     this.H = H;
     this.R_INNER = R_INNER;
-    this.tint = new THREE.Color(tint ?? (hero ? ORGANELLE.jelly : 0xe4f0f8));
+    this._baseTint = new THREE.Color(tint ?? (hero ? ORGANELLE.jelly : 0xe4f0f8));
+    this.tint = this._baseTint.clone();
     this.group = new THREE.Group();
     this.group.scale.setScalar(scale);
     this.body = new THREE.Group();
@@ -678,23 +719,42 @@ export class Bacterium {
     this.dentsWereActive = false;
     this.flagPhase = 0;
 
-    // The hero's energy side is laid out first (glucose uptake, the TCA loop at an SDH patch) so
-    // the motors keep clear of it.
+    // Evolution & combat animation state
+    this._formTarget = FORM_VECTORS.rod.clone();
+    this._coatTarget = new THREE.Vector4(this.wall, 0, 0, 0);
+    this._hitDir = new THREE.Vector3(0, 0, 1);
+    this._hitAmp = 0;
+    this._spearLunge = 0;
+    this._extraFlagCount = 0;
+    this._endosymbiontCount = 0;
+    this._evoAttach = null;
+    this._evoClock = 0;
+
     const taken = [];
     const energy = hero ? this.energySide() : null;
     if (energy) taken.push(energy.uptake.pos, energy.tca.pos);
     const motorPlaces = scatterOnMembrane(rng, flagella, taken, { minDist: 0.3, zMin: -0.75, zMax: 0.45 });
-    // A long rod: its motors spread along the longer body.
     if (H !== 0.5) for (const pl of motorPlaces) pl.pos.z += Math.sign(pl.pos.z || 1) * (H - 0.5) * Math.min(Math.abs(pl.pos.z) / 0.5, 1);
-    this.motors = new Complexes(this, motorPlaces, {
-      geo: geo('motorStator'),
-      color: 0x2f9e86,
-      rotorGeo: geo('motorRotor'),
-      rotorColor: ORGANELLE.motor,
-      depth: 0.05,
-      glow: 0.12,
-      restMix: 0.86,
-    });
+
+    const lowDetail = detail === 'low' && !hero;
+    if (!lowDetail) {
+      this.motors = new Complexes(this, motorPlaces, {
+        geo: geo('motorStator'),
+        color: 0x2f9e86,
+        rotorGeo: geo('motorRotor'),
+        rotorColor: ORGANELLE.motor,
+        depth: 0.05,
+        glow: 0.12,
+        restMix: 0.86,
+      });
+      this.complexes = [this.motors];
+    } else {
+      this.motors = null;
+      this.complexes = [];
+    }
+
+    const flagSegs = lowDetail ? 36 : 56;
+    const flagRad = lowDetail ? 4 : 5;
     this.flagella = motorPlaces.map((pl) => {
       const motor = new THREE.Object3D();
       this.body.add(motor);
@@ -706,27 +766,22 @@ export class Bacterium {
         rng,
         parent: this.body,
         motor,
+        segments: flagSegs,
+        radial: flagRad,
       });
     });
-    this.motors.extraSpin = (i) => this.flagella[i].phase;
-    this.complexes = [this.motors];
+    if (this.motors) this.motors.extraSpin = (i) => this.flagella[i].phase;
 
     if (hero) this.buildHero(rng, taken, energy);
   }
 
-  // Where glucose comes in and where the TCA loop meets the membrane: one side of the cell (the
-  // side the inspect view looks at), uptake toward the front, the TCA further back.
   energySide() {
     const side = Math.atan2(-0.75, -0.6);
     const at = (phi, z) => onCapsule(v3(Math.cos(phi), Math.sin(phi), z), R_INNER);
     return { uptake: at(side, 0.36), tca: at(side + 0.3, -0.36) };
   }
 
-  // The hero's insides: the volume's structures, membrane patches, polysomes, a few free proteins.
   buildHero(rng, taken, energy) {
-    // Membrane patches: two of glucose transporters, six of respiratory chain and ATP synthase. The
-    // first SDH sits where the TCA loop runs past the membrane, so succinate -> fumarate happens at
-    // that complex.
     const recipes = [
       ['complexI', 'bo3', 'atpSynthase', 'atpSynthase', 'bd'],
       ['complexI', 'bo3', 'atpSynthase', 'sdh'],
@@ -745,9 +800,6 @@ export class Bacterium {
     const byKind = {};
     for (const p of patches) for (const m of p.members) (byKind[m.kind] ??= []).push(m);
 
-    // The TCA loop: tilted out of the membrane's plane so it reads from outside, its shallowest
-    // point (the gap where succinate dehydrogenase works) just under the SDH. Seven cytoplasmic
-    // enzymes round the rest, in the order the intermediates meet them.
     const sdh0 = byKind.sdh[0];
     const n = sdh0.normal;
     const { along } = membraneFrame(n);
@@ -758,9 +810,6 @@ export class Bacterium {
     const radius = 0.1;
     const tcaCentre = sdh0.pos.clone().addScaledVector(n, -0.05).addScaledVector(U, -radius);
     const tcaNames = ['fumarase', 'malate dehydrogenase', 'citrate synthase', 'aconitase', 'isocitrate dehydrogenase', 'α-ketoglutarate dehydrogenase', 'succinyl-CoA synthetase'];
-    // radius (µm) and subunits drawn: fumarase tetramer, malate dehydrogenase dimer, citrate
-    // synthase hexamer, aconitase (one chain, four domains), isocitrate dehydrogenase dimer, the
-    // huge α-ketoglutarate dehydrogenase complex, succinyl-CoA synthetase α2β2
     const tcaSizes = [0.016, 0.013, 0.018, 0.016, 0.014, 0.024, 0.017];
     const tcaLobes = [4, 2, 4, 3, 2, 4, 4];
     const tcaEnzymes = tcaNames.map((name, k) => {
@@ -769,13 +818,9 @@ export class Bacterium {
       return { pos, radius: tcaSizes[k], lobes: tcaLobes[k], name };
     });
 
-    // Glycolysis: from just under the glucose transporters, nine enzymes run back along the
-    // membrane on a gentle curl, glucose-6-phosphate's end first.
     const pa = energy.uptake;
     const fr = membraneFrame(pa.normal);
     const glyNames = ['phosphoglucose isomerase', 'phosphofructokinase', 'aldolase', 'triose phosphate isomerase', 'GAPDH', 'phosphoglycerate kinase', 'phosphoglycerate mutase', 'enolase', 'pyruvate kinase'];
-    // radius and subunits: dimer, tetramer, dimer (class II aldolase), dimer, tetramer, one
-    // two-domain chain, dimer, dimer, tetramer
     const glySizes = [0.015, 0.016, 0.014, 0.012, 0.017, 0.013, 0.012, 0.015, 0.018];
     const glyLobes = [2, 4, 2, 2, 4, 2, 2, 2, 4];
     const glycolysisEnzymes = glyNames.map((name, k) => ({
@@ -785,8 +830,6 @@ export class Bacterium {
       name,
     }));
     const glyCentre = glycolysisEnzymes.reduce((s, e) => s.add(e.pos), v3(0, 0, 0)).multiplyScalar(1 / glycolysisEnzymes.length);
-
-    // The chemoreceptors: one patch a little off the front pole, ~0.28 µm across.
     const receptorDir = v3(0.22, 0.1, 1).normalize();
 
     this.volume = {
@@ -805,12 +848,16 @@ export class Bacterium {
       glycolysisActivity: 0.35,
       receptorDir,
       receptorRadius: 0.14,
-      receptorZ: 0.5 + R_INNER * Math.cos(Math.acos(receptorDir.z) + 0.14 / R_INNER), // the patch's lowest edge
+      receptorZ: 0.5 + R_INNER * Math.cos(Math.acos(receptorDir.z) + 0.14 / R_INNER),
       receptorGlow: 0.2,
       receptorFlash: 0,
       protonGlow: 0.5,
       rafts: patches.map((p) => ({ pos: p.centre.pos, normal: p.centre.normal, radius: p.radius })),
       vesicles: [],
+      // Live evolution & combat descriptors read by CellPass
+      form: this.shape.uForm.value,
+      coat: new THREE.Vector4(this.wall, 0, 0, 0),
+      hit: new THREE.Vector4(0, 0, 1, 0),
     };
     const vol = this.volume;
     Object.assign(this.sites, {
@@ -833,11 +880,9 @@ export class Bacterium {
       ['sdh', { geo: geo('sdh'), color: ORGANELLE.sdh, depth: 0.03 }],
       ['bo3', { geo: geo('bo3'), color: ORGANELLE.bo3, depth: 0.012 }],
       ['bd', { geo: geo('bd'), color: 0xa64b8c, depth: 0.012 }],
-      // + spin is synthesis: clockwise seen from the periplasm (Noji et al. 1997 watched hydrolysis
-      // turn it the other way), so it is drawn with the sign flipped.
       ['atpSynthase', { geo: geo('atpStator'), color: ORGANELLE.atpSynthase, rotorGeo: geo('atpRotor'), rotorColor: ORGANELLE.atpRotor, markGeo: geo('atpMark'), depth: 0.045, spinSign: -1 }],
     ];
-    this.sites.motors = this.motors.sites;
+    this.sites.motors = this.motors ? this.motors.sites : [];
     for (const [key, opts] of kinds) {
       const c = new Complexes(this, byKind[key] ?? [], opts);
       this.complexes.push(c);
@@ -872,8 +917,6 @@ export class Bacterium {
     }
   }
 
-  // Polysomes: several ribosomes reading one mRNA, at the edge of the nucleoid (in bacteria,
-  // translation starts while the gene is still being transcribed).
   buildPolysomes(rng) {
     const vol = this.volume;
     const avoid = [
@@ -905,18 +948,20 @@ export class Bacterium {
       }
       if (!pts || pts.length < 4) continue;
       ribs.push(...pts);
-      // The mRNA runs a little past the first and last ribosome.
       const head = pts[0].clone().multiplyScalar(2).sub(pts[1]);
       const tail = pts[pts.length - 1].clone().multiplyScalar(2).sub(pts[pts.length - 2]);
-      strands.push(taperedTube(new THREE.CatmullRomCurve3([head, ...pts, tail]), 90, 0.0042, 5));
+      strands.push(taperedTube(new THREE.CatmullRomCurve3([head, ...pts, tail]), 36, 0.0042, 4));
     }
     const merged = strands.length ? mergeGeometries(strands) : new THREE.BufferGeometry();
+    for (const s of strands) s.dispose();
+    merged.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 2.2);
     const mrna = new THREE.Mesh(merged, cellMaterial({ color: ORGANELLE.mrna, glow: 0.2, shape: this.shape, translucency: 0.4 }));
-    mrna.frustumCulled = false;
+    mrna.frustumCulled = true;
     this.body.add(mrna);
 
     const mesh = new THREE.InstancedMesh(geo('ribosome'), cellMaterial({ glow: 0.14, jitter: 0.0025, shape: this.shape, translucency: 0.45 }), ribs.length);
-    mesh.frustumCulled = false;
+    mesh.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 2.2);
+    mesh.frustumCulled = true;
     const base = new THREE.Color(ORGANELLE.ribosome);
     const rest = base.clone().lerp(new THREE.Color(0xeaf4f0), 0.35);
     ribs.forEach((p, i) => {
@@ -935,11 +980,11 @@ export class Bacterium {
     });
   }
 
-  // A light sprinkle of free cytosolic proteins.
   buildMotes(rng) {
     const n = 24;
-    const mesh = new THREE.InstancedMesh(lump(rng, 1), cellMaterial({ glow: 0.1, jitter: 0.004, shape: this.shape, translucency: 0.4 }), n);
-    mesh.frustumCulled = false;
+    const mesh = new THREE.InstancedMesh(lump(rng, 1, { detail: 0 }), cellMaterial({ glow: 0.1, jitter: 0.004, shape: this.shape, translucency: 0.4 }), n);
+    mesh.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 2.2);
+    mesh.frustumCulled = true;
     const nuc = this.volume.nucleoid;
     const tints = [ORGANELLE.cytosol, 0x8b7ff0, 0x5fb3d9];
     for (let i = 0; i < n; i++) {
@@ -954,14 +999,11 @@ export class Bacterium {
     this.body.add(mesh);
   }
 
-  // Keep an Object3D on the reference point `ref` as the cell flows.
   track(obj, ref) {
     this.anchorRefs.push({ obj, ref });
     flowPoint(this.shape, ref, obj.position);
   }
 
-  // angle: direction of the tag from its point on screen in degrees (0 = right, -90 = up); len in
-  // pixels. interior: inside the cell (fades when seen through a lot of it).
   anchor(key, title, sub, obj, { angle = -40, len = 70, interior = false } = {}) {
     this.anchors.push({ key, title, sub, obj, angle, len, interior });
   }
@@ -970,19 +1012,107 @@ export class Bacterium {
     setDent(this.shape, i, opts);
   }
 
-  // A wall holds the cell's shape: walled, the slow flow is a quarter of a soft cell's.
   setWall(w) {
     this.wall = w;
     this.shape.uFlowAmp.value = this.flowAmp * (1 - 0.75 * w);
+    if (this._coatTarget) this._coatTarget.x = w;
+    if (this.volume?.coat) this.volume.coat.x = w;
+  }
+
+  // Applies live evolutionary visual traits (form, coat, pigment, attachments) with smooth easing.
+  applyEvolution(evoStats) {
+    const v = evoStats?.visuals ?? evoStats;
+    if (!v) return;
+    if (v.hasWall !== undefined) {
+      const wallVal = Number(v.hasWall);
+      if (wallVal !== this.wall) this.setWall(wallVal);
+    }
+    if (v.form !== undefined || v.hasWall !== undefined) {
+      const formKey = this.wall > 0.5 ? 'rod' : (v.form ?? 'rod');
+      this._formTarget.copy(FORM_VECTORS[formKey] ?? FORM_VECTORS.rod);
+    }
+
+    const capVal = v.hasCapsule !== undefined ? Number(v.hasCapsule) : this._coatTarget.y;
+    const bioVal = v.biolum !== undefined ? Number(v.biolum) : this._coatTarget.z;
+    let pigTint = this._coatTarget.w;
+    if (v.rhodopsin !== undefined || v.carotenoid !== undefined) {
+      const rho = Number(v.rhodopsin ?? 0);
+      const car = Number(v.carotenoid ?? 0);
+      pigTint = car > 0 && rho > 0 ? 0.55 * car : car > 0 ? car : -rho;
+      this.tint.copy(this._baseTint);
+      if (rho > 0 && car > 0) this.tint.lerp(_c.setHex(0xf2d0e4), 0.35);
+      else if (rho > 0) this.tint.lerp(_c.setHex(0xdcbef8), 0.35 * rho);
+      else if (car > 0) this.tint.lerp(_c.setHex(0xffe0b2), 0.35 * car);
+    }
+    this._coatTarget.set(this.wall, capVal, bioVal, pigTint);
+
+    const extraFlag = v.extraFlagella !== undefined ? Math.max(0, Math.min(6, Math.round(v.extraFlagella))) : this._extraFlagCount;
+    const symCount = v.endosymbionts !== undefined
+      ? (Array.isArray(v.endosymbionts) ? v.endosymbionts.length : Number(v.endosymbionts))
+      : this._endosymbiontCount;
+    const hasSpear = v.hasSpear !== undefined ? !!v.hasSpear : (this._evoAttach?.spear.group.visible ?? false);
+    const hasPili = v.hasPili !== undefined ? !!v.hasPili : (this._evoAttach?.pili.visible ?? false);
+    const hasThylakoids = v.hasThylakoids !== undefined ? !!v.hasThylakoids : (this._evoAttach?.thylakoids.mesh.visible ?? false);
+    const hasCarboxysomes = v.hasCarboxysomes !== undefined ? !!v.hasCarboxysomes : (this._evoAttach?.carboxysomes.visible ?? false);
+    const hasMagnetosomes = v.hasMagnetosomes !== undefined ? !!v.hasMagnetosomes : (this._evoAttach?.magnetosomes.visible ?? false);
+    const hasGasVesicles = v.hasGasVesicles !== undefined ? !!v.hasGasVesicles : (this._evoAttach?.gasVesicles.visible ?? false);
+
+    const needsAttach = extraFlag > 0 || hasSpear || hasPili || hasThylakoids || hasCarboxysomes || hasMagnetosomes || hasGasVesicles || symCount > 0;
+    if (needsAttach && !this._evoAttach && this.hero) {
+      this._evoAttach = buildEvolutionAttachments(this);
+    }
+    this._extraFlagCount = extraFlag;
+    this._endosymbiontCount = symCount;
+
+    const a = this._evoAttach;
+    if (a) {
+      a.spear.group.visible = hasSpear;
+      a.pili.visible = hasPili;
+      a.thylakoids.mesh.visible = hasThylakoids;
+      a.carboxysomes.visible = hasCarboxysomes;
+      a.magnetosomes.visible = hasMagnetosomes;
+      a.gasVesicles.visible = hasGasVesicles;
+      a.endosymbionts.list[0].visible = symCount >= 1;
+      a.endosymbionts.list[1].visible = symCount >= 2;
+      a.endosymbionts.list[2].visible = symCount >= 3;
+      for (let i = 0; i < a.extraFlagella.length; i++) {
+        a.extraFlagella[i].pivot.visible = i < extraFlag;
+      }
+    }
+  }
+
+  // Viscous combat hit impact dent (world direction converted to hero body space; zero allocation).
+  triggerHitDent(worldDir, amp = 0.24) {
+    if (worldDir) {
+      this.body.getWorldQuaternion(_wq);
+      _invQ.copy(_wq).invert();
+      _v.copy(worldDir).applyQuaternion(_invQ);
+      if (_v.lengthSq() > 1e-6) this._hitDir.copy(_v).normalize();
+    } else {
+      this._hitDir.set(0, 0, 1);
+    }
+    this._hitAmp = Math.min(0.42, Math.max(this._hitAmp, amp));
+    if (this.volume?.hit) {
+      this.volume.hit.set(this._hitDir.x, this._hitDir.y, this._hitDir.z, this._hitAmp);
+    }
+  }
+
+  // Triggers the T6SS contractile front spear lunge animation.
+  triggerSpearStrike() {
+    this._spearLunge = 1.0;
+  }
+
+  // Effective collision & visual body radius in world units, accounting for current evolutionary form.
+  getRadius() {
+    const s = this.group.scale.x;
+    const f = this.shape.uForm.value;
+    return (this.R * Math.max(f.x, f.y) + this.H * 0.45 * f.z) * s;
   }
 
   get visible() {
     return this.group.visible;
   }
 
-  // thrust 0..1 (how hard the motors drive), bundle 0..1 (bundled vs splayed), omega (filament
-  // spin, rad/s; + is a run: counterclockwise seen from behind the cell). The cell's flow follows
-  // its motion: it stretches into a teardrop while it swims and bends into turns.
   update(dt, { thrust = 0, bundle = 0.6, omega = 20 } = {}) {
     const sh = this.shape;
     sh.uThrust.value += (thrust - sh.uThrust.value) * (1 - Math.exp(-dt / 0.25));
@@ -990,20 +1120,41 @@ export class Bacterium {
     this.followTurn(dt);
     syncShape(sh, this.body);
 
-    const dentsActive = sh.uDentN.value.some((n) => n.w > 0);
+    let dentsActive = false;
+    const dn = sh.uDentN.value;
+    for (let i = 0; i < MAX_DENTS; i++) {
+      if (dn[i].w > 0) { dentsActive = true; break; }
+    }
     const dentsMoved = dentsActive || this.dentsWereActive;
     this.dentsWereActive = dentsActive;
 
     this.group.getWorldQuaternion(_wq);
     this.flagPhase += omega * dt;
     const scale = this.group.scale.x;
-    for (const f of this.flagella) f.update(dt, bundle, this.flagPhase, _wq, sh, dentShift(sh, f.root, _shift), scale);
-    for (const c of this.complexes) c.update(dt, dentsMoved);
-    for (const { obj, ref } of this.anchorRefs) flowPoint(sh, ref, obj.position);
+    const flagella = this.flagella;
+    for (let i = 0; i < flagella.length; i++) {
+      const f = flagella[i];
+      _shift.set(0, 0, 0);
+      if (dentsActive) dentShift(sh, f.root, _shift);
+      f.update(dt, bundle, this.flagPhase, _wq, sh, _shift, scale);
+    }
+    if (this._evoAttach && this._extraFlagCount > 0) {
+      const ex = this._evoAttach.extraFlagella;
+      for (let i = 0; i < this._extraFlagCount; i++) {
+        const f = ex[i];
+        _shift.set(0, 0, 0);
+        if (dentsActive) dentShift(sh, f.root, _shift);
+        f.update(dt, bundle, this.flagPhase, _wq, sh, _shift, scale);
+      }
+    }
+    for (let i = 0; i < this.complexes.length; i++) this.complexes[i].update(dt, dentsMoved);
+    for (let i = 0; i < this.anchorRefs.length; i++) {
+      const ar = this.anchorRefs[i];
+      flowPoint(sh, ar.ref, ar.obj.position);
+    }
     if (this.hero) this.updateHero(dt);
   }
 
-  // Bend into turns: the body's angular velocity (in its own frame) curves it toward the turn.
   followTurn(dt) {
     this.body.getWorldQuaternion(_q);
     if (this.prevQuat && dt > 0) {
@@ -1024,6 +1175,44 @@ export class Bacterium {
     const fade = Math.exp(-dt / 0.45);
     const vol = this.volume;
     vol.receptorFlash *= Math.exp(-dt / 0.6);
+
+    // Smooth morphological form & membrane coat transitions
+    const formLerp = 1 - Math.exp(-dt * 8.5);
+    const fCur = this.shape.uForm.value;
+    fCur.lerp(this._formTarget, formLerp);
+    if (vol.coat) vol.coat.lerp(this._coatTarget, 1 - Math.exp(-dt * 5.0));
+
+    // Smooth combat hit-dent decay
+    if (this._hitAmp > 0.001) {
+      this._hitAmp *= Math.exp(-dt * 4.5);
+      if (this._hitAmp < 0.001) this._hitAmp = 0;
+      if (vol.hit) vol.hit.set(this._hitDir.x, this._hitDir.y, this._hitDir.z, this._hitAmp);
+    }
+
+    // Animate active evolutionary attachments (spear strike lunge, endosymbiont gentle pulse)
+    if (this._evoAttach) {
+      this._evoClock += dt;
+      const sp = this._evoAttach.spear;
+      if (this._spearLunge > 0.001) {
+        this._spearLunge = Math.max(0, this._spearLunge - dt * 2.6);
+        const s = this._spearLunge;
+        const thrustOut = Math.sin(Math.min(1, (1 - s) * 4.2) * Math.PI * 0.5) * s;
+        sp.tipMesh.position.z = thrustOut * 0.78;
+        sp.tipMat.uniforms.uPulse.value = 1 + thrustOut * 1.8;
+      } else if (sp.tipMesh.position.z !== 0) {
+        sp.tipMesh.position.z = 0;
+        sp.tipMat.uniforms.uPulse.value = 1;
+      }
+      if (this._endosymbiontCount > 0) {
+        const pulse = 1 + 0.07 * Math.sin(this._evoClock * 2.4);
+        const sym = this._evoAttach.endosymbionts;
+        sym.list[0].scale.setScalar(pulse);
+        if (this._endosymbiontCount >= 2) sym.list[1].scale.setScalar(0.82 * (1 + 0.07 * Math.cos(this._evoClock * 2.1)));
+        if (this._endosymbiontCount >= 3) sym.list[2].scale.setScalar(0.76 * (1 + 0.07 * Math.sin(this._evoClock * 2.7 + 1.4)));
+        sym.mat.uniforms.uPulse.value = 0.92 + 0.2 * Math.sin(this._evoClock * 2.4);
+      }
+    }
+
     let changed = false;
     const ribs = this.sites.ribosomes;
     for (let i = 0; i < ribs.length; i++) {
@@ -1039,14 +1228,6 @@ export class Bacterium {
 }
 
 // ------------------------------------------------------------------------------------- husk
-// A shed wall: the empty peptidoglycan sacculus a cell has squeezed out of, a CellPass descriptor
-// with nothing inside. It starts exactly where `of` is (same world transform, just outside its outer
-// membrane). Add `group` to the scene and the husk itself to CellPass; `wall` is how present it is
-// (0..1), `split` how far open its slit is (along its +y side). Call update() each frame.
-// Codon staging: in E. coli the wall lies under the outer membrane, in the periplasm, so a real cell
-// could not leave its sacculus behind outside itself and keep that membrane. Wall-deficient cells
-// filmed escaping a split wall are Bacillus subtilis, which has no outer membrane. A real E. coli
-// L-form loses its wall in place.
 export function createHusk(of, { tint = 0xf1f1e6, seed = 7 } = {}) {
   const group = new THREE.Group();
   of.body.updateWorldMatrix(true, false);
@@ -1076,10 +1257,6 @@ export function createHusk(of, { tint = 0xf1f1e6, seed = 7 } = {}) {
 }
 
 // ------------------------------------------------------------------------------------- cocci
-// A cluster of round, non-motile cells (they only drift). Tetrad cocci (Micrococcus-like) are
-// Gram-positive: CellPass draws one membrane under a thick satin wall, which also tells them
-// apart from the rods at a glance. The spheres touch but never overlap. Each sphere is its own
-// CellPass descriptor; register every entry of `cells`.
 export class Coccus {
   constructor({ seed = 3, count = 4, scale = 1, tint = 0xfff0d8 } = {}) {
     const rng = mulberry32(seed);

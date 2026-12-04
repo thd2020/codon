@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
-import { tokenMaterial, organicMaterial, flowPoint } from './materials.js';
+import { tokenMaterial, organicMaterial, flowPoint, dentShift } from './materials.js';
 import { METABOLITE } from './palette.js';
 
 // The hero's energy route, as real E. coli runs it, drawn with beads inside the cell.
@@ -88,6 +88,7 @@ const synthEquilibrium = (atp) => 120 + 60 * atp + 80 * smooth(0.85, 1, atp);
 export class Ledger {
   constructor({ synthases = 8, config = CONFIG } = {}) {
     this.config = config;
+    this.storageMul = 1;
     this.protons = -config.start.pmf / config.pmfPerProton;
     this.atp = config.start.atp * config.maxAtp;
     this.pep = config.pep;
@@ -97,18 +98,35 @@ export class Ledger {
     this.made = {
       glucose: 0, aminoAcids: 0, pyruvate: 0, acetylCoA: 0,
       nadh: 0, nadhOxidised: 0, qh2Sdh: 0, qh2ComplexI: 0, qh2Oxidised: 0,
-      atpSubstrate: 0, atpInvested: 0, atpSynthase: 0, atpHydrolysed: 0, atpUsed: 0, atpSpilled: 0,
+      atpSubstrate: 0, atpInvested: 0, atpSynthase: 0, atpHydrolysed: 0, atpUsed: 0, atpSpilled: 0, atpBonus: 0,
       co2: 0, o2: 0, formate: 0, acetate: 0, ethanol: 0, nh3: 0,
-      protonsRespiration: 0, protonsReverse: 0, protonsSynthase: 0, protonsMotor: 0, protonsLeak: 0,
+      protonsRespiration: 0, protonsReverse: 0, protonsSynthase: 0, protonsMotor: 0, protonsLeak: 0, protonsPhoto: 0,
     };
   }
 
+  get maxAtp() {
+    return this.config.maxAtp * this.storageMul;
+  }
+
+  get maxProtons() {
+    return this.config.maxProtons * this.storageMul;
+  }
+
   get pmf() {
-    return -this.protons * this.config.pmfPerProton;
+    const c = this.config;
+    if (this.storageMul <= 1) return -this.protons * c.pmfPerProton;
+    // Storage Granules expand the H+ reserve above 75% baseline capacity without dropping resting Δp
+    // or triggering the -182 mV membrane leak knee prematurely.
+    const kneeP = c.maxProtons * 0.75;
+    if (this.protons <= kneeP) return -this.protons * c.pmfPerProton;
+    const spanP = Math.max(this.maxProtons - kneeP, 1);
+    const baseMv = kneeP * c.pmfPerProton;
+    const headMv = c.maxProtons * c.pmfPerProton - baseMv;
+    return -(baseMv + ((this.protons - kneeP) / spanP) * headMv);
   }
 
   get atpFraction() {
-    return this.atp / this.config.maxAtp;
+    return this.atp / this.maxAtp;
   }
 
   // Net ATP from substrate-level phosphorylation (what glycolysis, the TCA cycle and fermentation
@@ -144,7 +162,7 @@ export class Ledger {
 
   // One ATP into the pool. What a full pool cannot hold is counted as spilled, not as made.
   gainAtp() {
-    const max = this.config.maxAtp;
+    const max = this.maxAtp;
     this.made.atpSpilled += Math.max(this.atp + 1 - max, 0);
     this.atp = Math.min(this.atp + 1, max);
   }
@@ -304,6 +322,46 @@ export class Ledger {
     const use = Math.min(this.atp, (growth + c.chemotaxis * smooth(0.02, 0.2, a)) * dt);
     this.atp -= use;
     this.made.atpUsed += use;
+  }
+
+  // Safe spend/add hooks for weapons, combat leaks, burst, phototrophy, and endosymbionts.
+  // Always clamps cleanly to >= 0 and returns whether the pool held at least `amount`.
+  spendAtp(amount) {
+    if (!(amount > 0)) return true;
+    const hadEnough = this.atp >= amount;
+    const taken = Math.min(this.atp, amount);
+    this.atp = Math.max(0, this.atp - amount);
+    this.made.atpUsed += taken;
+    return hadEnough;
+  }
+
+  spendProtons(amount) {
+    if (!(amount > 0)) return true;
+    const hadEnough = this.protons >= amount;
+    const taken = Math.min(this.protons, amount);
+    this.protons = Math.max(0, this.protons - amount);
+    this.made.protonsLeak += taken;
+    return hadEnough;
+  }
+
+  addProtons(amount) {
+    if (!(amount > 0)) return 0;
+    const max = this.maxProtons;
+    const before = this.protons;
+    this.protons = Math.min(before + amount, max);
+    const added = this.protons - before;
+    this.made.protonsPhoto += added;
+    return added;
+  }
+
+  addAtp(amount) {
+    if (!(amount > 0)) return 0;
+    const max = this.maxAtp;
+    const before = this.atp;
+    this.atp = Math.min(before + amount, max);
+    const added = this.atp - before;
+    this.made.atpBonus += added;
+    return added;
   }
 }
 
@@ -531,29 +589,6 @@ function beadMaterial(shape) {
   return m;
 }
 
-// Where the membrane at reference point (x, y, z) has sunk into an endocytic pocket, added to out.
-// The same as bacterium.js's dentShift() (and CellPass's dents()), which carries the membrane
-// complexes into a pocket; beads bound for them follow.
-function addDent(shape, x, y, z, out) {
-  for (let k = 0; k < shape.uDentN.value.length; k++) {
-    const N = shape.uDentN.value[k];
-    if (N.w <= 0) continue;
-    const C = shape.uDentC.value[k];
-    const r = C.w;
-    const wx = x - C.x, wy = y - C.y, wz = z - C.z;
-    const along = wx * N.x + wy * N.y + wz * N.z;
-    const l2 = wx * wx + wy * wy + wz * wz - along * along;
-    const near = THREE.MathUtils.smoothstep(along, -2.2 * r - N.w, -0.6 * r);
-    const pocket = N.w * Math.exp(-l2 / (r * r)) * near;
-    const lid = shape.uDentP.value[k] * pocket * Math.exp(-(((along + 0.35 * r) / (0.45 * r)) ** 2));
-    const d = pocket - 1.1 * lid;
-    out.x -= N.x * d;
-    out.y -= N.y * d;
-    out.z -= N.z * d;
-  }
-  return out;
-}
-
 // ------------------------------------------------------------------------------------- metabolism
 export class Metabolism {
   // capacity: beads in the pool (one instance each)
@@ -569,7 +604,7 @@ export class Metabolism {
     this.motorTurn = 0;
     this.fed = 0.5;
     this.carbonSeen = 0;
-    this.acc = { motor: 0, synth: 0, reverse: 0, feed: 0 };
+    this.acc = { motor: 0, synth: 0, reverse: 0, feed: 0, carboxysome: 0 };
     this.spinPending = new Float32Array(this.syn.length);
     // How much H+ has just been pumped near each synthase. Protons spread through the whole
     // periplasm in reality; drawing them at the synthases next to the pumps keeps each patch's
@@ -705,6 +740,7 @@ export class Metabolism {
     for (let i = 0; i < n; i++) this.freeList[i] = n - 1 - i;
     this.nFree = n;
     this.hi = -1;
+    this._prevHi = -1;
     this.critical = 0; // beads on route steps that matter to the books
     this.atPts = 0; // glucose in or on its way into a transporter
     this.taskCount = new Uint16Array(32);
@@ -712,9 +748,8 @@ export class Metabolism {
     this.base = STYLE.map(([hex]) => new THREE.Color(hex));
     this.mesh = null;
     if (!this.hero.body || !this.hero.shape) return; // headless: the ledger and the beads still run
-    // One instance per bead. Beads are a few to a dozen pixels across in a 540 px view, and their
-    // floor grows with the screen: 320 triangles keep a big one's edge round on a 4K display.
-    const geo = new THREE.IcosahedronGeometry(1, 2);
+    // One instance per bead (3-6 px dots): detail 1 (80 tris) renders smoothly while saving ~240 tris/bead.
+    const geo = new THREE.IcosahedronGeometry(1, 1);
     const shapeAttr = new THREE.InstancedBufferAttribute(new Float32Array(n * 2), 2);
     shapeAttr.setUsage(THREE.DynamicDrawUsage);
     geo.setAttribute('aShape', shapeAttr);
@@ -822,6 +857,28 @@ export class Metabolism {
       return true;
     }
     return false;
+  }
+
+  // Direct energy pool helpers for combat, weapons, phototrophy, and endosymbionts.
+  spendAtp(amount) {
+    return this.ledger.spendAtp(amount);
+  }
+
+  spendProtons(amount) {
+    return this.ledger.spendProtons(amount);
+  }
+
+  addProtons(amount) {
+    const added = this.ledger.addProtons(amount);
+    if (added > 0) {
+      const bump = (added / Math.max(this.heat.length, 1)) * 0.45;
+      for (let k = 0; k < this.heat.length; k++) this.heat[k] += bump;
+    }
+    return added;
+  }
+
+  addAtp(amount) {
+    return this.ledger.addAtp(amount);
   }
 
   // ----------------------------------------------------------------------------------- beads
@@ -1470,14 +1527,51 @@ export class Metabolism {
   }
 
   // ----------------------------------------------------------------------------------- pools
-  draws(dt, thrust) {
+  draws(dt, thrust, light = 0, evoStats = null, endosymbiontPower = 0) {
     const L = this.ledger;
+    const hasEvo = evoStats != null;
+    L.storageMul = hasEvo ? Math.max(1, evoStats.storageMul ?? 1) : 1;
+
+    // Phototrophy (Proteorhodopsin, Thylakoids, Spherical Microlens) & Endosymbionts pump real H+
+    // into the periplasm in daylight, visibly brightening protonGlow and driving synthases/motors.
+    const l = clamp(light || 0, 0, 1.5);
+    if (hasEvo) {
+      const photoRate = Math.max(0, evoStats.photoRate ?? 0);
+      if (photoRate > 0 && l > 0.01) {
+        this.addProtons(photoRate * l * 12 * dt);
+      }
+      // evolution.js already folds endosymbionts into photoRate & carboxysomeRate; only add a
+      // modest steady ATP trickle here so domesticated phototrophs never double-count H+ pumping.
+      const symPower = Math.max(0, evoStats.endosymbiontPower ?? 0, endosymbiontPower || 0);
+      if (symPower > 0) {
+        this.addAtp(symPower * (0.35 + 0.65 * l) * 1.4 * dt);
+      }
+      const carboxysomeRate = Math.max(0, evoStats.carboxysomeRate ?? 0);
+      if (carboxysomeRate > 0 && l > 0.05) {
+        this.acc.carboxysome = Math.min(this.acc.carboxysome + carboxysomeRate * l * dt, 2);
+        if (this.acc.carboxysome >= 1 && this.deliver('glucose', this.gly[0])) {
+          this.acc.carboxysome--;
+        }
+      }
+    } else if (endosymbiontPower > 0) {
+      this.addProtons(endosymbiontPower * (0.25 + 0.75 * l) * 8 * dt);
+      this.addAtp(endosymbiontPower * (0.3 + 0.7 * l) * 1.6 * dt);
+    }
+
     const mv = -L.pmf;
     const atp = L.atpFraction;
     const room = this.nFree > this.reserve;
-    // Flagellar motors: H+ through the stators while swimming.
+    // Flagellar motors: H+ through the stators while swimming (supports Burst sprint thrust > 1).
     const power = motorPowerAt(L.pmf);
-    this.acc.motor += CONFIG.motorDraw * clamp(thrust, 0, 1) * power * dt;
+    const tClamped = clamp(thrust, 0, 2.5);
+    let motorFactor = tClamped;
+    if (hasEvo) {
+      const motorEff = Math.max(0.4, evoStats.motorEffMul ?? 1);
+      const burstCost = Math.max(0.3, evoStats.burstCostMul ?? 1);
+      const effThrust = tClamped > 1 ? 1 + (tClamped - 1) * burstCost : tClamped;
+      motorFactor = effThrust / motorEff;
+    }
+    this.acc.motor += CONFIG.motorDraw * motorFactor * power * dt;
     while (this.acc.motor >= 1) {
       this.acc.motor--;
       if (!L.drawProton()) {
@@ -1488,8 +1582,10 @@ export class Metabolism {
     }
     // ATP synthase: turns forward when Δp is above its balance point (and not at all with no ADP
     // left to phosphorylate).
-    const drive = L.atp >= CONFIG.maxAtp - 1 ? 0 : clamp((mv - synthEquilibrium(atp)) / CONFIG.synthSpan, 0, 1);
-    this.acc.synth += CONFIG.synthMax * drive * dt;
+    const synthScale = hasEvo ? Math.max(0.5, evoStats.atpYieldMul ?? 1) : 1;
+    const eqShift = hasEvo ? clamp(evoStats.lowO2Resilience ?? 0, 0, 0.85) * 12 : 0;
+    const drive = L.atp >= L.maxAtp - 1 ? 0 : clamp((mv - (synthEquilibrium(atp) - eqShift)) / CONFIG.synthSpan, 0, 1);
+    this.acc.synth += CONFIG.synthMax * synthScale * drive * dt;
     while (this.acc.synth >= 1) {
       this.acc.synth--;
       if (!L.drawProton()) {
@@ -1634,17 +1730,17 @@ export class Metabolism {
   }
 
   // ----------------------------------------------------------------------------------- update
-  update(dt, { thrust = 0, oxygen = 1 } = {}) {
+  update(dt, { thrust = 0, oxygen = 1, light = 0, evoStats = null, endosymbiontPower = 0 } = {}) {
     if (this.warm > 0) {
       const w = this.warm;
       this.warm = 0;
-      for (let k = 0; k < Math.round(w * 30); k++) this.advance(1 / 30, thrust, oxygen);
+      for (let k = 0; k < Math.round(w * 30); k++) this.advance(1 / 30, thrust, oxygen, light, evoStats, endosymbiontPower);
     }
-    this.advance(dt, thrust, oxygen);
+    this.advance(dt, thrust, oxygen, light, evoStats, endosymbiontPower);
     this.draw();
   }
 
-  advance(dt, thrust, oxygen) {
+  advance(dt, thrust, oxygen, light = 0, evoStats = null, endosymbiontPower = 0) {
     const ox = this.debugOxygen ?? oxygen ?? 1;
     this.oxygen = ox;
     // Which way the chain runs, with a little hysteresis so a cell at the boundary doesn't flicker.
@@ -1660,7 +1756,7 @@ export class Metabolism {
       if (this.acc.feed >= 1 && this.uptakeGlucose()) this.acc.feed--;
     }
 
-    this.draws(dt, thrust);
+    this.draws(dt, thrust, light, evoStats, endosymbiontPower);
 
     const taskCount = this.taskCount;
     taskCount.fill(0);
@@ -1746,7 +1842,7 @@ export class Metabolism {
     tot.o2 = M.o2;
     tot.atpMade = L.atpMade;
     tot.nadh = M.nadh;
-    tot.protonsPumped = M.protonsRespiration + M.protonsReverse;
+    tot.protonsPumped = M.protonsRespiration + M.protonsReverse + M.protonsPhoto;
     tot.ethanol = M.ethanol;
     tot.acetate = M.acetate;
     tot.formate = M.formate;
@@ -1767,6 +1863,12 @@ export class Metabolism {
     r[key] += ((now - this.last[key]) / dt - r[key]) * (1 - Math.exp(-dt / tau));
     this.last[key] = now;
     return r[key];
+  }
+
+  _uploadRange(attr, count) {
+    attr.clearUpdateRanges();
+    attr.addUpdateRange(0, count);
+    attr.needsUpdate = true;
   }
 
   // Bead positions, shapes, sizes and colours into the InstancedMesh; anchors and the PDH onto the
@@ -1804,8 +1906,19 @@ export class Metabolism {
     // The H+ circuit is drawn only while an H+ bead is more than a speck (about 2 real pixels
     // across); from further away the periplasm's glow carries Δp.
     this.hLod = this.camera ? smooth(1.6, 2.6, (2 * STYLE[K.proton][1]) / pxScreen) : 1;
-    const dn = shape.uDentN?.value ?? [];
-    this.dents = dn.some((N) => N.w > 0);
+
+    // Zero-alloc check for active endocytic dents.
+    const dn = shape?.uDentN?.value;
+    let hasDents = false;
+    if (dn) {
+      for (let k = 0; k < dn.length; k++) {
+        if (dn[k].w > 0) {
+          hasDents = true;
+          break;
+        }
+      }
+    }
+    this.dents = hasDents;
 
     const M = mesh.instanceMatrix.array;
     for (let i = 0; i <= this.hi; i++) {
@@ -1823,14 +1936,19 @@ export class Metabolism {
       // a brief brightening as each bead is made
       this.put(i, s, st[3] * (1 + 0.5 * Math.exp(-age / 0.2)), st);
     }
-    // Upload only the slots in use.
+
+    // Upload only the slots in use; skip GPU uploads completely when no beads are active or cleared.
     const n = this.hi + 1;
-    mesh.count = Math.max(n, 1);
-    for (const [attr, size] of [[mesh.instanceMatrix, 16], [mesh.instanceColor, 3], [this.shapeAttr, 2]]) {
-      attr.clearUpdateRanges();
-      attr.addUpdateRange(0, Math.max(n, 1) * size);
-      attr.needsUpdate = true;
+    const dirty = Math.max(n, this._prevHi + 1);
+    if (dirty > 0) {
+      mesh.count = n > 0 ? n : 0;
+      this._uploadRange(mesh.instanceMatrix, dirty * 16);
+      this._uploadRange(mesh.instanceColor, dirty * 3);
+      this._uploadRange(this.shapeAttr, dirty * 2);
+    } else {
+      mesh.count = 0;
     }
+    this._prevHi = this.hi;
   }
 
   // Instance i: bead i where it is now on its leg, at radius s and brightness b. A comet bead on the
@@ -1858,7 +1976,7 @@ export class Metabolism {
       w0 * A[p + 1] + w1 * C[p + 1] + w2 * B[p + 1] + wob * Math.sin(age * 3.7 + ph * 1.7),
       w0 * A[p + 2] + w1 * C[p + 2] + w2 * B[p + 2] + wob * Math.sin(age * 4.6 + ph * 2.3),
     );
-    if (this.dents) addDent(this.hero.shape, _w.x, _w.y, _w.z, _w);
+    if (this.dents) dentShift(this.hero.shape, _w, _w);
     let tail = 1, sx = s, sy = s, sz = s;
     if (st[4] === LOZENGE) {
       // flat in the membrane (thin along its normal), long the way it slides

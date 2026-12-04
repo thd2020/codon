@@ -27,6 +27,7 @@ export class Player {
     this.requested = 0; // thrust asked of the motors this frame, before motorPower
     this.maxSpeed = 7; // µm/s: about a quarter of a free E. coli's 20-30 µm/s (staging, so it can be steered)
     this.tumble = 0;
+    this.tumbleCooldown = 0;
     this.tumbleAxis = new THREE.Vector3(1, 0, 0);
     this.spinRate = 0;
     this.idle = 0;
@@ -36,37 +37,134 @@ export class Player {
     // False while the opening owns the input (intro.js sets it): no key reaches the cell then, so a
     // Tab or F pressed in the garden does not wait to fire on the game's first frame.
     this.enabled = true;
+    // True while an overlay drawer (Evolution Tree / Codex) is open: ignores movement keys cleanly
+    // without dropping held-key state.
+    this.paused = false;
+    // True while holding Right-Mouse for a low-Reynolds-number Proton Burst Sprint.
+    this.bursting = false;
+    this._rmbDown = false;
+    this._lastEvoStats = null;
+    this._lastDewWorld = null;
+    this._dom = controls?.domElement ?? null;
 
-    addEventListener('keydown', (e) => {
-      if (!this.enabled) return;
+    this._onKeyDown = (e) => {
+      if (!this.enabled || this.paused) return;
+      const tag = e.target?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.target?.isContentEditable) return;
       if (e.code === 'Tab') {
         e.preventDefault();
         if (!e.repeat) this.inspect = !this.inspect;
         return;
       }
-      if (e.code === 'KeyF' && !e.repeat) this.startTumble();
+      if (e.code === 'KeyF' && !e.repeat) this.startTumble(this._lastEvoStats);
       this.keys.add(e.code);
       this.started = true;
-    });
-    addEventListener('keyup', (e) => this.keys.delete(e.code));
-    addEventListener('blur', () => this.keys.clear());
+    };
+    this._onKeyUp = (e) => this.keys.delete(e.code);
+    this._onBlur = () => {
+      this.keys.clear();
+      this._rmbDown = false;
+      this.bursting = false;
+    };
+    this._onPointerDown = (e) => {
+      if (e.button !== 2 || !this.enabled || this.paused) return;
+      this._rmbDown = true;
+      this.started = true;
+    };
+    this._onPointerUp = (e) => {
+      if (e.button === 2) this._rmbDown = false;
+    };
+    this._onContextMenu = (e) => {
+      e.preventDefault();
+    };
+
+    if (typeof addEventListener === 'function') {
+      addEventListener('keydown', this._onKeyDown);
+      addEventListener('keyup', this._onKeyUp);
+      addEventListener('blur', this._onBlur);
+      addEventListener('pointerup', this._onPointerUp);
+    }
+    if (this._dom?.addEventListener) {
+      this._dom.addEventListener('pointerdown', this._onPointerDown);
+      this._dom.addEventListener('contextmenu', this._onContextMenu);
+    } else if (typeof addEventListener === 'function') {
+      addEventListener('pointerdown', this._onPointerDown);
+    }
   }
 
-  key(...codes) {
-    return codes.some((c) => this.keys.has(c)) ? 1 : 0;
+  // Zero-allocation helper kept for compatibility if external callers inspect key pairs.
+  key(a, b, c) {
+    const k = this.keys;
+    return (a && k.has(a)) || (b && k.has(b)) || (c && k.has(c)) ? 1 : 0;
   }
 
-  startTumble() {
-    if (this.tumble > 0) return;
-    this.tumble = 0.7;
-    const fwd = Z.clone().applyQuaternion(this.cell.group.quaternion);
-    this.tumbleAxis.randomDirection().cross(fwd).normalize();
-    this.spinRate = (Math.PI * (0.8 + Math.random() * 0.6)) / 0.7;
+  startTumble(evoStats = this._lastEvoStats) {
+    if (this.tumble > 0 || this.tumbleCooldown > 0) return;
+    const cdMul = Math.max(0.35, evoStats?.tumbleCooldownMul ?? 1);
+    const dur = 0.7 * (0.65 + 0.35 * Math.min(cdMul, 1.3));
+    this.tumble = dur;
+    this.tumbleCooldown = 0.25 * cdMul;
+    const fwd = _a.copy(Z).applyQuaternion(this.cell.group.quaternion);
+    this.tumbleAxis.randomDirection().cross(fwd);
+    if (this.tumbleAxis.lengthSq() < 1e-6) this.tumbleAxis.set(1, 0, 0);
+    else this.tumbleAxis.normalize();
+    // Reverse-and-flick (tumbleCooldownMul < 0.85) snaps closer to a crisp ~90° flick.
+    const turns = cdMul < 0.85 ? 0.55 + Math.random() * 0.25 : 0.8 + Math.random() * 0.6;
+    this.spinRate = (Math.PI * turns) / dur;
   }
 
-  update(dt) {
+  // Smoothly applies external viscous velocity (e.g. Type IV Pili Grapple reel-in).
+  applyExternalVelocity(velVec, dt) {
+    if (!velVec || !(dt > 0) || this.paused) return;
     const g = this.cell.group;
+    g.position.addScaledVector(velVec, dt);
+    this.idle = 0;
+    const dewWorld = this._lastDewWorld;
+    if (dewWorld?.resolveCollision) {
+      const heroRadius = typeof this.cell.getRadius === 'function' ? this.cell.getRadius() : 0.62;
+      if (dewWorld.resolveCollision(g.position, heroRadius, _push)) {
+        g.position.add(_push);
+      }
+    }
+  }
+
+  update(dt, opts = null) {
+    const evoStats = opts?.evoStats ?? null;
+    const dewWorld = opts?.dewWorld ?? null;
+    this._lastEvoStats = evoStats;
+    this._lastDewWorld = dewWorld;
+
+    const g = this.cell.group;
+    if (this.paused) {
+      this.bursting = false;
+      this.requested = 0;
+      const stopK = 1 - Math.exp(-dt / 0.06);
+      this.thrust += (0 - this.thrust) * stopK;
+      this.bundle += (0.55 - this.bundle) * (1 - Math.exp(-dt / 0.18));
+      this.speed = 0;
+      return {
+        thrust: Math.min(this.thrust, 1.35),
+        bundle: this.bundle,
+        omega: 6 + this.thrust * 26,
+      };
+    }
+
     const fwd = _a.copy(Z).applyQuaternion(g.quaternion);
+    const keys = this.keys;
+
+    // Zero-alloc direct key polling.
+    const kFwd = (keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0) - (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0);
+    const kRight = (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0) - (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0);
+    const kUp = (keys.has('Space') ? 1 : 0) - (keys.has('KeyC') || keys.has('ShiftLeft') || keys.has('ShiftRight') ? 1 : 0);
+    const kRoll = (keys.has('KeyE') ? 1 : 0) - (keys.has('KeyQ') ? 1 : 0);
+
+    // Evolution modifiers (100% baseline when evoStats is omitted).
+    const dragMul = Math.max(0.5, evoStats?.dragMul ?? 1);
+    const proteomePenalty = Math.min(Math.max(evoStats?.proteomePenalty ?? 0, 0), 0.65);
+    const rawSpeedMul = evoStats?.speedMul ?? (1 - proteomePenalty * 0.45);
+    const speedFactor = rawSpeedMul / Math.sqrt(dragMul);
+    const turnRate = 2.4 * Math.max(0.5, evoStats?.turnMul ?? 1) * (1 - proteomePenalty * 0.25);
+    const buoyancy = Math.max(0, evoStats?.buoyancy ?? 0);
 
     // Aim at a point a little above the cell, so the camera rides above and behind it
     // and the trailing flagella pass below the line of sight rather than through the lens.
@@ -74,53 +172,100 @@ export class Player {
     _r.crossVectors(_f, UP).normalize();
     _u.crossVectors(_r, _f).normalize();
     _f.addScaledVector(_u, AIM_LIFT).normalize();
+
+    // With Gas Vesicles (buoyancy > 0), Space / C / Shift gently trim vertical buoyancy directly
+    // along world UP, keeping vertical control smooth even while hovering horizontally.
+    const steerUp = buoyancy > 0 ? kUp * 0.45 : kUp;
     _m.set(0, 0, 0)
-      .addScaledVector(_f, this.key('KeyW', 'ArrowUp') - this.key('KeyS', 'ArrowDown'))
-      .addScaledVector(_r, this.key('KeyD', 'ArrowRight') - this.key('KeyA', 'ArrowLeft'))
-      .addScaledVector(_u, this.key('Space') - this.key('KeyC', 'ShiftLeft', 'ShiftRight'));
+      .addScaledVector(_f, kFwd)
+      .addScaledVector(_r, kRight)
+      .addScaledVector(_u, steerUp);
+
+    if (this.tumbleCooldown > 0 && this.tumble <= 0) {
+      this.tumbleCooldown = Math.max(0, this.tumbleCooldown - dt);
+    }
+
+    const wantBurst = this._rmbDown && this.enabled && this.tumble <= 0 && this.motorPower > 0.12;
+    this.bursting = wantBurst;
+
+    // Holding Right-Mouse alone sprints along the camera's forward aim; with WASD it boosts that heading.
+    if (wantBurst && _m.lengthSq() === 0) {
+      _m.copy(_f);
+    }
 
     let thrustTarget = 0;
     let bundleTarget = 0.55;
+    let requested = 0;
     if (this.tumble > 0) {
-      this.tumble -= dt;
+      this.tumble = Math.max(0, this.tumble - dt);
       bundleTarget = 0;
       g.quaternion.premultiply(_q.setFromAxisAngle(this.tumbleAxis, this.spinRate * dt));
       thrustTarget = 0.05;
+      requested = 0.05;
     } else if (_m.lengthSq() > 0) {
       _m.normalize();
       _q.setFromUnitVectors(fwd, _m);
       const angle = 2 * Math.acos(Math.min(1, Math.abs(_q.w)));
-      const step = angle > 1e-4 ? Math.min(1, (2.4 * dt) / angle) : 1;
+      const step = angle > 1e-4 ? Math.min(1, (turnRate * dt) / angle) : 1;
       g.quaternion.premultiply(_i.identity().slerp(_q, step));
-      thrustTarget = THREE.MathUtils.smoothstep(fwd.dot(_m), -0.1, 0.85);
+      const align = THREE.MathUtils.smoothstep(fwd.dot(_m), -0.1, 0.85);
+      if (wantBurst) {
+        const burstAlign = Math.max(align, 0.45);
+        requested = 1.9 * burstAlign;
+        thrustTarget = 1.65 * burstAlign;
+      } else {
+        requested = align;
+        thrustTarget = align;
+      }
       bundleTarget = 1;
     }
-    this.requested = thrustTarget;
+
+    this.requested = requested;
     thrustTarget *= this.motorPower;
 
-    this.thrust += (thrustTarget - this.thrust) * (1 - Math.exp(-dt / 0.12));
+    // True low-Reynolds-number viscous damping: stops dead on release (faster with higher dragMul).
+    const baseTau = thrustTarget < this.thrust ? 0.065 : 0.12;
+    const tau = Math.max(0.035, baseTau / dragMul);
+    this.thrust += (thrustTarget - this.thrust) * (1 - Math.exp(-dt / tau));
     this.bundle += (bundleTarget - this.bundle) * (1 - Math.exp(-dt / 0.18));
-    this.speed = this.maxSpeed * this.thrust;
+
+    const effectiveMaxSpeed = this.maxSpeed * speedFactor;
+    this.speed = effectiveMaxSpeed * this.thrust;
     g.position.addScaledVector(fwd, this.speed * dt);
 
-    // Thermal jostling: tiny random drift and rotation all the time.
+    // Gas Vesicles vertical buoyancy glide (low-cost gentle vertical control).
+    if (buoyancy > 0 && kUp !== 0) {
+      const buoySpeed = 2.4 * buoyancy * (1 - proteomePenalty * 0.25);
+      g.position.y += kUp * buoySpeed * dt;
+    }
+
+    // Thermal jostling: tiny random 3D Brownian drift and rotation all the time.
     g.position.x += (Math.random() - 0.5) * 0.06 * dt;
     g.position.y += (Math.random() - 0.5) * 0.06 * dt;
+    g.position.z += (Math.random() - 0.5) * 0.06 * dt;
     g.quaternion.premultiply(_q.setFromAxisAngle(_v.randomDirection(), (Math.random() - 0.5) * 0.06 * dt));
+
+    // Smoothly glide around dew-drop micro-structures (trichomes, diatoms, filaments, air bubbles).
+    if (dewWorld?.resolveCollision) {
+      const heroRadius = typeof this.cell.getRadius === 'function' ? this.cell.getRadius() : 0.62;
+      if (dewWorld.resolveCollision(g.position, heroRadius, _push)) {
+        g.position.add(_push);
+      }
+    }
 
     // Roll: the player's Q/E, plus the body's counter-rotation against the motors. On a run the
     // filaments turn counterclockwise seen from behind, so torque balance turns the body clockwise
     // (a positive angle about +Z).
-    const roll = (this.key('KeyE') - this.key('KeyQ')) * 1.8 + this.thrust * 0.9;
+    const roll = kRoll * 1.8 + this.thrust * 0.9;
     g.quaternion.multiply(_q.setFromAxisAngle(Z, roll * dt));
     g.quaternion.normalize();
 
-    this.idle = this.thrust < 0.05 && this.tumble <= 0 ? this.idle + dt : 0;
+    this.idle = this.thrust < 0.05 && this.tumble <= 0 && !(buoyancy > 0 && kUp !== 0) ? this.idle + dt : 0;
 
     return {
-      thrust: this.thrust,
+      thrust: Math.min(this.thrust, 1.35),
       bundle: this.bundle,
-      omega: 6 + this.thrust * 26 + (this.tumble > 0 ? -18 : 0),
+      omega: 6 + this.thrust * 26 + (this.bursting ? 18 : 0) + (this.tumble > 0 ? -18 : 0),
     };
   }
 
@@ -142,6 +287,25 @@ export class Player {
     target.add(_v);
     this.camera.position.add(_v);
   }
+
+  dispose() {
+    if (typeof removeEventListener === 'function') {
+      removeEventListener('keydown', this._onKeyDown);
+      removeEventListener('keyup', this._onKeyUp);
+      removeEventListener('blur', this._onBlur);
+      removeEventListener('pointerup', this._onPointerUp);
+      if (!this._dom?.removeEventListener) removeEventListener('pointerdown', this._onPointerDown);
+    }
+    if (this._dom?.removeEventListener) {
+      this._dom.removeEventListener('pointerdown', this._onPointerDown);
+      this._dom.removeEventListener('contextmenu', this._onContextMenu);
+    }
+    this.keys.clear();
+    this._rmbDown = false;
+    this.bursting = false;
+    this._lastEvoStats = null;
+    this._lastDewWorld = null;
+  }
 }
 
 const _a = new THREE.Vector3();
@@ -150,5 +314,6 @@ const _r = new THREE.Vector3();
 const _u = new THREE.Vector3();
 const _m = new THREE.Vector3();
 const _v = new THREE.Vector3();
+const _push = new THREE.Vector3();
 const _q = new THREE.Quaternion();
 const _i = new THREE.Quaternion();

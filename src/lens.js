@@ -1,21 +1,19 @@
 import * as THREE from 'three';
+import { Pass, FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
-import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
-import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { envUniforms } from './env-state.js';
 
-// The final look of the world: tone mapping, exposure, bloom, the light the cells share with the
-// water, and the lens grade.
+// The final look of the world: tone mapping, lightweight 2-mip bloom, the light the cells share
+// with the water, 24-hour optical Day/Night palettes, and the fused tone-mapped lens grade.
 //
 // Colours of the drop are chosen as DISPLAY colours (what you should see on screen). sceneColor()
-// turns one into the scene-linear value that shows exactly that after tone mapping, so pale water
-// stays pale and luminous instead of going grey. The water sits a step below white on purpose:
-// that headroom is what lets bright things (film reflections, the sun's window, caustic threads,
-// glints, light rays) read as brighter than the water instead of vanishing into it.
+// turns one into the scene-linear value that shows exactly that after Khronos PBR Neutral tone
+// mapping, so pale water stays pale and luminous instead of going grey.
 
 const TONE = { AgX: THREE.AgXToneMapping, ACES: THREE.ACESFilmicToneMapping, Neutral: THREE.NeutralToneMapping };
 
-// Display colours of the drop (sRGB hex).
+// Display colours of the morning drop (sRGB hex).
 const DROP = {
   meniscus: 0xd8ebe7, // the underside of the surface overhead; caustic threads and the sun's window brighten it toward white
   sky: 0xdbefec, // the drop's upper body
@@ -42,7 +40,7 @@ export function sceneColor(hex, gain = 1, out = null) {
   v[2] = c.b;
   if (LOOK.toneMapping === 'Neutral') {
     // Pure display white is never reached by the curve: cap it just below.
-    const cap = Math.min(0.97 / Math.max(v[0], v[1], v[2]), 1);
+    const cap = Math.min(0.97 / Math.max(v[0], v[1], v[2], 1e-6), 1);
     for (let i = 0; i < 3; i++) v[i] *= cap;
     const P = Math.max(v[0], v[1], v[2]);
     if (P >= START) {
@@ -61,33 +59,55 @@ export function sceneColor(hex, gain = 1, out = null) {
 export const LOOK = {
   toneMapping: 'Neutral',
   exposure: 1,
-  // Only true highlights bloom (the sun, glints at their flash): the threshold sits above the
-  // brightest water, caustic thread and window, and the halo is small and tight.
+  // Only true highlights bloom (the sun, glints at their flash, and nocturnal bioluminescence).
   bloom: { strength: 0.32, radius: 0.18, threshold: 3.2 },
-  // The lens grade (display space, after tone mapping). See LensShader.
+  // The lens grade (display space, fused right after Neutral tone mapping + sRGB OETF).
   lens: {
-    lift: [0.5, 0.46, 0.62], // pastel lilac the deepest shadows are lifted toward
+    lift: [0.5, 0.46, 0.62], // pastel lilac the deepest shadows are lifted toward by day
     liftAmount: 0.07,
     warmth: 0.015, // warm highlights
-    contrast: 0.1, // a gentle S-curve on mid-tones: crisp forms, still high-key
-    saturation: 0.1, // extra purity for strong colours only; pale water and pale films are left alone
-    clarity: 0.5, // local contrast on luma (4 px), clamped so it can never ring around an edge
-    vignette: 0.045, // corners lighten very slightly toward pearl
+    contrast: 0.1, // gentle S-curve on mid-tones
+    saturation: 0.1, // extra purity for strong colours only
+    clarity: 0.5, // local contrast on luma (4 diagonal px), skipped below quality 0.55
+    vignette: 0.045, // corners lighten gently toward pearl by day, deepen softly at night
     dispersion: 1.1, // px of colour separation at the corners only
     grain: 0.009,
   },
   drop: DROP,
-  sunDir: new THREE.Vector3(0.35, 1, 0.45).normalize(), // same as organicMaterial's light
+  sunDir: new THREE.Vector3(0.35, 1, 0.45).normalize(),
   cellEnvironment: null, // filled below, once sceneColor can run
 };
 
 // What the films mirror overhead in the morning: the meniscus with its light.
 const FILM_SKY = 0xf5f9f5;
 DROP.film = FILM_SKY;
+DROP.light = 0.96;
+DROP.night = 0.0;
+DROP.emit = 0.18;
+DROP.uv = 0.42;
 
-// The first light of the first morning (display sRGB), before the sun is properly up: the same
-// drop in blue-lilac, the sun low (about 12° up) on the morning sun's azimuth, no rays yet. The
-// opening lerps it into DROP (lerpDrop) and the in-run dew clock and Act IV's dusk can reuse it.
+// ---------------------------------------------------------------------------------------------
+// Six rich optical Day/Night drop palettes (display sRGB) for true 1:1 real-time lighting.
+// ---------------------------------------------------------------------------------------------
+export const MIDNIGHT = {
+  meniscus: 0x163445,
+  sky: 0x102939,
+  horizon: 0x0c2130,
+  haze: 0x162544,
+  deep: 0x071624,
+  abyss: 0x0a1126,
+  sun: 0x9cd6f5,
+  film: 0x2c5c74,
+  sunDir: [-0.25, 0.72, -0.35],
+  light: 0.14,
+  night: 1.0,
+  emit: 1.15,
+  uv: 0.0,
+  lens: { lift: [0.06, 0.13, 0.2], liftAmount: 0.025, warmth: -0.02 },
+};
+
+// The first light of the first morning (display sRGB), before the sun is properly up: blue-lilac
+// drop, low sun (~12° up). Reused by both the opening and the 24-hour cycle.
 export const DAWN = {
   meniscus: 0xd3d9ec,
   sky: 0xd6deee,
@@ -98,8 +118,87 @@ export const DAWN = {
   sun: 0xffd9bd,
   film: 0xe9ecf6,
   sunDir: [0.35, 0.12, 0.45],
+  light: 0.72,
+  night: 0.18,
+  emit: 0.38,
+  uv: 0.12,
   lens: { lift: [0.5, 0.47, 0.66], liftAmount: 0.08, warmth: 0.0 },
 };
+
+export const MORNING = {
+  ...DROP,
+  sunDir: [0.35, 1.0, 0.45],
+  light: 0.96,
+  night: 0.0,
+  emit: 0.18,
+  uv: 0.42,
+  lens: { lift: [...LOOK.lens.lift], liftAmount: LOOK.lens.liftAmount, warmth: LOOK.lens.warmth },
+};
+
+export const NOON = {
+  meniscus: 0xe4f7f5,
+  sky: 0xe2f6f3,
+  horizon: 0xd5efed,
+  haze: 0xe4eaf7,
+  deep: 0x99d2dc,
+  abyss: 0xa5bce2,
+  sun: 0xfffaf0,
+  film: 0xfafdfa,
+  sunDir: [0.12, 0.99, 0.14],
+  light: 1.0,
+  night: 0.0,
+  emit: 0.14,
+  uv: 1.0,
+  lens: { lift: [0.46, 0.5, 0.62], liftAmount: 0.055, warmth: 0.02 },
+};
+
+export const GOLDEN = {
+  meniscus: 0xefe0ce,
+  sky: 0xe8ded2,
+  horizon: 0xdfd3cd,
+  haze: 0xebd4dd,
+  deep: 0x8db9c4,
+  abyss: 0x9c9ac8,
+  sun: 0xffc68a,
+  film: 0xf8efe0,
+  sunDir: [-0.62, 0.34, 0.42],
+  light: 0.84,
+  night: 0.08,
+  emit: 0.3,
+  uv: 0.25,
+  lens: { lift: [0.52, 0.42, 0.56], liftAmount: 0.075, warmth: 0.045 },
+};
+
+export const DUSK = {
+  meniscus: 0x4b5c82,
+  sky: 0x3b4d70,
+  horizon: 0x2f4362,
+  haze: 0x4c4472,
+  deep: 0x1d344c,
+  abyss: 0x23244b,
+  sun: 0xf59f7a,
+  film: 0x6c7fa0,
+  sunDir: [-0.72, 0.1, 0.28],
+  light: 0.36,
+  night: 0.68,
+  emit: 0.78,
+  uv: 0.02,
+  lens: { lift: [0.22, 0.24, 0.4], liftAmount: 0.05, warmth: 0.01 },
+};
+
+export const DAY_PALETTES = { MIDNIGHT, DAWN, MORNING, NOON, GOLDEN, DUSK };
+
+const DAY_STOPS = [
+  [0.0, MIDNIGHT],
+  [4.2, MIDNIGHT],
+  [6.0, DAWN],
+  [9.5, MORNING],
+  [13.0, NOON],
+  [17.5, GOLDEN],
+  [19.8, DUSK],
+  [21.8, MIDNIGHT],
+  [24.0, MIDNIGHT],
+];
 
 const KEYS = ['meniscus', 'sky', 'horizon', 'haze', 'deep', 'abyss', 'sun', 'film'];
 // Two display hex colours mixed in display space.
@@ -115,14 +214,14 @@ const asDir = (d, out = new THREE.Vector3()) => (Array.isArray(d) ? out.set(d[0]
 const _da = new THREE.Vector3(), _db = new THREE.Vector3();
 
 // A drop between two palettes (s: 0 = a, 1 = b), lerped in display colour and returned as display
-// hex, with the sun's direction and the lens grade's lift and warmth. s = 1 returns b's own values
-// (DROP's, if b is LOOK.drop), so a lerp that ends there leaves the morning exactly as it was.
-// `out` (optional): an object from an earlier call to fill in again (no allocation per frame).
+// hex, with the sun's direction, optical scalars (light/night/emit/uv) and lens grade lift/warmth.
+// `out` (optional): an object from an earlier call to fill in again (zero allocation per frame).
 export function lerpDrop(a, b, s, out = null) {
   s = THREE.MathUtils.clamp(s, 0, 1);
   out ??= {};
   const la = a.lens ?? LOOK.lens, lb = b.lens ?? LOOK.lens;
-  for (const k of KEYS) {
+  for (let idx = 0; idx < KEYS.length; idx++) {
+    const k = KEYS[idx];
     const ha = a[k] ?? DROP[k], hb = b[k] ?? DROP[k];
     if (s >= 1) out[k] = hb;
     else if (s <= 0) out[k] = ha;
@@ -131,6 +230,14 @@ export function lerpDrop(a, b, s, out = null) {
   const da = asDir(a.sunDir ?? LOOK.sunDir, _da), db = asDir(b.sunDir ?? LOOK.sunDir, _db);
   out.sunDir ??= new THREE.Vector3();
   out.sunDir.copy(s >= 1 ? db : s <= 0 ? da : da.lerp(db, s).normalize());
+  const aLight = a.light ?? 1, bLight = b.light ?? 1;
+  const aNight = a.night ?? 0, bNight = b.night ?? 0;
+  const aEmit = a.emit ?? 0.18, bEmit = b.emit ?? 0.18;
+  const aUv = a.uv ?? 0.25, bUv = b.uv ?? 0.25;
+  out.light = aLight + (bLight - aLight) * s;
+  out.night = aNight + (bNight - aNight) * s;
+  out.emit = aEmit + (bEmit - aEmit) * s;
+  out.uv = aUv + (bUv - aUv) * s;
   out.lens ??= { lift: [0, 0, 0], liftAmount: 0, warmth: 0 };
   for (let i = 0; i < 3; i++) out.lens.lift[i] = la.lift[i] + (lb.lift[i] - la.lift[i]) * s;
   out.lens.liftAmount = la.liftAmount + (lb.liftAmount - la.liftAmount) * s;
@@ -138,44 +245,65 @@ export function lerpDrop(a, b, s, out = null) {
   return out;
 }
 
-// Puts a drop (from lerpDrop, or LOOK.drop itself) on everything that shows it: the water's dome,
-// fog and sun, the light and fog CellPass shares with it, and the lens grade's lift and warmth.
+// Smoothly samples the 24-hour optical Day/Night palette wrapping 0..24h with zero allocations
+// when `out` is reused across frames.
+export function sampleDayPalette(hour, out = null) {
+  const h = ((Number.isFinite(hour) ? hour : 10) % 24 + 24) % 24;
+  let i = 0;
+  while (i < DAY_STOPS.length - 2 && h >= DAY_STOPS[i + 1][0]) i++;
+  const [h0, p0] = DAY_STOPS[i];
+  const [h1, p1] = DAY_STOPS[i + 1];
+  const t = h1 > h0 ? THREE.MathUtils.clamp((h - h0) / (h1 - h0), 0, 1) : 0;
+  const s = t * t * (3 - 2 * t);
+  return lerpDrop(p0, p1, s, out);
+}
+
+// Puts a drop (from sampleDayPalette, lerpDrop, or LOOK.drop itself) on everything that shows it:
+// shared envUniforms, the water's dome/fog/sun, CellPass's environment, and the lens grade.
 const _env = { sunDir: new THREE.Vector3(), sunColor: new THREE.Color(), sky: new THREE.Color(), deep: new THREE.Color(), fogColor: new THREE.Color() };
 export function applyDrop(drop, { water = null, cellPass = null, lens = null } = {}) {
   const sunDir = drop.sunDir ? asDir(drop.sunDir, _env.sunDir) : _env.sunDir.copy(LOOK.sunDir);
+  _env.sunColor.set(drop.sun ?? DROP.sun);
+  sceneColor(drop.film ?? FILM_SKY, 1, _env.sky);
+  sceneColor(drop.deep ?? DROP.deep, 1, _env.deep);
+  sceneColor(drop.horizon ?? DROP.horizon, 1, _env.fogColor);
+
+  // Sync shared live environment uniforms in-place (zero allocation).
+  envUniforms.uSunDir.value.copy(sunDir);
+  envUniforms.uSunColor.value.copy(_env.sunColor);
+  sceneColor(drop.sky ?? DROP.sky, 1, envUniforms.uSky.value);
+  envUniforms.uMid.value.copy(_env.fogColor);
+  envUniforms.uDeep.value.copy(_env.deep);
+  envUniforms.uFog.value.copy(_env.fogColor);
+  if (drop.light !== undefined) envUniforms.uLight.value = drop.light;
+  else envUniforms.uLight.value = 1.0;
+  if (drop.night !== undefined) envUniforms.uNight.value = drop.night;
+  else envUniforms.uNight.value = 0.0;
+  if (drop.emit !== undefined) envUniforms.uEmit.value = drop.emit;
+  else envUniforms.uEmit.value = 0.18;
+  if (drop.uv !== undefined) envUniforms.uUv.value = drop.uv;
+
   water?.setPalette(drop, sunDir);
-  if (cellPass) {
-    _env.sunColor.set(drop.sun);
-    sceneColor(drop.film ?? FILM_SKY, 1, _env.sky);
-    sceneColor(drop.deep, 1, _env.deep);
-    sceneColor(drop.horizon, 1, _env.fogColor);
-    cellPass.setEnvironment(_env);
-  }
-  if (lens) {
+  if (cellPass) cellPass.setEnvironment(_env);
+  if (lens?.uniforms) {
     const L = drop.lens ?? LOOK.lens;
-    lens.uniforms.uLift.value.set(...L.lift);
+    lens.uniforms.uLift.value.set(L.lift[0], L.lift[1], L.lift[2]);
     lens.uniforms.uLiftAmount.value = L.liftAmount;
     lens.uniforms.uWarmth.value = L.warmth;
   }
 }
 
 // What CellPass needs to light and fog cells exactly like the water (scene-linear colours, so they
-// match the dome and FogExp2 after tone mapping). `window` and `sun` describe the two bright
-// features of the sky, and the dome draws them from these same numbers, so a membrane that mirrors
-// the sky mirrors exactly what is there:
-//   window: s = dot(dir, sunDir); add sky * gain * smoothstep(cosOut, cosIn, s)
-//   sun:    add sunColor * (pow(s, power) * gain + pow(s, glowPower) * glowGain)
+// match the dome and FogExp2 after tone mapping).
 LOOK.cellEnvironment = {
   sunDir: LOOK.sunDir.clone(),
   sunColor: new THREE.Color(DROP.sun),
   sky: sceneColor(FILM_SKY), // what the films reflect from overhead: the meniscus with its light
   deep: sceneColor(DROP.deep),
   fogColor: sceneColor(DROP.horizon),
-  // Light enough that the hero is never veiled (about 12% at the farthest orbit of 18 µm), strong
-  // enough that neighbours 30-50 µm away sink into the water.
   fogDensity: 0.02,
-  window: { cosIn: 0.9865, cosOut: 0.9845, gain: 0.55 }, // a bright disc of sky about 10° round the sun, with a crisp rim
-  sun: { power: 4000, gain: 12, glowPower: 24, glowGain: 0.18 }, // a small hot disc (~3° across) and a modest aureole
+  window: { cosIn: 0.9865, cosOut: 0.9845, gain: 0.55 },
+  sun: { power: 4000, gain: 12, glowPower: 24, glowGain: 0.18 },
 };
 
 // Applies LOOK to the renderer and, when given, the passes that read it.
@@ -187,12 +315,12 @@ export function applyLook(renderer, { cellPass, bloom, lens } = {}) {
     bloom.strength = LOOK.bloom.strength;
     bloom.radius = LOOK.bloom.radius;
     bloom.threshold = LOOK.bloom.threshold;
-    // Halation is warm, like light spreading in the film.
     if (bloom.bloomTintColors) bloom.bloomTintColors.forEach((c) => c.set(1.0, 0.93, 0.84));
   }
   if (lens) {
     const u = lens.uniforms;
     const L = LOOK.lens;
+    u.uExposure.value = LOOK.exposure;
     u.uLift.value.set(...L.lift);
     u.uLiftAmount.value = L.liftAmount;
     u.uWarmth.value = L.warmth;
@@ -205,16 +333,177 @@ export function applyLook(renderer, { cellPass, bloom, lens } = {}) {
   }
 }
 
-// The lens grade. Runs LAST, after OutputPass (it works on display colours: run on scene-linear
-// HDR it would clip all the pale water to grey). High-key: shadows lifted toward pastel lilac,
-// highlights a touch warm, a gentle mid-tone curve and a little local contrast; colour separation
-// and a pearl lightening only at the very corners; whisper grain that also hides banding in the
-// pale gradients. No blur, and no edge sharpening (which would draw halos and dark contours).
+// ---------------------------------------------------------------------------------------------
+// FastBloomPass: lightweight 2-mip HalfFloatType Dual-Kawase bloom (4 tiny draws instead of
+// UnrealBloomPass's 13 passes & 11 FBOs). Exposes .enabled, .strength, .threshold, .radius and
+// .bloomTintColors so intro.js and applyLook remain 100% compatible.
+// ---------------------------------------------------------------------------------------------
+const quadVertex = /* glsl */ `
+  varying vec2 vUv;
+  void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }
+`;
+
+const bloomBrightFrag = /* glsl */ `
+  uniform sampler2D tDiffuse;
+  uniform vec2 uTexel;
+  uniform float uThreshold;
+  varying vec2 vUv;
+  vec3 softPrefilter(vec3 c, float th) {
+    float br = max(c.r, max(c.g, c.b));
+    float knee = th * 0.35 + 0.05;
+    float soft = clamp(br - th + knee, 0.0, 2.0 * knee);
+    soft = (soft * soft) / (4.0 * knee + 1e-4);
+    float contrib = max(soft, br - th) / max(br, 1e-4);
+    return max(c * contrib, 0.0);
+  }
+  void main() {
+    vec2 o = uTexel;
+    vec3 c = (
+      softPrefilter(texture2D(tDiffuse, vUv + vec2(-o.x, -o.y)).rgb, uThreshold) +
+      softPrefilter(texture2D(tDiffuse, vUv + vec2( o.x, -o.y)).rgb, uThreshold) +
+      softPrefilter(texture2D(tDiffuse, vUv + vec2(-o.x,  o.y)).rgb, uThreshold) +
+      softPrefilter(texture2D(tDiffuse, vUv + vec2( o.x,  o.y)).rgb, uThreshold)
+    ) * 0.25;
+    gl_FragColor = vec4(c, 1.0);
+  }
+`;
+
+const bloomBlurFrag = /* glsl */ `
+  uniform sampler2D tDiffuse;
+  uniform vec2 uOffset;
+  varying vec2 vUv;
+  void main() {
+    vec2 o = uOffset;
+    vec3 c = texture2D(tDiffuse, vUv).rgb * 0.25;
+    c += texture2D(tDiffuse, vUv + vec2(-o.x, -o.y)).rgb * 0.1875;
+    c += texture2D(tDiffuse, vUv + vec2( o.x, -o.y)).rgb * 0.1875;
+    c += texture2D(tDiffuse, vUv + vec2(-o.x,  o.y)).rgb * 0.1875;
+    c += texture2D(tDiffuse, vUv + vec2( o.x,  o.y)).rgb * 0.1875;
+    gl_FragColor = vec4(c, 1.0);
+  }
+`;
+
+const bloomBlendFrag = /* glsl */ `
+  uniform sampler2D tBloom;
+  uniform float uStrength;
+  uniform vec3 uTint;
+  varying vec2 vUv;
+  void main() {
+    gl_FragColor = vec4(texture2D(tBloom, vUv).rgb * uTint * uStrength, 1.0);
+  }
+`;
+
+export class FastBloomPass extends Pass {
+  constructor(resolution, strength = LOOK.bloom.strength, radius = LOOK.bloom.radius, threshold = LOOK.bloom.threshold) {
+    super();
+    this.strength = strength;
+    this.radius = radius;
+    this.threshold = threshold;
+    this.needsSwap = false;
+    this.bloomTintColors = [new THREE.Color(1.0, 0.93, 0.84)];
+
+    const w = Math.max(2, Math.floor((resolution?.x ?? 256) / 4));
+    const h = Math.max(2, Math.floor((resolution?.y ?? 256) / 4));
+    const opts = { type: THREE.HalfFloatType, depthBuffer: false, stencilBuffer: false };
+    this.rt1 = new THREE.WebGLRenderTarget(w, h, opts);
+    this.rt2 = new THREE.WebGLRenderTarget(Math.max(2, w >> 1), Math.max(2, h >> 1), opts);
+
+    this._brightMat = new THREE.ShaderMaterial({
+      uniforms: { tDiffuse: { value: null }, uTexel: { value: new THREE.Vector2(1 / (w * 4), 1 / (h * 4)) }, uThreshold: { value: threshold } },
+      vertexShader: quadVertex,
+      fragmentShader: bloomBrightFrag,
+      depthTest: false,
+      depthWrite: false,
+    });
+    this._blurMat = new THREE.ShaderMaterial({
+      uniforms: { tDiffuse: { value: null }, uOffset: { value: new THREE.Vector2(1 / w, 1 / h) } },
+      vertexShader: quadVertex,
+      fragmentShader: bloomBlurFrag,
+      depthTest: false,
+      depthWrite: false,
+    });
+    this._blendMat = new THREE.ShaderMaterial({
+      uniforms: { tBloom: { value: null }, uStrength: { value: strength }, uTint: { value: this.bloomTintColors[0] } },
+      vertexShader: quadVertex,
+      fragmentShader: bloomBlendFrag,
+      transparent: true,
+      depthTest: false,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    this._quad = new FullScreenQuad(this._brightMat);
+  }
+
+  setSize(width, height) {
+    const w = Math.max(2, Math.floor(width / 4));
+    const h = Math.max(2, Math.floor(height / 4));
+    this.rt1.setSize(w, h);
+    this.rt2.setSize(Math.max(2, w >> 1), Math.max(2, h >> 1));
+    this._brightMat.uniforms.uTexel.value.set(1 / Math.max(1, width), 1 / Math.max(1, height));
+  }
+
+  render(renderer, writeBuffer, readBuffer) {
+    if (this.strength <= 0.001) return;
+    const prevAutoClear = renderer.autoClear;
+    renderer.autoClear = false;
+    const spread = 1.0 + this.radius * 3.5;
+
+    // 1. Quarter-res bright extract + box downsample
+    this._brightMat.uniforms.tDiffuse.value = readBuffer.texture;
+    this._brightMat.uniforms.uThreshold.value = this.threshold;
+    this._quad.material = this._brightMat;
+    renderer.setRenderTarget(this.rt1);
+    this._quad.render(renderer);
+
+    // 2. Eighth-res Kawase downsample blur
+    this._blurMat.uniforms.tDiffuse.value = this.rt1.texture;
+    this._blurMat.uniforms.uOffset.value.set(spread / this.rt1.width, spread / this.rt1.height);
+    this._quad.material = this._blurMat;
+    renderer.setRenderTarget(this.rt2);
+    this._quad.render(renderer);
+
+    // 3. Quarter-res Kawase upsample blur
+    this._blurMat.uniforms.tDiffuse.value = this.rt2.texture;
+    this._blurMat.uniforms.uOffset.value.set((spread * 1.35) / this.rt2.width, (spread * 1.35) / this.rt2.height);
+    renderer.setRenderTarget(this.rt1);
+    this._quad.render(renderer);
+
+    // 4. Additive halation blend back onto HDR readBuffer
+    this._blendMat.uniforms.tBloom.value = this.rt1.texture;
+    this._blendMat.uniforms.uStrength.value = this.strength;
+    this._quad.material = this._blendMat;
+    renderer.setRenderTarget(this.renderToScreen ? null : readBuffer);
+    this._quad.render(renderer);
+
+    renderer.autoClear = prevAutoClear;
+  }
+
+  dispose() {
+    this.rt1.dispose();
+    this.rt2.dispose();
+    this._brightMat.dispose();
+    this._blurMat.dispose();
+    this._blendMat.dispose();
+    this._quad.dispose();
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Fused Output + Lens Grade Shader.
+// Runs directly on scene-linear HDR from CellPass/FrontPass/FastBloomPass, applying Khronos PBR
+// Neutral tone mapping + sRGB OETF (eliminating the separate OutputPass fullscreen pass & FBO swap)
+// followed by Codon's high-key / nocturnal lens grade.
+// When uQuality < 0.55, skips clarity & chromatic dispersion completely (1 texture fetch vs 11).
+// ---------------------------------------------------------------------------------------------
 export const LensShader = {
   uniforms: {
     tDiffuse: { value: null },
     uTime: { value: 0 },
     uRes: { value: new THREE.Vector2(1, 1) },
+    uExposure: { value: LOOK.exposure },
+    uQuality: { value: 1.0 },
+    uNight: { value: 0.0 },
+    uHitPulse: { value: 0.0 },
     uLift: { value: new THREE.Vector3(...LOOK.lens.lift) },
     uLiftAmount: { value: LOOK.lens.liftAmount },
     uWarmth: { value: LOOK.lens.warmth },
@@ -232,7 +521,7 @@ export const LensShader = {
   `,
   fragmentShader: /* glsl */ `
     uniform sampler2D tDiffuse;
-    uniform float uTime;
+    uniform float uTime, uExposure, uQuality, uNight, uHitPulse;
     uniform vec2 uRes;
     uniform vec3 uLift;
     uniform float uLiftAmount, uWarmth, uContrast, uSaturation, uClarity, uVignette, uDispersion, uGrain, uFlash;
@@ -240,46 +529,92 @@ export const LensShader = {
 
     float luma(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
 
-    void main() {
-      vec2 px = 1.0 / uRes;
-      vec2 c = vUv - 0.5;
-      vec2 ca = c * vec2(uRes.x / uRes.y, 1.0);
-      float r = length(ca) / length(vec2(uRes.x / uRes.y, 1.0) * 0.5); // 0 centre, 1 corner
-
-      // Colour separation grows only toward the corners (zero over the middle of the frame).
-      vec2 off = normalize(c + 1e-6) * px * uDispersion * smoothstep(0.45, 1.0, r) * r;
-      vec3 col = vec3(texture2D(tDiffuse, vUv + off).r, texture2D(tDiffuse, vUv).g, texture2D(tDiffuse, vUv - off).b);
-
-      // Local contrast on luma against a 4 px ring. The detail term is clamped and fades out where
-      // it is large (a hard edge), so it deepens soft film swirls and fine texture but cannot draw a
-      // halo or a dark contour round a bead, a granule or a label.
-      float lb = 0.0;
-      for (int k = 0; k < 8; k++) {
-        float a = float(k) * 0.7853982 + 0.3927;
-        lb += luma(texture2D(tDiffuse, vUv + vec2(cos(a), sin(a)) * 4.0 * px).rgb);
+    // Khronos PBR Neutral tone mapping + linearToOutputTexel sRGB OETF (matches Three.js OutputPass).
+    vec3 toDisplay(vec3 color) {
+      const float StartCompression = 0.76;
+      const float Desaturation = 0.15;
+      color = max(color * uExposure, vec3(0.0));
+      float x = min(color.r, min(color.g, color.b));
+      float offset = x < 0.08 ? x - 6.25 * x * x : 0.04;
+      color -= offset;
+      float peak = max(color.r, max(color.g, color.b));
+      if (peak >= StartCompression) {
+        float d = 1.0 - StartCompression;
+        float newPeak = 1.0 - d * d / (peak + d - StartCompression);
+        color *= newPeak / peak;
+        float g = 1.0 - 1.0 / (Desaturation * (peak - newPeak) + 1.0);
+        color = mix(color, vec3(newPeak), g);
       }
-      float dl = luma(col) - lb * 0.125;
-      col += clamp(dl, -0.025, 0.025) * (1.0 - smoothstep(0.015, 0.06, abs(dl))) * uClarity;
-      col = max(col, 0.0);
+      color = clamp(color, 0.0, 1.0);
+      return mix(pow(color, vec3(0.41666)) * 1.055 - vec3(0.055), color * 12.92, vec3(lessThanEqual(color, vec3(0.0031308))));
+    }
+
+    void main() {
+      vec2 px = 1.0 / max(uRes, vec2(1.0));
+      vec2 c = vUv - 0.5;
+      float aspect = uRes.x / max(uRes.y, 1.0);
+      vec2 ca = c * vec2(aspect, 1.0);
+      float r = length(ca) / length(vec2(aspect, 1.0) * 0.5); // 0 centre, 1 corner
+
+      vec3 col;
+      if (uQuality < 0.55) {
+        // Low / eco fast path: single texture fetch, no dispersion or clarity ring.
+        col = toDisplay(texture2D(tDiffuse, vUv).rgb);
+      } else {
+        // Colour separation at corners (and briefly intensified on combat hit).
+        float disp = uDispersion + uHitPulse * 4.5;
+        vec2 off = normalize(c + 1e-6) * px * disp * (smoothstep(0.45, 1.0, r) * r + uHitPulse * 0.35 * r);
+        vec3 hdr = disp > 0.01 && (r > 0.44 || uHitPulse > 0.01)
+          ? vec3(texture2D(tDiffuse, vUv + off).r, texture2D(tDiffuse, vUv).g, texture2D(tDiffuse, vUv - off).b)
+          : texture2D(tDiffuse, vUv).rgb;
+        col = toDisplay(hdr);
+
+        // Precomputed 4-tap diagonal clarity ring (4 px radius, zero trig in shader).
+        if (uClarity > 0.01) {
+          vec2 d = px * 2.8284271;
+          float lb = (
+            luma(toDisplay(texture2D(tDiffuse, vUv + vec2( d.x,  d.y)).rgb)) +
+            luma(toDisplay(texture2D(tDiffuse, vUv + vec2(-d.x,  d.y)).rgb)) +
+            luma(toDisplay(texture2D(tDiffuse, vUv + vec2(-d.x, -d.y)).rgb)) +
+            luma(toDisplay(texture2D(tDiffuse, vUv + vec2( d.x, -d.y)).rgb))
+          ) * 0.25;
+          float dl = luma(col) - lb;
+          col += clamp(dl, -0.025, 0.025) * (1.0 - smoothstep(0.015, 0.06, abs(dl))) * uClarity;
+          col = max(col, 0.0);
+        }
+      }
 
       float l = luma(col);
-      // Gentle S-curve around the middle: definition without darkening the pale water much.
+      // Gentle S-curve around the middle: definition without muddying night darks or pale water.
       float ls = l + uContrast * (l - 0.5) * (1.0 - abs(l * 2.0 - 1.0)) * 2.0;
       col *= ls / max(l, 1e-4);
       l = ls;
-      // Purity for things that already have colour; neutral and pale water untouched.
-      float chroma = max(col.r, max(col.g, col.b)) - min(col.r, min(col.g, col.b));
-      col = mix(vec3(l), col, 1.0 + uSaturation * smoothstep(0.15, 0.45, chroma));
-      // Lifted pastel shadows and warm highlights.
-      col = mix(col, uLift, uLiftAmount * pow(1.0 - clamp(l, 0.0, 1.0), 2.5));
-      col *= 1.0 + uWarmth * smoothstep(0.93, 1.0, l) * vec3(1.0, 0.2, -0.8);
-      // Corners lighten very slightly toward pearl instead of going dark.
-      col = mix(col, vec3(0.985, 0.98, 0.965), uVignette * smoothstep(0.55, 1.15, r));
 
-      // Grain: fine, monochrome, strongest in the mid-tones.
+      // Purity for saturated biology (and nocturnal bioluminescence); neutral water untouched.
+      float chroma = max(col.r, max(col.g, col.b)) - min(col.r, min(col.g, col.b));
+      float satBoost = uSaturation + uNight * 0.1;
+      col = mix(vec3(l), col, 1.0 + satBoost * smoothstep(0.14, 0.42, chroma));
+
+      // Lifted pastel shadows by day, dampened at night so dark water stays crisp & deep.
+      float effLift = uLiftAmount * mix(1.0, 0.25, uNight);
+      col = mix(col, uLift, effLift * pow(1.0 - clamp(l, 0.0, 1.0), 2.5));
+      col *= 1.0 + uWarmth * (1.0 - uNight) * smoothstep(0.93, 1.0, l) * vec3(1.0, 0.2, -0.8);
+
+      // Day corners lighten subtly toward pearl; night corners frame gently in deep ocean-teal.
+      vec3 vigTarget = mix(vec3(0.985, 0.98, 0.965), vec3(0.03, 0.08, 0.13), uNight);
+      float vigAmt = mix(uVignette, uVignette * 2.4, uNight);
+      col = mix(col, vigTarget, vigAmt * smoothstep(0.55, 1.15, r));
+
+      // Subtle tactile combat impact vignette pulse (viscous, zero camera shake).
+      if (uHitPulse > 0.005) {
+        col = mix(col, vec3(0.76, 0.22, 0.36), uHitPulse * 0.24 * smoothstep(0.32, 1.08, r));
+      }
+
+      // Fine monochrome grain to eliminate banding in smooth water gradients.
       vec2 g = floor(vUv * uRes) + fract(uTime * 7.13) * vec2(97.0, 57.0);
       float n = fract(sin(dot(g, vec2(12.9898, 78.233))) * 43758.5453) + fract(sin(dot(g + 17.0, vec2(39.346, 11.135))) * 24634.6345) - 1.0;
       col += n * uGrain * (0.4 + 0.6 * (1.0 - abs(l * 2.0 - 1.0)));
+
       // The flash limit: never brighter than 0.9 of display white.
       col = mix(col, max(col, vec3(0.9)), clamp(uFlash, 0.0, 1.0));
       gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
@@ -287,14 +622,30 @@ export const LensShader = {
   `,
 };
 
-// The lens as a pass that keeps its own resolution in step with the composer.
+// The fused Output + Lens pass, keeping resolution, exposure, and hit-pulse decay in step.
 export class LensPass extends ShaderPass {
   constructor() {
     super(LensShader);
+    // Link shared live quality & night uniforms by reference.
+    this.uniforms.uQuality = envUniforms.uQuality;
+    this.uniforms.uNight = envUniforms.uNight;
+    this.material.uniforms.uQuality = envUniforms.uQuality;
+    this.material.uniforms.uNight = envUniforms.uNight;
   }
 
   setSize(width, height) {
-    this.uniforms.uRes.value = new THREE.Vector2(width, height);
+    this.uniforms.uRes.value.set(Math.max(1, width), Math.max(1, height));
+  }
+
+  render(renderer, writeBuffer, readBuffer, deltaTime, maskActive) {
+    this.uniforms.uExposure.value = renderer.toneMappingExposure ?? LOOK.exposure;
+    const hp = this.uniforms.uHitPulse.value;
+    if (hp > 0.001) {
+      const dt = Math.min(Math.max(deltaTime || 1 / 60, 0), 0.05);
+      const next = hp * Math.exp(-dt * 7.5);
+      this.uniforms.uHitPulse.value = next < 0.001 ? 0 : next;
+    }
+    super.render(renderer, writeBuffer, readBuffer, deltaTime, maskActive);
   }
 }
 
@@ -307,11 +658,16 @@ class ScenePass extends RenderPass {
   }
 }
 
-// Builds the whole frame in the only order that works, and applies LOOK:
-//   scene (HDR, with depth) -> cells (CellPass) -> water in front of the cells -> bloom (on HDR)
-//   -> OutputPass (tone mapping + sRGB) -> lens grade (display colours).
-// The composer's render target must be HalfFloat with a depthTexture (CellPass needs it too).
-// Returns the passes, so callers can toggle them or set uniforms (lens.uniforms.uTime).
+const QUALITY_TIERS = {
+  high: { quality: 1.0, bloom: true },
+  balanced: { quality: 0.72, bloom: true },
+  eco: { quality: 0.48, bloom: false },
+  potato: { quality: 0.35, bloom: false },
+};
+
+// Builds the lean post-FX pipeline:
+//   scene (HDR, with depth) -> cells (CellPass) -> water in front of cells
+//   -> lightweight 2-mip FastBloomPass (toggleable) -> fused Output+LensPass (tone map + sRGB + grade).
 export function composeLook(composer, renderer, { scene, camera, cellPass = null, water = null } = {}) {
   const size = renderer.getDrawingBufferSize(new THREE.Vector2());
   const scenePass = new ScenePass(scene, camera);
@@ -319,12 +675,40 @@ export function composeLook(composer, renderer, { scene, camera, cellPass = null
   if (cellPass) composer.addPass(cellPass);
   const front = water ? water.frontPass(camera, { depth: () => scenePass.depthTexture }) : null;
   if (front) composer.addPass(front);
-  const bloom = new UnrealBloomPass(size.clone(), LOOK.bloom.strength, LOOK.bloom.radius, LOOK.bloom.threshold);
+  const bloom = new FastBloomPass(size, LOOK.bloom.strength, LOOK.bloom.radius, LOOK.bloom.threshold);
   composer.addPass(bloom);
-  const output = new OutputPass();
-  composer.addPass(output);
   const lens = new LensPass();
   composer.addPass(lens);
   applyLook(renderer, { cellPass, bloom, lens });
-  return { scenePass, cellPass, front, bloom, output, lens };
+
+  let currentTier = 'high';
+  const look = {
+    scenePass,
+    cellPass,
+    front,
+    bloom,
+    output: null, // fused into LensPass (eliminates 1 fullscreen pass & FBO swap)
+    lens,
+    get qualityTier() {
+      return currentTier;
+    },
+    setQualityTier(tier) {
+      const cfg = QUALITY_TIERS[tier] ?? QUALITY_TIERS.balanced;
+      currentTier = tier in QUALITY_TIERS ? tier : 'balanced';
+      envUniforms.uQuality.value = cfg.quality;
+      bloom.enabled = cfg.bloom;
+      if (cellPass) cellPass.quality = cfg.quality;
+    },
+    pulseHit(strength = 0.65) {
+      const s = THREE.MathUtils.clamp(strength, 0, 1);
+      if (s > lens.uniforms.uHitPulse.value) lens.uniforms.uHitPulse.value = s;
+    },
+    setNight(night) {
+      const n = THREE.MathUtils.clamp(night, 0, 1);
+      envUniforms.uNight.value = n;
+      // Lower bloom threshold gently at night so bioluminescence gains a soft cyan/gold halo.
+      bloom.threshold = LOOK.bloom.threshold * (1 - 0.58 * n);
+    },
+  };
+  return look;
 }

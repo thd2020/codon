@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { envUniforms } from './env-state.js';
 
 // Materials for everything drawn as meshes. Cells themselves (membranes, cytoplasm, nucleoid,
 // plasmid, granules, the TCA swirl, receptor lattice, periplasm, vesicles) are NOT meshes: they are
@@ -11,9 +12,10 @@ import * as THREE from 'three';
 // Everything about a cell flows. A cell owns one `shape` (createCellShape) shared by its meshes and
 // by CellPass. The shape is a smooth warp of space around the cell's reference body (a capsule of
 // radius 0.5 µm and core length 1 µm along +Z, in body space): slow travelling bulges, a teardrop
-// stretch while swimming, a bend into turns, ripples on the skin, and pockets pushed in for
-// endocytosis. Meshes given the shape ride the same warp as the volume. Game logic stays in
-// reference body space; flowPoint() finds where a reference point is drawn (mirrors the shaders).
+// stretch while swimming, a bend into turns, ripples on the skin, morphological form deformation
+// (Rod / Sphere / Sheet / Tendril), and pockets pushed in for endocytosis. Meshes given the shape
+// ride the same warp as the volume. Game logic stays in reference body space; flowPoint() finds
+// where a reference point is drawn (mirrors the shaders).
 
 export const clock = { uTime: { value: 0 } };
 
@@ -32,11 +34,13 @@ export function mulberry32(seed) {
 //   amp, speed, seed: the slow flow (bulge size in µm, how fast it travels, phase).
 //   wobble: fine ripple on the skin in µm.
 //   thrust (0..1) and turn (body x/y curvature) are set every frame by the cell from its motion.
+//   uForm: vec4(scaleX, scaleY, scaleZ, tendrilWave) for Rod / Sphere / Sheet / Tendril morphing.
 //   dents: MAX_DENTS endocytic pockets carved into the cell, in reference body space (setDent below
 //          says how). CellPass draws them; dentOffset() is the same field in JS.
 // Call syncShape(shape, body) once per frame (before rendering) with the cell's body Object3D.
 // ---------------------------------------------------------------------------------------------
 export const MAX_DENTS = 2;
+const DEFAULT_FORM = { value: new THREE.Vector4(1, 1, 1, 0) };
 
 export function createCellShape({ amp = 0.08, speed = 0.6, seed = 0, wobble = 0.01 } = {}) {
   return {
@@ -45,6 +49,7 @@ export function createCellShape({ amp = 0.08, speed = 0.6, seed = 0, wobble = 0.
     uSeed: { value: seed },
     uThrust: { value: 0 },
     uTurn: { value: new THREE.Vector2() },
+    uForm: { value: new THREE.Vector4(1, 1, 1, 0) },
     uBody: { value: new THREE.Matrix4() },
     uBodyInv: { value: new THREE.Matrix4() },
     uWobble: { value: wobble },
@@ -137,24 +142,26 @@ export function dentOffset(shape, p) {
   return o;
 }
 
-// Where the pockets carry a point of the envelope at reference p (a membrane complex, a bead bound
-// for one): down the pocket's axis to where the surface it sat on (its level of the field) now
-// is, so what sat over the mouth lines the cup and comes back up as the neck closes. Added to out.
+// Authoritative sphere-cup SDF dent displacement: where the pockets carry a point of the envelope
+// at reference p (a membrane complex, a bead bound for one): down the pocket's axis to where the
+// surface it sat on (its level of the field) now is, so what sat over the mouth lines the cup and
+// comes back up as the neck closes. Added to out (safe when p === out).
 export function dentShift(shape, p, out) {
-  const L = capsuleSd(p);
+  const px = p.x, py = p.y, pz = p.z;
+  const L = Math.hypot(px, py, Math.max(Math.abs(pz) - 0.5, 0)) - 0.5;
   for (let k = 0; k < MAX_DENTS; k++) {
     const N = shape.uDentN.value[k];
-    if (N.w <= 0 || dentLevel(shape, k, p, 0) <= L) continue;
+    if (N.w <= 0 || dentLevelXYZ(shape, k, px, py, pz, 0) <= L) continue;
     // step in until the field is back at L, then halve the last step
     let a = 0, b = 0;
     for (let s = 0.02; s <= N.w + 0.3; s += 0.02) {
       b = s;
-      if (dentLevel(shape, k, p, s) <= L) break;
+      if (dentLevelXYZ(shape, k, px, py, pz, s) <= L) break;
       a = s;
     }
     for (let it = 0; it < 8; it++) {
       const m = 0.5 * (a + b);
-      if (dentLevel(shape, k, p, m) > L) a = m;
+      if (dentLevelXYZ(shape, k, px, py, pz, m) > L) a = m;
       else b = m;
     }
     out.x -= N.x * b;
@@ -164,10 +171,10 @@ export function dentShift(shape, p, out) {
   return out;
 }
 
-// The cell's field with pocket k, s µm in from p along the pocket's axis.
-function dentLevel(shape, k, p, s) {
+// The cell's field with pocket k, s µm in from (px, py, pz) along the pocket's axis.
+function dentLevelXYZ(shape, k, px, py, pz, s) {
   const N = shape.uDentN.value[k];
-  const x = p.x - N.x * s, y = p.y - N.y * s, z = p.z - N.z * s;
+  const x = px - N.x * s, y = py - N.y * s, z = pz - N.z * s;
   const base = Math.hypot(x, y, Math.max(Math.abs(z) - 0.5, 0)) - 0.5;
   return dentSmax(base, -dentCarve(shape, k, x, y, z), DENT_RIM * shape.uDentC.value[k].w);
 }
@@ -202,16 +209,28 @@ export function flowPoint(shape, p, out = new THREE.Vector3()) {
   x += a * Math.sin(p.z * 2.1 + t * 1.3) * Math.cos(p.y * 2.7 - t * 0.9);
   y += a * Math.sin(p.z * 1.7 - t * 1.1 + 1.3) * Math.cos(p.x * 2.3 + t * 0.7);
   z += a * 0.6 * Math.sin(p.x * 2.5 + t * 0.8 + 2.1) * Math.cos(p.y * 1.9 - t * 1.2);
+  const form = shape.uForm?.value;
+  if (form) {
+    x *= form.x;
+    y *= form.y;
+    z *= form.z;
+    if (form.w > 0.001) {
+      const ut = clock.uTime.value;
+      x += Math.sin(z * 3.6 - ut * 3.2) * 0.12 * form.w;
+      y += Math.cos(z * 2.9 - ut * 2.6) * 0.08 * form.w;
+    }
+  }
   return out.set(x, y, z);
 }
 
 // GLSL twin of flowPoint(). Keep the two identical.
-const FLOW_GLSL = /* glsl */ `
+export const FLOW_GLSL = /* glsl */ `
   uniform float uFlowAmp;
   uniform float uFlowSpeed;
   uniform float uSeed;
   uniform float uThrust;
   uniform vec2 uTurn;
+  uniform vec4 uForm;
 
   float capsuleSd(vec3 p) {
     vec3 q = vec3(p.xy, max(abs(p.z) - 0.5, 0.0));
@@ -233,12 +252,17 @@ const FLOW_GLSL = /* glsl */ `
     q.x += a * sin(p.z * 2.1 + t * 1.3) * cos(p.y * 2.7 - t * 0.9);
     q.y += a * sin(p.z * 1.7 - t * 1.1 + 1.3) * cos(p.x * 2.3 + t * 0.7);
     q.z += a * 0.6 * sin(p.x * 2.5 + t * 0.8 + 2.1) * cos(p.y * 1.9 - t * 1.2);
+    q *= uForm.xyz;
+    if (uForm.w > 0.001) {
+      q.x += sin(q.z * 3.6 - uTime * 3.2) * 0.12 * uForm.w;
+      q.y += cos(q.z * 2.9 - uTime * 2.6) * 0.08 * uForm.w;
+    }
     return q;
   }
 `;
 
 // Interior objects: warp a world-space position through the cell's body space.
-const BODY_WARP_GLSL = /* glsl */ `
+export const BODY_WARP_GLSL = /* glsl */ `
   uniform mat4 uBody;
   uniform mat4 uBodyInv;
   vec4 bodyWarp(vec4 wp) {
@@ -250,20 +274,15 @@ const BODY_WARP_GLSL = /* glsl */ `
 
 function bindShape(uniforms, shape) {
   for (const k of ['uFlowAmp', 'uFlowSpeed', 'uSeed', 'uThrust', 'uTurn', 'uBody', 'uBodyInv']) uniforms[k] = shape[k];
+  uniforms.uForm = shape.uForm ?? DEFAULT_FORM;
 }
 
 // ---------------------------------------------------------------------------------------------
-// organicMaterial: opaque, softly lit, glowing from within. Use for organelles, complexes, granules,
-// DNA, flagella. Light wraps around it and bleeds through its thin edges, so it reads as wet
-// living matter, not a drawing. Options:
-//   color        base colour (ignored for InstancedMesh with per-instance colours: setColorAt)
-//   glow         self-illumination (0 none, 1 = its own colour at full strength)
-//   jitter       thermal shiver amplitude in µm (InstancedMesh only, per instance)
-//   shape        the cell's shape: the object flows with the cell (any place in the cell's tree)
-//   bend         flagellum bend (uniforms uBend, uBendRange; see bacterium.js). Not with shape.
-//   translucency light bleeding at thin edges (0..1)
-// Per-mesh brightness: material.uniforms.uPulse.value (1 = normal). For InstancedMesh, per-instance
-// colour values may exceed 1 for bright flashes.
+// organicMaterial: opaque, softly lit, glowing from within. Linked by reference to envUniforms
+// (uSunDir, uSunColor, uLight, uNight, uEmit) so all organelles and structures respond
+// automatically to 1:1 Day/Night lighting and glow gently at night.
+// Near-camera dithered discard is opt-in (nearFade: true) so hardware Early-Z stays enabled on
+// opaque geometry by default.
 // ---------------------------------------------------------------------------------------------
 const organicVertex = /* glsl */ `
   #include <common>
@@ -282,7 +301,9 @@ const organicVertex = /* glsl */ `
   varying vec3 vN;
   varying vec3 vV;
   varying vec3 vColor;
-  varying float vDepth;
+  #ifdef NEAR_FADE
+    varying float vDepth;
+  #endif
 
   float hash1(float n) { return fract(sin(n) * 43758.5453); }
 
@@ -314,7 +335,9 @@ const organicVertex = /* glsl */ `
       vColor = uColor;
     #endif
     vec4 mvPosition = viewMatrix * wp;
-    vDepth = -mvPosition.z;
+    #ifdef NEAR_FADE
+      vDepth = -mvPosition.z;
+    #endif
     gl_Position = projectionMatrix * mvPosition;
     #include <fog_vertex>
   }
@@ -323,29 +346,47 @@ const organicVertex = /* glsl */ `
 const organicFragment = /* glsl */ `
   #include <common>
   #include <fog_pars_fragment>
-  uniform vec3 uLightDir;
+  uniform vec3 uSunDir;
+  uniform vec3 uSunColor;
+  uniform float uLight;
+  uniform float uNight;
+  uniform float uEmit;
   uniform float uGlow;
   uniform float uTranslucency;
   uniform float uPulse;
-  uniform vec2 uNearFade;
+  uniform float uOpacity;
+  #ifdef NEAR_FADE
+    uniform vec2 uNearFade;
+    varying float vDepth;
+  #endif
   varying vec3 vN;
   varying vec3 vV;
   varying vec3 vColor;
-  varying float vDepth;
 
   void main() {
-    // Dissolve anything about to touch the lens instead of letting it fill the screen.
-    float ign = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
-    if (smoothstep(uNearFade.x, uNearFade.y, vDepth) < ign) discard;
+    #ifdef NEAR_FADE
+      // Dissolve anything about to touch the lens instead of letting it fill the screen.
+      float ign = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+      if (smoothstep(uNearFade.x, uNearFade.y, vDepth) * uOpacity < ign) discard;
+    #else
+      if (uOpacity < 0.999) {
+        float ign = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+        if (uOpacity < ign) discard;
+      }
+    #endif
     vec3 n = normalize(vN);
     vec3 v = normalize(vV);
     if (!gl_FrontFacing) n = -n;
-    float wrap = dot(n, uLightDir) * 0.5 + 0.5;
+    float wrap = dot(n, uSunDir) * 0.5 + 0.5;
     float facing = abs(dot(n, v));
-    vec3 c = vColor * (0.42 + 0.58 * wrap * wrap);
-    // Light bleeding through thin edges: a broad soft gradient, never a line.
-    c += vColor * pow(1.0 - facing, 1.6) * uTranslucency * 0.6;
-    c += vColor * uGlow;
+    vec3 sunTint = mix(vec3(1.0), clamp(uSunColor, 0.0, 1.5), 0.38);
+    float lightScale = clamp(uLight, 0.0, 1.25);
+    vec3 ambient = mix(vec3(0.42), vec3(0.14, 0.25, 0.34), uNight);
+    vec3 c = vColor * (ambient + sunTint * (0.58 * wrap * wrap * lightScale));
+    // Light bleeding through thin edges: soft sunlight by day, gentle translucent sheen at night.
+    c += vColor * pow(1.0 - facing, 1.6) * uTranslucency * (0.6 * lightScale + 0.3 * uNight);
+    // Organelles shimmer softly from within at night.
+    c += vColor * (uGlow * (1.0 + uNight * (0.85 + 1.35 * uEmit)));
     c *= uPulse;
     gl_FragColor = vec4(c, 1.0);
     #include <tonemapping_fragment>
@@ -361,28 +402,38 @@ function shapeUniforms(shape) {
   return u;
 }
 
-// nearFade: [start, end] depth in µm over which the part dissolves as it nears the lens. The default
-// suits things floating in the water; a cell's own parts, inspected from close, want a narrower one.
-export function organicMaterial({ color = 0xffffff, glow = 0.15, jitter = 0, bend = false, shape = null, translucency = 0.6, nearFade = [0.5, 1.6] } = {}) {
+// nearFade: false (default) keeps near-camera discard off on opaque geometry. Pass nearFade: true
+// (or nearFadeRange: [start, end]) when near-camera dithered dissolve is wanted (e.g. food blobs).
+export function organicMaterial({ color = 0xffffff, glow = 0.15, jitter = 0, bend = false, shape = null, translucency = 0.6, opacity = 1, nearFade = false, nearFadeRange = null } = {}) {
+  const useNearFade = nearFade === true || Array.isArray(nearFade) || Array.isArray(nearFadeRange);
+  const nf = Array.isArray(nearFadeRange) ? nearFadeRange : Array.isArray(nearFade) ? nearFade : [0.5, 1.6];
   const uniforms = THREE.UniformsUtils.merge([
     THREE.UniformsLib.fog,
     {
       uJitter: { value: jitter },
       uColor: { value: new THREE.Color(color) },
-      uLightDir: { value: new THREE.Vector3(0.35, 1, 0.45).normalize() },
       uGlow: { value: glow },
       uTranslucency: { value: translucency },
       uPulse: { value: 1 },
+      uOpacity: { value: opacity },
       uBend: { value: new THREE.Vector3() },
       uBendRange: { value: new THREE.Vector2(0, 1) },
-      uNearFade: { value: new THREE.Vector2(nearFade[0], nearFade[1]) },
+      uNearFade: { value: new THREE.Vector2(nf[0], nf[1]) },
     },
   ]);
   uniforms.uTime = clock.uTime;
+  // Shared live Day/Night environment uniforms linked by reference.
+  uniforms.uSunDir = envUniforms.uSunDir;
+  uniforms.uLightDir = envUniforms.uSunDir;
+  uniforms.uSunColor = envUniforms.uSunColor;
+  uniforms.uLight = envUniforms.uLight;
+  uniforms.uNight = envUniforms.uNight;
+  uniforms.uEmit = envUniforms.uEmit;
   Object.assign(uniforms, shapeUniforms(shape));
   const defines = {};
   if (bend) defines.BEND = '';
   if (shape) defines.FLOW = '';
+  if (useNearFade) defines.NEAR_FADE = '';
   return new THREE.ShaderMaterial({ uniforms, vertexShader: organicVertex, fragmentShader: organicFragment, defines, fog: true });
 }
 
@@ -395,6 +446,7 @@ export function organicMaterial({ color = 0xffffff, glow = 0.15, jitter = 0, ben
 export function tokenMaterial({ shape = null } = {}) {
   const uniforms = THREE.UniformsUtils.merge([THREE.UniformsLib.fog, {}]);
   uniforms.uTime = clock.uTime;
+  uniforms.uNight = envUniforms.uNight;
   Object.assign(uniforms, shapeUniforms(shape));
   return new THREE.ShaderMaterial({
     uniforms,
@@ -427,10 +479,12 @@ export function tokenMaterial({ shape = null } = {}) {
     fragmentShader: /* glsl */ `
       #include <common>
       #include <fog_pars_fragment>
+      uniform float uNight;
       varying vec3 vN; varying vec3 vV; varying vec3 vColor;
       void main() {
         float facing = abs(dot(normalize(vN), normalize(vV)));
         vec3 c = vColor * (0.55 + 0.75 * pow(facing, 1.2));
+        c *= 1.0 + uNight * 0.3;
         gl_FragColor = vec4(c, 1.0);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>

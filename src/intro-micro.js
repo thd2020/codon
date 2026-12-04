@@ -552,7 +552,7 @@ export class MicroIntro {
       flowSpeed: hero.shape.uFlowSpeed.value,
       flowAmp: hero.shape.uFlowAmp.value,
       quality: cellPass.quality,
-      nearFade: [],
+      visible: [],
     };
     if (controls) controls.enabled = false;
     this.hud?.show?.(false, 0);
@@ -593,7 +593,7 @@ export class MicroIntro {
   }
 
   // The insides the CellPass volume doesn't draw (complexes, polysomes, free proteins) dissolve
-  // while the hero is walled and come back with its bloom (dithered, like the near-lens fade).
+  // while the hero is walled and come back with its bloom (dithered via organicMaterial's uOpacity).
   heroParts(presence) {
     const hero = this.hero;
     if (!this.parts) {
@@ -602,25 +602,16 @@ export class MicroIntro {
       for (const m of [hero.motors?.mesh, hero.motors?.rotor, hero.motors?.mark]) if (m) keep.add(m);
       this.parts = [];
       hero.body.traverse((o) => {
-        if (o.isMesh && !keep.has(o) && o.material.uniforms?.uNearFade) this.parts.push(o);
+        if (o.isMesh && !keep.has(o) && o.material.uniforms?.uOpacity) this.parts.push(o);
       });
-      this.saved.nearFade = this.parts.map((o) => o.material.uniforms.uNearFade.value.clone());
+      this.saved.visible = this.parts.map((o) => o.visible);
     }
-    // smoothstep(a, b, depth) is ~constant at the share we want when a and b are far apart
     const p = THREE.MathUtils.clamp(presence, 0, 1);
     if (p === this.partsAt) return;
     this.partsAt = p;
     this.parts.forEach((o, i) => {
-      const u = o.material.uniforms.uNearFade.value;
-      if (p >= 1) u.copy(this.saved.nearFade[i]);
-      else if (p <= 0) u.set(1e6, 1e6 + 1);
-      else {
-        // solve 3s^2 - 2s^3 = p for s, then place the edges so every depth sits at s
-        let s = p;
-        for (let k = 0; k < 6; k++) s -= (3 * s * s - 2 * s * s * s - p) / Math.max(6 * s - 6 * s * s, 1e-3);
-        s = THREE.MathUtils.clamp(s, 1e-3, 1 - 1e-3);
-        u.set(-1e5, 1e5 * (1 / s - 1));
-      }
+      o.material.uniforms.uOpacity.value = p;
+      o.visible = this.saved.visible[i] && p > 0.001;
     });
   }
 
@@ -1060,7 +1051,9 @@ export class MicroIntro {
       // the motors and filaments go with the wall's life: a swelling cell has stopped swimming
       const bare = b.ghost < 0.3 && sw < 0.3;
       for (const f of b.flagella) f.filament.visible = bare;
-      for (const m of [b.motors.mesh, b.motors.rotor, b.motors.mark]) if (m) m.visible = bare;
+      if (b.motors) {
+        for (const m of [b.motors.mesh, b.motors.rotor, b.motors.mark]) if (m) m.visible = bare;
+      }
       drive.bundle *= 1 - sw;
       b.update(wdt, drive);
       if (b.ghost >= 1 && !b.gone) {
