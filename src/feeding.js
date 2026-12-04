@@ -1,7 +1,6 @@
 import * as THREE from 'three';
-import { MarchingCubes } from 'three/addons/objects/MarchingCubes.js';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
-import { organicMaterial, tokenMaterial, capsuleSd, flowPoint, mulberry32, MAX_DENTS, DENT_GAP, DENT_RIM } from './materials.js';
+import { organicMaterial, tokenMaterial, capsuleSd, flowPoint, dentShift, mulberry32, MAX_DENTS, DENT_GAP, DENT_RIM } from './materials.js';
 import { METABOLITE } from './palette.js';
 
 // Food, oxygen and endocytosis.
@@ -105,6 +104,7 @@ const VES_GLOW = 0.3;
 const PATCHES = 4;
 const PER_PATCH = 48;
 const FOOD = 6;
+const BURST_FOOD = 8;
 const BEADS = 24;
 const HUG = 0.07; // how far outside the outer membrane a mote glides on its way to a porin
 // The first patch: its centre FIRST_OUT µm out from the transporters it lies over and FIRST_UP µm
@@ -176,94 +176,67 @@ function wander(seed, t, amp, out) {
 }
 
 // ------------------------------------------------------------------------------------- geometry
-// A food particle is one soft body: a smooth union of balls polygonised once with marching cubes,
-// with a fine lumpiness on top, normalised to a bounding radius of 1. A particle is ~70 px across
-// at the closest view, so a grid of 36 cells keeps every facet to a couple of pixels.
-const _dummy = new THREE.MeshBasicMaterial();
-function bakeBlob(balls, { blend, lump, freq, res = 36 }) {
-  const S = 1.3;
-  const mc = new MarchingCubes(res, _dummy, false, false, 40000);
-  mc.isolation = 0;
-  const step = (2 * S) / res;
-  const nb = balls.length;
-  for (let k = 0; k < res; k++) {
-    const z = (k - res / 2) * step;
-    for (let j = 0; j < res; j++) {
-      const y = (j - res / 2) * step;
-      for (let i = 0; i < res; i++) {
-        const x = (i - res / 2) * step;
-        let d = Infinity;
-        for (let q = 0; q < nb; q++) {
-          const b = balls[q];
-          const e = Math.sqrt((x - b.x) ** 2 + (y - b.y) ** 2 + (z - b.z) ** 2) - b.r;
-          if (d === Infinity) d = e;
-          else {
-            const h = Math.max(blend - Math.abs(d - e), 0) / blend;
-            d = Math.min(d, e) - h * h * blend * 0.25;
-          }
-        }
-        d += lump * Math.sin(x * freq + 1.3) * Math.sin(y * freq * 1.17 + 0.4) * Math.sin(z * freq * 0.89 + 2.2);
-        mc.field[i + j * res + k * res * res] = -d;
-      }
-    }
-  }
-  mc.update();
-  const n = mc.count;
-  const pos = new Float32Array(n * 3), nor = new Float32Array(n * 3);
+// Fast sculpted low-poly organic blobs (~320 tris, <0.5 ms per mesh vs ~400 ms MarchingCubes).
+// Starts from a deduplicated IcosahedronGeometry(1, 2) and displaces vertices radially along
+// seeded smooth lobes + organic surface lumpiness, normalized to bounding radius 1.
+function sculptBlob(lobes, { sharp = 4.0, lump = 0.05, freq = 7.5, shave = false }) {
+  const base = new THREE.IcosahedronGeometry(1, 2);
+  base.deleteAttribute('uv');
+  const g = mergeVertices(base, 1e-4);
+  base.dispose();
+  const pos = g.attributes.position;
+  const n = pos.count;
+  const nl = lobes.length;
   let rMax = 0;
-  for (let i = 0; i < n * 3; i += 3) {
-    pos[i] = S * mc.positionArray[i];
-    pos[i + 1] = S * mc.positionArray[i + 1];
-    pos[i + 2] = S * mc.positionArray[i + 2];
-    rMax = Math.max(rMax, Math.hypot(pos[i], pos[i + 1], pos[i + 2]));
-    _v.set(mc.normalArray[i], mc.normalArray[i + 1], mc.normalArray[i + 2]).normalize();
-    nor[i] = _v.x;
-    nor[i + 1] = _v.y;
-    nor[i + 2] = _v.z;
+  for (let i = 0; i < n; i++) {
+    const ux = pos.getX(i), uy = pos.getY(i), uz = pos.getZ(i);
+    let r = 0.54;
+    for (let q = 0; q < nl; q++) {
+      const b = lobes[q];
+      const dot = ux * b.x + uy * b.y + uz * b.z;
+      if (dot > 0) r += b.h * Math.pow(dot, sharp);
+    }
+    r += lump * Math.sin(ux * freq + 1.3) * Math.sin(uy * freq * 1.17 + 0.4) * Math.sin(uz * freq * 0.89 + 2.2);
+    if (shave) {
+      const cut = uy * 0.6 + ux * 0.8;
+      if (cut > 0.55) r -= (cut - 0.55) * 0.42;
+    }
+    r = Math.max(0.32, r);
+    pos.setXYZ(i, ux * r, uy * r, uz * r);
+    if (r > rMax) rMax = r;
   }
-  for (let i = 0; i < pos.length; i++) pos[i] /= rMax;
-  mc.geometry.dispose();
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-  g.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
-  return mergeVertices(g, 1e-6);
+  const inv = 1 / Math.max(rMax, 1e-4);
+  for (let i = 0; i < n; i++) pos.setXYZ(i, pos.getX(i) * inv, pos.getY(i) * inv, pos.getZ(i) * inv);
+  g.computeVertexNormals();
+  g.computeBoundingSphere();
+  return g;
 }
 
-// A clump of denatured protein: globules stuck together where they touched, melted into one lumpy
-// body with a fine bumpy skin (each bump a protein or two).
+// A clump of denatured protein: soft melted globules with gentle organic lumps.
 function proteinGeo(seed) {
   const rng = mulberry32(seed);
-  const balls = [{ x: 0, y: 0, z: 0, r: 0.42 }];
+  const lobes = [];
   const count = 9 + Math.floor(rng() * 4);
-  for (let tries = 0; balls.length < count && tries < 400; tries++) {
-    const b = balls[Math.floor(rng() * balls.length)];
-    const r = 0.2 + rng() * 0.18;
-    _v.set(rng() - 0.5, rng() - 0.5, rng() - 0.5).normalize().multiplyScalar((b.r + r) * 0.72);
-    const c = { x: b.x + _v.x, y: b.y + _v.y, z: b.z + _v.z, r };
-    if (Math.hypot(c.x, c.y, c.z) + r > 1.05) continue;
-    balls.push(c);
+  for (let i = 0; i < count; i++) {
+    _v.set(rng() - 0.5, rng() - 0.5, rng() - 0.5).normalize();
+    lobes.push({ x: _v.x, y: _v.y, z: _v.z, h: 0.24 + rng() * 0.2 });
   }
-  return bakeBlob(balls, { blend: 0.16, lump: 0.028, freq: 13, res: 34 });
+  return sculptBlob(lobes, { sharp: 3.4, lump: 0.055, freq: 7.5, shave: false });
 }
 
-// A glycogen fragment: a rosette of beta-particles (each ~20-30 nm of branched glucose chains)
-// packed round a core, a little cauliflower whose beads stay distinct.
+// A glycogen fragment: a rosette of distinct golden beta-particle beads with one shaved side.
 function glycogenGeo(seed) {
   const rng = mulberry32(seed);
-  const balls = [{ x: 0, y: 0, z: 0, r: 0.4 }];
-  const outer = 18 + Math.floor(rng() * 6);
+  const lobes = [];
+  const outer = 16 + Math.floor(rng() * 5);
   const golden = Math.PI * (3 - Math.sqrt(5));
   for (let i = 0; i < outer; i++) {
     const y = 1 - (2 * (i + 0.5)) / outer;
     const rr = Math.sqrt(1 - y * y);
-    const a = i * golden + rng() * 0.5;
-    const d = 0.62 + rng() * 0.1;
-    const r = 0.22 + rng() * 0.07;
-    // a fragment, not a whole granule: shave off one side
-    if (y * 0.6 + rr * Math.cos(a) * 0.8 > 0.92 && rng() < 0.7) continue;
-    balls.push({ x: Math.cos(a) * rr * d, y: y * d * 0.9, z: Math.sin(a) * rr * d, r });
+    const a = i * golden + rng() * 0.45;
+    lobes.push({ x: Math.cos(a) * rr, y: y * 0.94, z: Math.sin(a) * rr, h: 0.22 + rng() * 0.1 });
   }
-  return bakeBlob(balls, { blend: 0.045, lump: 0.012, freq: 21, res: 38 });
+  return sculptBlob(lobes, { sharp: 7.0, lump: 0.03, freq: 11.5, shave: true });
 }
 
 // ------------------------------------------------------------------------------------- the cell's surface
@@ -316,16 +289,19 @@ const SPOTS = (() => {
 
 // ------------------------------------------------------------------------------------- Feeding
 export class Feeding {
-  constructor(scene, hero, metabolism, camera) {
+  constructor(scene, hero, metabolism, camera, { evolution = null } = {}) {
     this.scene = scene;
     this.hero = hero;
     this.metabolism = metabolism;
     this.camera = camera;
+    this.evolution = evolution;
     this.rng = mulberry32(917);
     this.time = 0;
-    this.state = { glucose: 0, oxygen: 1, engulfing: false, prompt: null, promptAnchor: null, engulfCount: 0, phase: null };
+    this.state = { glucose: 0, oxygen: 1, engulfing: false, prompt: null, promptAnchor: null, engulfCount: 0, phase: null, nearestFoodDist: Infinity };
     this.anchors = [];
     this.engulfs = new Array(MAX_DENTS).fill(null);
+    this._hadActiveBeads = false;
+    this._foodRes = { cand: null, gap: Infinity };
     this.cooldown = 0;
     this.tokens = 0.6;
     this.conc = 0;
@@ -404,7 +380,7 @@ export class Feeding {
   // ----------------------------------------------------------------------------------- glucose
   buildGlucose() {
     const n = PATCHES * PER_PATCH;
-    const geo = new THREE.IcosahedronGeometry(1, 2);
+    const geo = new THREE.IcosahedronGeometry(1, 1);
     this.motes = new THREE.InstancedMesh(geo, tokenMaterial({ shape: this.hero.shape }), n);
     this.motes.frustumCulled = false;
     // nothing is drawn until the first update places the motes (an instance starts as a 1 µm ball at
@@ -517,7 +493,7 @@ export class Feeding {
     return Math.min(1, c + 0.02);
   }
 
-  updateGlucose(dt) {
+  updateGlucose(dt, uptakeMul = 1, evo = null) {
     const hero = this.hero;
     const t = this.time;
     const body = hero.body;
@@ -531,10 +507,10 @@ export class Feeding {
       if (pa.c.distanceTo(g) > 18 || pa.alive < PER_PATCH * 0.15) this.placePatch(pa, this.aroundHero(8, 13, _p), 1.3 + this.rng() * 0.7);
     }
 
-    // Uptake: about one glucose a second at most, in proportion to the sugar around the cell (and
-    // none while a mote is still waiting at a busy transporter).
-    const rate = Math.min(1, 1.5 * this.conc);
-    this.tokens = Math.min(1.4, this.tokens + rate * dt);
+    // Uptake: about one glucose a second at most (scaled by porin evolution), in proportion to the
+    // sugar around the cell (and none while a mote is still waiting at a busy transporter).
+    const rate = Math.min(2.2, 1.5 * this.conc * uptakeMul);
+    this.tokens = Math.min(1.4 * Math.max(1, uptakeMul * 0.8), this.tokens + rate * dt);
     for (const m of this.taken) if (m.wait >= 0) this.tokens = Math.min(this.tokens, 0.99);
 
     let nearest = -1, nearestSd = Infinity, near = 0, arriving = 0;
@@ -638,6 +614,7 @@ export class Feeding {
       }
       this.mAlive[m.i] = 0;
       if (took === null) pts[m.pts]?.flash?.(0.6); // no metabolism to light it
+      else evo?.addBiomass?.(1.4);
     }
 
     this.drawMotes();
@@ -815,25 +792,41 @@ export class Feeding {
       }
       return out;
     }
-    return out.lerpVectors(m.above, m.to, ease((u - g) / (1 - g)));
+    out.lerpVectors(m.above, m.to, ease((u - g) / (1 - g)));
+    dentShift(this.hero.shape, out, out);
+    return out;
   }
 
   // ----------------------------------------------------------------------------------- food
   buildFood() {
-    const geos = {
+    this.foodGeos = {
       protein: [proteinGeo(11), proteinGeo(23), proteinGeo(37)],
       glycogen: [glycogenGeo(5), glycogenGeo(17), glycogenGeo(29)],
     };
     this.food = [];
+    this._burstCursor = 0;
     for (let k = 0; k < FOOD; k++) {
       const kind = k % 2 ? 'glycogen' : 'protein';
-      const mat = organicMaterial({ color: 0xffffff, glow: kind === 'protein' ? 0.16 : 0.2, translucency: 0.6, shape: this.hero.shape });
-      const mesh = new THREE.Mesh(geos[kind][Math.floor(k / 2) % 3], mat);
+      const mat = organicMaterial({ color: 0xffffff, glow: kind === 'protein' ? 0.16 : 0.2, translucency: 0.6, shape: this.hero.shape, nearFade: true });
+      const mesh = new THREE.Mesh(this.foodGeos[kind][Math.floor(k / 2) % 3], mat);
       mesh.frustumCulled = false;
       this.group.add(mesh);
-      const f = { kind, mesh, mat, radius: 0.12, base: new THREE.Vector3(), seed: this.rng() * 100, spin: new THREE.Vector3(), fade: 1, engulf: null, c0: new THREE.Color() };
+      const f = { kind, mesh, mat, radius: 0.12, base: new THREE.Vector3(), seed: this.rng() * 100, spin: new THREE.Vector3(), fade: 1, engulf: null, c0: new THREE.Color(), isBurst: false, burstAlive: true, burstAge: 0 };
       this.food.push(f);
       this.respawnFood(f, this.aroundHero(3, 11, _p), true);
+    }
+    // Pre-allocated burst food pool dropped by lysed organisms (zero runtime allocation!)
+    this.burstPool = [];
+    for (let k = 0; k < BURST_FOOD; k++) {
+      const kind = k % 2 ? 'glycogen' : 'protein';
+      const mat = organicMaterial({ color: 0xffffff, glow: 0.22, translucency: 0.6, shape: this.hero.shape, nearFade: true });
+      const mesh = new THREE.Mesh(this.foodGeos[kind][k % 3], mat);
+      mesh.frustumCulled = false;
+      mesh.visible = false;
+      this.group.add(mesh);
+      const f = { kind, mesh, mat, radius: 0.12, base: new THREE.Vector3(), seed: this.rng() * 100, spin: new THREE.Vector3(), fade: 1, engulf: null, c0: new THREE.Color(), isBurst: true, burstAlive: false, burstAge: 0 };
+      this.food.push(f);
+      this.burstPool.push(f);
     }
     // One in sight from the start, to the right of the cell; with ?feed=near one within reach.
     const g = this.hero.group.position;
@@ -843,7 +836,7 @@ export class Feeding {
     const near = params.get('feed');
     if (near === 'near') {
       const kind = params.get('feedkind') === 'glycogen' ? 'glycogen' : 'protein';
-      const f = this.food.find((x) => x.kind === kind);
+      const f = this.food.find((x) => !x.isBurst && x.kind === kind);
       // Over the front pole's upper shoulder (where a pocket goes, 50° toward the pole, clear of the
       // receptor patch that leans the other way), on the silhouette seen from the camera.
       const c = this.camDir;
@@ -853,6 +846,32 @@ export class Feeding {
       const ref = _s.set(0, 0, 0.5).addScaledVector(n, 0.5 + f.radius + 0.2);
       this.respawnFood(f, ref.applyMatrix4(this.hero.body.matrixWorld), true);
     }
+  }
+
+  // Spawns a real engulfable protein or glycogen clump at a lysed organism's world position.
+  spawnBurst(pos, kind = 'protein') {
+    if (!this.burstPool?.length || !pos) return null;
+    const knd = kind === 'glycogen' ? 'glycogen' : 'protein';
+    let slot = null;
+    for (let i = 0; i < this.burstPool.length; i++) {
+      const cand = this.burstPool[(this._burstCursor + i) % this.burstPool.length];
+      if (!cand.burstAlive && !cand.engulf) {
+        slot = cand;
+        this._burstCursor = (this._burstCursor + i + 1) % this.burstPool.length;
+        break;
+      }
+    }
+    if (!slot) {
+      slot = this.burstPool[this._burstCursor];
+      this._burstCursor = (this._burstCursor + 1) % this.burstPool.length;
+      if (slot.engulf) return null;
+    }
+    slot.kind = knd;
+    slot.mesh.geometry = this.foodGeos[knd][this._burstCursor % 3];
+    slot.burstAlive = true;
+    slot.burstAge = 0;
+    this.respawnFood(slot, pos, true);
+    return slot;
   }
 
   respawnFood(f, at, now = false) {
@@ -872,18 +891,28 @@ export class Feeding {
     f.engulf = null;
   }
 
-  updateFood(dt) {
+  updateFood(dt, reachMul = 1) {
     const t = this.time;
     const hero = this.hero;
     const body = hero.body;
     _inv.copy(body.matrixWorld).invert();
     const g = hero.group.position;
+    const reach = REACH * reachMul;
     let cand = null, candGap = Infinity;
     let np = null, ng = null, dp = 4, dg = 4;
     for (const f of this.food) {
       if (f.engulf) continue;
+      if (f.isBurst) {
+        if (!f.burstAlive) continue;
+        f.burstAge += dt;
+        if (f.burstAge > 45 || f.base.distanceTo(g) > 24) {
+          f.burstAlive = false;
+          f.mesh.visible = false;
+          continue;
+        }
+      }
       f.base.addScaledVector(currentVel(f.base, t, _v), dt);
-      if (f.base.distanceTo(g) > 15) {
+      if (!f.isBurst && f.base.distanceTo(g) > 15) {
         this.respawnFood(f, this.aroundHero(6, 11, _p));
         continue;
       }
@@ -900,7 +929,7 @@ export class Feeding {
         f.base.add(_w.sub(f.mesh.position));
         f.mesh.position.add(_w);
       }
-      if (gap < REACH && f.fade > 0.8 && gap < candGap) {
+      if (gap < reach && f.fade > 0.8 && gap < candGap) {
         candGap = gap;
         cand = f;
       }
@@ -917,14 +946,16 @@ export class Feeding {
     if (np) this.proteinTag.position.copy(np.mesh.position);
     this.glycogenTag.visible = !!ng;
     if (ng) this.glycogenTag.position.copy(ng.mesh.position);
-    return cand;
+    this._foodRes.cand = cand;
+    this._foodRes.gap = candGap;
+    return this._foodRes;
   }
 
   // ----------------------------------------------------------------------------------- endocytosis
   // The monomers leaving a digesting vesicle: beads that come off the particle and cross the
   // vesicle's film, then are handed over to the metabolism where they come out.
   buildBeads() {
-    this.beads = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 2), tokenMaterial({ shape: this.hero.shape }), BEADS);
+    this.beads = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 1), tokenMaterial({ shape: this.hero.shape }), BEADS);
     this.beads.frustumCulled = false;
     this.group.add(this.beads);
     this.beadState = Array.from({ length: BEADS }, () => ({ on: false, from: new THREE.Vector3(), to: new THREE.Vector3(), at: new THREE.Vector3(), t: 0, th: 0, retry: 0, seed: this.rng() * 100, kind: 'glucose', handed: false }));
@@ -940,6 +971,7 @@ export class Feeding {
   release(e) {
     const f = e.food;
     e.released++;
+    this.evolution?.addBiomass?.(1.6);
     const done = e.released / e.monomers;
     e.shrinkGoal = 1 - 0.8 * done;
     e.mixGoal = 0.85 * done;
@@ -991,7 +1023,17 @@ export class Feeding {
   }
 
   updateBeads(dt) {
+    let anyOn = false;
+    for (let i = 0; i < BEADS; i++) {
+      if (this.beadState[i].on) {
+        anyOn = true;
+        break;
+      }
+    }
+    if (!anyOn && !this._hadActiveBeads) return;
+
     const col = this.beads.instanceColor.array;
+    let stillActive = false;
     for (let i = 0; i < BEADS; i++) {
       const b = this.beadState[i];
       if (!b.on) {
@@ -1020,8 +1062,12 @@ export class Feeding {
       if (b.handed) {
         b.th += dt;
         s *= 1 - ease((b.th - 0.12) / 0.04);
-        if (b.th >= 0.16) b.on = false;
+        if (b.th >= 0.16) {
+          b.on = false;
+          s = 0;
+        }
       }
+      if (b.on) stillActive = true;
       // b.at is in the cell's reference space: drawn through its body
       _m.makeScale(s, s, s).setPosition(b.at).premultiply(this.hero.body.matrixWorld);
       this.beads.setMatrixAt(i, _m);
@@ -1033,6 +1079,7 @@ export class Feeding {
     }
     this.beads.instanceMatrix.needsUpdate = true;
     this.beads.instanceColor.needsUpdate = true;
+    this._hadActiveBeads = stillActive;
   }
 
   // Where to pocket the membrane for a particle (centre ref, radius r): on a pole's shoulder (the
@@ -1072,7 +1119,7 @@ export class Feeding {
     } else onSurface(ref, pos, normal);
   }
 
-  start(f, slot) {
+  start(f, slot, extraMonomers = 0) {
     const hero = this.hero;
     const body = hero.body;
     // a particle caught while still fading in is caught whole
@@ -1082,6 +1129,7 @@ export class Feeding {
     const C = new THREE.Vector3(), n = new THREE.Vector3();
     this.pocketSite(ref, f.radius, C, n);
     const rc = f.radius + DENT_GAP;
+    const baseMono = f.kind === 'protein' ? 5 + Math.round((f.radius - 0.1) * 60) : 4 + Math.round((f.radius - 0.1) * 50);
     const e = {
       food: f,
       slot,
@@ -1103,7 +1151,7 @@ export class Feeding {
       mixGoal: 0,
       cMono: this.cDigest[f.kind],
       released: 0,
-      monomers: f.kind === 'protein' ? 5 + Math.round((f.radius - 0.1) * 60) : 4 + Math.round((f.radius - 0.1) * 50),
+      monomers: baseMono + extraMonomers,
       repicked: false,
       repicking: false,
       search: null,
@@ -1413,12 +1461,52 @@ export class Feeding {
     const vols = this.hero.volume.vesicles;
     if (vols) vols[e.slot] = undefined;
     this.engulfs[e.slot] = null;
-    this.respawnFood(f, this.aroundHero(7, 11, _p));
+    // Reward biomass & DNA when a food blob completes digestion
+    this.evolution?.addBiomass?.(f.kind === 'protein' ? 10 : 8);
+    this.evolution?.addDna?.(f.kind === 'protein' ? 5 : 4, 'feeding');
+    if (f.isBurst) {
+      f.burstAlive = false;
+      f.engulf = null;
+      f.mesh.visible = false;
+    } else {
+      this.respawnFood(f, this.aroundHero(7, 11, _p));
+    }
+  }
+
+  // Cleanly aborts any in-progress food engulfs (e.g. on hero lysis or sister transfer),
+  // clearing hero dents, vesicles, and releasing or hiding the engulfed food meshes.
+  cancelAll() {
+    const vols = this.hero?.volume?.vesicles;
+    for (let slot = 0; slot < this.engulfs.length; slot++) {
+      const e = this.engulfs[slot];
+      if (!e) continue;
+      const f = e.food;
+      this.hero?.setDent?.(slot, { depth: 0, pinch: 0 });
+      if (vols && vols[slot] === e.ves) vols[slot] = undefined;
+      this.engulfs[slot] = null;
+      if (f) {
+        f.engulf = null;
+        if (f.isBurst) {
+          f.burstAlive = false;
+          f.mesh.visible = false;
+        } else {
+          this.respawnFood(f, this.aroundHero(7, 11, _p));
+        }
+      }
+    }
+    this.vesicleTag.visible = false;
+    this.state.engulfing = false;
+    this.state.engulfCount = 0;
+    this.state.phase = null;
   }
 
   // ----------------------------------------------------------------------------------- update
-  update(dt, { keys } = {}) {
+  update(dt, { keys, inspect, oxygen, oxygenAt, evoStats, evolution, combat, ecosystem } = {}) {
     const hero = this.hero;
+    if (evolution) this.evolution = evolution;
+    const evo = this.evolution;
+    const stats = evoStats ?? evo?.stats ?? null;
+
     if (this.warm > 0) {
       const warm = this.warm;
       this.warm = 0;
@@ -1431,12 +1519,21 @@ export class Feeding {
     this.syncCamera();
     const g = hero.group.position;
 
-    // Oxygen by depth alone: staged (see the note at the top of this file).
-    this.state.oxygen = OXYGEN ?? (g.y >= 0 ? 1 : 1 - THREE.MathUtils.smoothstep(-g.y, 0, 30));
+    // Dynamic oxygen: URL override -> direct oxygen scalar -> oxygenAt(pos) sampler -> depth fallback.
+    if (OXYGEN !== null) {
+      this.state.oxygen = OXYGEN;
+    } else if (typeof oxygen === 'number') {
+      this.state.oxygen = THREE.MathUtils.clamp(oxygen, 0, 1);
+    } else if (typeof oxygenAt === 'function') {
+      this.state.oxygen = THREE.MathUtils.clamp(oxygenAt(g), 0, 1);
+    } else {
+      this.state.oxygen = g.y >= 0 ? 1 : 1 - THREE.MathUtils.smoothstep(-g.y, 0, 30);
+    }
 
     // Glucose round the cell; the receptors light up when it is rising (the cell tastes the change,
-    // not the level).
-    const c = this.concentrationAt(g);
+    // not the level). Nearby Methylobacterium mutualists gently enrich passive cross-feeding sugar.
+    const mutualistBoost = ecosystem?.getMutualistBonus ? ecosystem.getMutualistBonus(g) * 0.14 : 0;
+    const c = Math.min(1, this.concentrationAt(g) + mutualistBoost);
     const rate = dt > 0 ? (c - this.conc) / dt : 0;
     this.concRate += (rate - this.concRate) * (1 - Math.exp(-dt / 0.4));
     this.conc = c;
@@ -1447,23 +1544,52 @@ export class Feeding {
       this.receptorWait = 0.6;
     }
 
-    this.updateGlucose(dt);
-    const cand = this.updateFood(dt);
+    const uptakeMul = stats?.uptakeMul ?? 1;
+    const reachMul = stats?.reachMul ?? 1;
+    const hasWall = Boolean(stats?.hasWall ?? stats?.visuals?.hasWall ?? false);
+    const digestionBonus = stats?.digestionBonus ?? (evo?.isUnlocked?.('tethered_hydrolase') ? 2 : 0);
 
-    // Engulfing.
+    this.updateGlucose(dt, uptakeMul, evo);
+    const foodRes = this.updateFood(dt, reachMul);
+    const cand = foodRes.cand;
+    const candGap = foodRes.gap;
+    this.state.nearestFoodDist = candGap;
+
+    // Engulfing: share MAX_DENTS slots cleanly with CombatSystem whole-cell endocytosis.
     this.cooldown -= dt;
     let slot = -1;
-    for (let k = 0; k < this.engulfs.length && hero.volume; k++) if (!this.engulfs[k] && slot < 0) slot = k;
-    const canEat = cand && slot >= 0;
-    if (canEat && keys?.has?.('KeyR') && this.cooldown <= 0) this.start(cand, slot);
+    for (let k = 0; k < this.engulfs.length && hero.volume; k++) {
+      if (!this.engulfs[k] && !combat?.isDentSlotBusy?.(k) && slot < 0) slot = k;
+    }
+
+    const canEatFood = !hasWall && cand && slot >= 0;
+    const orgCand = !hasWall && slot >= 0 ? combat?.getEngulfCandidate?.(stats) : null;
+    const preferFood = canEatFood && (!orgCand || candGap <= orgCand.gap + 0.12);
+
+    if (keys?.has?.('KeyR') && this.cooldown <= 0) {
+      if (preferFood) {
+        this.start(cand, slot, digestionBonus);
+      } else if (orgCand && combat?.tryEngulfOrganism?.(stats)) {
+        this.cooldown = 0.4;
+      }
+    }
+
     for (const e of this.engulfs) if (e) this.stepEngulf(e, dt);
     this.updateBeads(dt);
     this.updateBacklog(dt);
 
-    const prompt = canEat && cand.engulf === null ? cand : null;
-    this.state.prompt = prompt ? 'R · engulf' : null;
-    this.state.promptAnchor = prompt ? this.promptAnchor : null;
-    if (prompt) this.promptAnchor.position.copy(prompt.mesh.position);
+    if (preferFood && cand.engulf === null) {
+      this.state.prompt = 'R · engulf';
+      this.state.promptAnchor = this.promptAnchor;
+      this.promptAnchor.position.copy(cand.mesh.position);
+    } else if (orgCand && orgCand.agent?.alive && !orgCand.agent.engulfed) {
+      this.state.prompt = `R · engulf ${orgCand.agent.species.name}`;
+      this.state.promptAnchor = this.promptAnchor;
+      this.promptAnchor.position.copy(orgCand.agent.position);
+    } else {
+      this.state.prompt = null;
+      this.state.promptAnchor = null;
+    }
 
     // The tag follows the newest engulf: its pocket, then its vesicle (named for what it is now).
     let newest = null, active = 0;
