@@ -3,3 +3,11 @@ dist/
 .DS_Store
 _dev/
 _*.html
+WORKLOG.md
+.cursor/rules/
+.worklog-push/
+*.pfx
+.env
+.env.*
+.*-seed-imported
+

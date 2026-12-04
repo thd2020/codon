@@ -41,6 +41,26 @@ const HEX = {
   paper: BRAND.paper,
 };
 
+const HEX_NIGHT = {
+  atp: [0x5ce6c8, 0xa8fff0],
+  pmf: [0xc49eff, 0xe7d6ff],
+  warn: [0xff7e6b, 0xffd0c4],
+  bar: 0xc49eff,
+  paper: 0x102030,
+};
+
+const FORM_LABELS = {
+  rod: 'Rod',
+  sphere: 'Sphere',
+  sheet: 'Sheet',
+  tendril: 'Tendril',
+};
+
+const SUN_SVG = '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="10" cy="10" r="3.6"/><path d="M10 2.5v2M10 15.5v2M2.5 10h2M15.5 10h2M4.7 4.7l1.4 1.4M13.9 13.9l1.4 1.4M15.3 4.7l-1.4 1.4M6.1 13.9l-1.4 1.4"/></svg>';
+const MOON_SVG = '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M15.8 12.2A6.2 6.2 0 0 1 7.8 4.2a6.4 6.4 0 1 0 8 8Z"/></svg>';
+const SOUND_ON_SVG = '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8h3.2l4.1-3.4v10.8L6.7 12H3.5z"/><path d="M13.8 7.4a3.8 3.8 0 0 1 0 5.2M16 5.2a6.8 6.8 0 0 1 0 9.6"/></svg>';
+const SOUND_OFF_SVG = '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8h3.2l4.1-3.4v10.8L6.7 12H3.5z"/><path d="M13.8 7.8l4 4.4M17.8 7.8l-4 4.4"/></svg>';
+
 const ease = (dt, tau) => 1 - Math.exp(-dt / tau);
 const smooth = THREE.MathUtils.smoothstep;
 const clamp = THREE.MathUtils.clamp;
@@ -216,6 +236,8 @@ class Floater {
     this.h = 0;
     this.op = '';
     this.tf = '';
+    this.lastX = NaN;
+    this.lastY = NaN;
     this.phase = Math.random() * 20;
     this.box = { x: 0, y: 0, w: 0, h: 0 };
   }
@@ -231,7 +253,7 @@ class Floater {
     this.fresh = false;
     if (goal === 0 && this.alpha < 0.004) this.alpha = 0;
     this.obj.visible = this.alpha > 0.004;
-    const op = this.alpha.toFixed(3);
+    const op = this.alpha.toFixed(2);
     if (op !== this.op) this.outer.style.opacity = this.op = op;
     return this.obj.visible;
   }
@@ -269,7 +291,12 @@ class Floater {
     const t = time * 0.55 + this.phase;
     const x = dx + Math.sin(t) * amp;
     const y = dy + Math.sin(t * 0.77 + 1.3) * amp;
-    const tf = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`;
+    if (!Number.isNaN(this.lastX) && Math.abs(x - this.lastX) < 0.4 && Math.abs(y - this.lastY) < 0.4) return;
+    const qx = Math.round(x * 2) * 0.5;
+    const qy = Math.round(y * 2) * 0.5;
+    this.lastX = qx;
+    this.lastY = qy;
+    const tf = `translate(${qx}px, ${qy}px)`;
     if (tf !== this.tf) this.inner.style.transform = this.tf = tf;
   }
 }
@@ -280,7 +307,7 @@ class Floater {
 const PLAQUE = { w: 1408, h: 896, ppu: 256 }; // canvas px, and px per µm: 5.5 × 3.5 µm in the water
 const PLAQUE_FRAG = /* glsl */ `
   uniform sampler2D map;
-  uniform float uOpacity, uExposure;
+  uniform float uOpacity, uExposure, uNight;
   varying vec2 vUv;
   #include <fog_pars_fragment>
   vec3 sceneFromDisplay(vec3 v) {
@@ -303,7 +330,19 @@ const PLAQUE_FRAG = /* glsl */ `
     // a slight negative bias: the text stays crisp where the mip chain alone would soften it
     vec4 t = texture2D(map, vUv, -0.6);
     if (t.a < 0.003) discard;
-    gl_FragColor = vec4(sceneFromDisplay(t.rgb / t.a), t.a * uOpacity);
+    vec3 col = t.rgb / t.a;
+    if (uNight > 0.001) {
+      // Softly tint and settle warm-white paper halos into cool silver-mint moonlight so the plaque
+      // never reads as a harsh white-bordered sticker against dark midnight water.
+      float luma = dot(col, vec3(0.299, 0.587, 0.114));
+      float sat = max(max(col.r, col.g), col.b) - min(min(col.r, col.g), col.b);
+      vec3 moonTint = col * vec3(0.76, 0.88, 0.96);
+      float isPaper = smoothstep(0.72, 0.90, luma) * (1.0 - smoothstep(0.06, 0.16, sat));
+      moonTint = mix(moonTint, vec3(0.56, 0.74, 0.80), isPaper * 0.52);
+      col = mix(col, moonTint, uNight);
+    }
+    float nightAlpha = mix(1.0, 0.56, uNight);
+    gl_FragColor = vec4(sceneFromDisplay(col), t.a * uOpacity * nightAlpha);
     #include <fog_fragment>
   }`;
 
@@ -438,7 +477,7 @@ function makePlaque(iconUrl) {
   document.fonts?.ready?.then(draw);
 
   const mat = new THREE.ShaderMaterial({
-    uniforms: { ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog), map: { value: tex }, uOpacity: { value: 1 }, uExposure: { value: LOOK.exposure } },
+    uniforms: { ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog), map: { value: tex }, uOpacity: { value: 1 }, uExposure: { value: LOOK.exposure }, uNight: { value: 0 } },
     defines: LOOK.toneMapping === 'Neutral' ? { NEUTRAL: '' } : {},
     vertexShader: /* glsl */ `
       varying vec2 vUv;
@@ -463,11 +502,12 @@ function makePlaque(iconUrl) {
 
 // ------------------------------------------------------------------------------- the HUD
 export class Hud {
-  constructor(scene, hero, iconUrl, { metabolism = null, feeding = null } = {}) {
+  constructor(scene, hero, iconUrl, { metabolism = null, feeding = null, callbacks = null, ...restCallbacks } = {}) {
     this.scene = scene;
     this.hero = hero;
     this.metabolism = metabolism;
     this.feeding = feeding;
+    this.callbacks = { ...restCallbacks, ...(callbacks || {}) };
     this.time = 0;
     this.first = true;
     this.vis = 1; // dims a touch while swimming
@@ -476,7 +516,10 @@ export class Hud {
     this.masterGoal = 1;
     this.masterRate = 1;
     this.savedDistance = null;
-    this.barExtra = ''; // appended to the scale bar's line (a later "generations" count)
+    this.inspectEased = false;
+    this.wasInspect = false;
+    this.lastZoomDist = null;
+    this.barExtra = ''; // appended to the scale bar's line (Gen N · Form)
 
     // Where the cell is on screen this frame (reused, nothing is allocated per frame).
     this.k = { upp: 0.01, W: 1, H: 1, cx: 0, cy: 0, nx: 0, ny: 0, depth: 1, rpx: RING_MIN_PX };
@@ -491,14 +534,25 @@ export class Hud {
     scene.add(this.ring);
     this.atpArc = arcMesh(Math.PI + SPAN / 2, -1); // left, filling upward
     this.pmfArc = arcMesh(-SPAN / 2, 1); // right, filling upward
+    this.barDay = sceneColor(HEX.bar);
+    this.barNight = sceneColor(HEX_NIGHT.bar);
+    this.paperDay = sceneColor(HEX.paper);
+    this.paperNight = sceneColor(HEX_NIGHT.paper);
     this.bar = lightMesh(BAR_FRAG, {
-      uCore: { value: sceneColor(HEX.bar) },
-      uPaper: { value: sceneColor(HEX.paper) },
+      uCore: { value: this.barDay.clone() },
+      uPaper: { value: this.paperDay.clone() },
       uW: { value: 1.9 },
     });
     this.ring.add(this.atpArc, this.pmfArc, this.bar);
+    this.colDay = {};
+    this.colNight = {};
     this.col = {};
-    for (const k of ['atp', 'pmf', 'warn']) this.col[k] = HEX[k].map((h) => sceneColor(h));
+    for (const k of ['atp', 'pmf', 'warn']) {
+      this.colDay[k] = HEX[k].map((h) => sceneColor(h));
+      this.colNight[k] = HEX_NIGHT[k].map((h) => sceneColor(h));
+      this.col[k] = this.colDay[k].map((c) => c.clone());
+    }
+    this._nightBlend = 0;
     this.shown = { atp: null, pmf: null, frac: null };
     this.said = { atp: null, pmf: null, bar: null, note: null }; // what the readouts show now
 
@@ -523,6 +577,11 @@ export class Hud {
     this.live = [];
     this.cands = [];
     this.boxes = [];
+    this.anchorSources = [
+      () => this.hero.anchors,
+      () => this.metabolism?.anchors,
+      () => this.feeding?.anchors,
+    ];
     this.synced = [null, null, null];
     this.syncedLength = [-1, -1, -1];
     this.focus = null;
@@ -535,6 +594,20 @@ export class Hud {
     this.plaque = makePlaque(iconUrl);
     this.ready = this.plaque.userData.ready; // resolves once the logo has loaded
     scene.add(this.plaque);
+
+    // Interactive diegetic chrome (#hud-chrome) with zero per-frame DOM churn.
+    this.chrome = null;
+    this._ui = {};
+    this._timeOpen = false;
+    this._sliderDragging = false;
+    this._codexStatsTimer = 0;
+    this._codexStats = null;
+    this._affordCacheKey = '';
+    this._affordCacheVal = false;
+    this._autopsyHintNodeId = null;
+    if (typeof document !== 'undefined' && document.body) {
+      this._buildChrome();
+    }
 
     // The pointer opens the description it rests near; dragging (orbiting the camera) doesn't.
     this.pointer = { x: 0, y: 0, at: -1e9 };
@@ -554,11 +627,52 @@ export class Hud {
     document.fonts?.addEventListener?.('loadingdone', this.onFonts);
   }
 
+  setCallbacks(callbacks) {
+    if (callbacks && typeof callbacks === 'object') {
+      Object.assign(this.callbacks, callbacks);
+    }
+    return this;
+  }
+
   // Hide or bring in the whole interface over `fade` seconds (0: at once).
   show(visible = true, fade = 0.6) {
     this.masterGoal = visible ? 1 : 0;
     this.masterRate = fade > 0 ? 1 / fade : Infinity;
     if (!(fade > 0)) this.master = this.masterGoal;
+    if (!visible) this.closePopovers();
+    this._syncChromeVisibility(this.masterGoal > 0 && this.master > 0.04);
+  }
+
+  // Compatibility alias for callers expecting setVisible(bool).
+  setVisible(visible = true, fade = 0) {
+    this.show(visible, fade);
+  }
+
+  // Smoothly adapt the 3D SDF arcs, scale bar, and title plaque for moonlit night water.
+  setNight(night) {
+    const blend = smooth(clamp(Number(night) || 0, 0, 1), 0.35, 0.78);
+    if (Math.abs(blend - this._nightBlend) < 0.004) return;
+    this._nightBlend = blend;
+    for (const key of ['atp', 'pmf', 'warn']) {
+      this.col[key][0].copy(this.colDay[key][0]).lerp(this.colNight[key][0], blend);
+      this.col[key][1].copy(this.colDay[key][1]).lerp(this.colNight[key][1], blend);
+    }
+    this.bar.material.uniforms.uCore.value.copy(this.barDay).lerp(this.barNight, blend);
+    this.bar.material.uniforms.uPaper.value.copy(this.paperDay).lerp(this.paperNight, blend);
+    if (this.plaque?.material?.uniforms?.uNight) {
+      this.plaque.material.uniforms.uNight.value = blend;
+    }
+  }
+
+  closeTimePopover() {
+    if (!this._timeOpen) return false;
+    this._timeOpen = false;
+    this._chromeEl?.timePop?.classList.remove('open');
+    return true;
+  }
+
+  closePopovers() {
+    return this.closeTimePopover();
   }
 
   // Where the 1 µm bar is on screen, as of the last update(): out.x, out.y the middle of its line
@@ -586,22 +700,60 @@ export class Hud {
     this.plaque.scale.setScalar(s);
   }
 
-  // Inspecting eases the camera in close; leaving eases it back to where it was.
+  // Inspecting eases the camera in close once on entry (never fighting user wheel zoom after);
+  // leaving eases it back to where it was unless the user zooms manually.
   zoom(dt, camera, target, inspect) {
+    const on = !!inspect;
     const off = _a.copy(camera.position).sub(target);
     const d = off.length();
-    let goal;
-    if (inspect) {
-      if (this.savedDistance === null) this.savedDistance = d;
-      goal = INSPECT_DISTANCE;
-    } else if (this.savedDistance !== null) {
-      goal = this.savedDistance;
-      if (Math.abs(d - goal) < 0.02) this.savedDistance = null;
-    } else return;
-    camera.position.copy(target).addScaledVector(off.normalize(), d + (goal - d) * ease(dt, 0.35));
+    if (!(d > 1e-5)) return;
+
+    if (on) {
+      if (!this.wasInspect) {
+        if (this.savedDistance === null) this.savedDistance = d;
+        this.inspectEased = false;
+        this.lastZoomDist = d;
+      }
+      this.wasInspect = true;
+      if (this.inspectEased) return;
+      // If user manually scrolled/zoomed, yield control immediately.
+      if (this.lastZoomDist !== null && Math.abs(d - this.lastZoomDist) > 0.04) {
+        this.inspectEased = true;
+        return;
+      }
+      if (Math.abs(d - INSPECT_DISTANCE) < 0.06) {
+        this.inspectEased = true;
+        return;
+      }
+      const next = d + (INSPECT_DISTANCE - d) * ease(dt, 0.35);
+      camera.position.copy(target).addScaledVector(off.divideScalar(d), next);
+      this.lastZoomDist = next;
+      return;
+    }
+
+    if (this.wasInspect) {
+      this.wasInspect = false;
+      this.inspectEased = false;
+      this.lastZoomDist = d;
+    }
+    if (this.savedDistance === null) return;
+    if (this.lastZoomDist !== null && Math.abs(d - this.lastZoomDist) > 0.04) {
+      this.savedDistance = null;
+      this.lastZoomDist = null;
+      return;
+    }
+    const goal = this.savedDistance;
+    if (Math.abs(d - goal) < 0.03) {
+      this.savedDistance = null;
+      this.lastZoomDist = null;
+      return;
+    }
+    const next = d + (goal - d) * ease(dt, 0.35);
+    camera.position.copy(target).addScaledVector(off.divideScalar(d), next);
+    this.lastZoomDist = next;
   }
 
-  update(dt, camera, player, mState, fState) {
+  update(dt, camera, player, mState, fState, extra = null) {
     player = player || {};
     mState = mState || {};
     fState = fState || {};
@@ -613,6 +765,13 @@ export class Hud {
     const moving = (player.thrust ?? 0) > 0.15 || (player.tumble ?? 0) > 0;
     this.vis += ((moving ? 0.92 : 1) - this.vis) * ease(dt, 0.4);
     this.inspectVis += ((player.inspect ? 1 : 0) - this.inspectVis) * (this.first ? 1 : ease(dt, 0.25));
+
+    // Update scale bar lineage readout ("Gen N · Form") cleanly when EvolutionSystem is active.
+    const evoState = extra?.evolution?.state;
+    if (evoState) {
+      const formLabel = FORM_LABELS[evoState.form] || 'Rod';
+      this.barExtra = evoState.wallActive ? `Gen ${evoState.generation} · Walled ${formLabel}` : `Gen ${evoState.generation} · ${formLabel}`;
+    }
 
     // Where the cell is on screen, and how many µm a CSS pixel is at its depth.
     camera.updateMatrixWorld();
@@ -637,11 +796,12 @@ export class Hud {
     _a.set(Math.sin(t * 0.41) * 1.2, Math.sin(t * 0.33 + 2) * 1.5, 0).multiplyScalar(k.upp).applyQuaternion(camera.quaternion);
     this.ring.position.add(_a);
 
-    this.updateVitals(dt, k, mState, player, master);
+    this.updateVitals(dt, k, mState, player, master, extra);
     this.updateInspect(dt, k, mState, fState, master);
     this.updatePrompt(dt, camera, k, fState, master);
     this.updateTags(dt, camera, k, master);
     this.updatePlaque(camera, master);
+    this._updateChrome(dt, player, extra, master);
     this.first = false;
   }
 
@@ -693,7 +853,7 @@ export class Hud {
   }
 
   // ----------------------------------------------------------------------------- vitals
-  updateVitals(dt, k, m, player, master) {
+  updateVitals(dt, k, m, player, master, extra = null) {
     const { upp, rpx } = k;
     const R = rpx * upp;
     const margin = 16 * upp;
@@ -738,14 +898,14 @@ export class Hud {
       const line = `${Math.max(0, num(player.speed) ?? 0).toFixed(1)}|${this.barExtra}`;
       if (line !== this.said.bar) {
         this.said.bar = line;
-        const extra = this.barExtra ? `<i></i><span>${this.barExtra}</span>` : '';
-        this.barLabel.set(`<b>1 µm</b><i></i><span>${line.slice(0, line.indexOf('|'))} µm/s</span>${extra}`);
+        const extraHtml = this.barExtra ? `<i></i><span>${this.barExtra}</span>` : '';
+        this.barLabel.set(`<b>1 µm</b><i></i><span>${line.slice(0, line.indexOf('|'))} µm/s</span>${extraHtml}`);
       }
       this.barLabel.place(0, -by - 9, k, this.time);
     }
 
     // The note above the cell (above the ring, or as high as the window allows).
-    const note = this.modeNote(m);
+    const note = this.modeNote(m, extra);
     if (note && note.html !== this.said.note) this.note.set((this.said.note = note.html));
     if (this.note.fade(note ? label : 0, dt, 0.4) && this.said.note) {
       const top = k.cy - 12 - this.note.h;
@@ -773,7 +933,7 @@ export class Hud {
   // The note above the cell: why it isn't respiring normally (the metabolism's own words when it
   // gives them), or that the gradient driving the motors is running down; and what to do about it.
   // Oxygen comes in from the drop's surface, so rising is the way out of low oxygen.
-  modeNote(m) {
+  modeNote(m, extra = null) {
     const mode = typeof m.mode === 'string' ? m.mode : 'respiration';
     let text = typeof m.modeNote === 'string' && m.modeNote ? m.modeNote : null;
     let tone = mode === 'fermentation' ? 'ferment' : 'low';
@@ -785,10 +945,23 @@ export class Hud {
       tone = 'weak';
       act = 'find glucose';
     }
+    const cState = extra?.combat?.state;
+    if (!text && cState && !cState.dead) {
+      if (cState.integrity < 35) {
+        text = 'Membrane integrity low: keep ATP above 45% to repair';
+        tone = 'ferment';
+        act = 'evade predators · feed';
+      } else if (cState.uvStress > 0.15 && !cState.inShade) {
+        text = 'Strong solar UV: seek trichome or algal shade';
+        tone = 'low';
+        act = 'shelter beneath dew structures';
+      }
+    }
     if (!text) return null;
-    if (text !== this.noteText || act !== this.noteAct) {
+    if (text !== this.noteText || act !== this.noteAct || tone !== this.noteTone) {
       this.noteText = text;
       this.noteAct = act;
+      this.noteTone = tone;
       const i = text.indexOf(':');
       const title = i > 0 ? text.slice(0, i) : text, sub = i > 0 ? text.slice(i + 1).trim() : '';
       this.noteCache = { html: `<b class="${tone}">${tidy(title)}</b>${sub ? `<span>${tidy(sub)}</span>` : ''}${act ? `<em>${act}</em>` : ''}` };
@@ -893,15 +1066,33 @@ export class Hud {
   }
 
   // ----------------------------------------------------------------------------- inspect tags
+  // Register an additional anchor provider `() => Anchor[]` without hardcoding systems in Hud.
+  registerAnchorSource(fn) {
+    if (typeof fn !== 'function') return () => {};
+    if (!this.anchorSources.includes(fn)) {
+      this.anchorSources.push(fn);
+      this.synced.push(null);
+      this.syncedLength.push(-1);
+    }
+    return () => {
+      const idx = this.anchorSources.indexOf(fn);
+      if (idx >= 3) {
+        this.anchorSources.splice(idx, 1);
+        this.synced.splice(idx, 1);
+        this.syncedLength.splice(idx, 1);
+        this.syncedLength[0] = -2; // force resync on next frame
+      }
+    };
+  }
+
   // The tag list changes only when an anchors array is swapped or grows; titles are checked per tag.
   syncTags() {
-    const lists = _lists;
-    lists[0] = this.hero.anchors;
-    lists[1] = this.metabolism?.anchors;
-    lists[2] = this.feeding?.anchors;
+    const sources = this.anchorSources;
+    const count = sources.length;
     let same = true;
-    for (let i = 0; i < 3; i++) {
-      const l = Array.isArray(lists[i]) ? lists[i] : null;
+    for (let i = 0; i < count; i++) {
+      const raw = sources[i]();
+      const l = Array.isArray(raw) ? raw : null;
       const n = l ? l.length : -1;
       if (l !== this.synced[i] || n !== this.syncedLength[i]) same = false;
       this.synced[i] = l;
@@ -909,9 +1100,11 @@ export class Hud {
     }
     if (same) return;
     const seen = new Set();
-    for (const list of this.synced) {
+    for (let i = 0; i < count; i++) {
+      const list = this.synced[i];
       if (!list) continue;
-      for (const a of list) {
+      for (let j = 0; j < list.length; j++) {
+        const a = list[j];
         if (!a?.obj?.isObject3D) continue;
         seen.add(a);
         if (!this.tags.has(a)) this.tags.set(a, this.makeTag(a));
@@ -1238,10 +1431,619 @@ export class Hud {
     c.amount.value = amount;
   }
 
+  // ----------------------------------------------------------------------------- interactive chrome
+  _buildChrome() {
+    const root = document.createElement('div');
+    root.id = 'hud-chrome';
+    root.className = 'is-hidden';
+    this._ui.chromeHidden = true;
+    root.innerHTML = `
+      <div class="codon-topbar">
+        <div class="codon-clock-wrap">
+          <button type="button" class="codon-chip clock is-live" data-role="clock-btn" title="Local 1:1 drop clock · click to adjust time">
+            <span class="glyph" data-role="clock-glyph">${SUN_SVG}</span>
+            <span class="clock-txt" data-role="clock-txt">10:00 · Morning</span>
+          </button>
+          <div class="codon-time-pop" data-role="time-pop" role="dialog" aria-label="Time of day control">
+            <div class="codon-time-head">
+              <span class="codon-time-title" data-role="time-title">10:00 · Morning</span>
+              <button type="button" class="codon-time-live is-active" data-role="time-live">Live 1:1</button>
+            </div>
+            <input type="range" class="codon-time-slider" data-role="time-slider" min="0" max="24" step="0.1" value="10" aria-label="Drop time of day" />
+            <div class="codon-time-ticks"><span>00h</span><span>06h</span><span>12h</span><span>18h</span><span>24h</span></div>
+            <div class="codon-time-presets">
+              <button type="button" class="codon-time-preset" data-preset="6.2">Dawn</button>
+              <button type="button" class="codon-time-preset" data-preset="12.8">Noon</button>
+              <button type="button" class="codon-time-preset" data-preset="18.6">Dusk</button>
+              <button type="button" class="codon-time-preset" data-preset="23.2">Night</button>
+            </div>
+          </div>
+        </div>
+        <button type="button" class="codon-chip perf" data-role="perf-btn" title="Cycle graphics quality tier (Auto / High / Balanced / Eco / Potato)">
+          <span class="perf-dot"></span>
+          <span class="perf-tier" data-role="perf-tier">Auto</span>
+          <span class="perf-fps" data-role="perf-fps">· 60 fps</span>
+        </button>
+        <button type="button" class="codon-chip mute" data-role="mute-btn" title="Toggle sound (M)" aria-label="Toggle sound">
+          <span class="mute-ico" data-role="mute-ico">${SOUND_ON_SVG}</span>
+          <span class="k">M</span>
+        </button>
+      </div>
+
+      <div class="codon-dock">
+        <button type="button" class="codon-dock-btn" data-act="tree" title="Open Genome & Evolution Trees (T)">
+          <span class="k">T</span><span class="lbl">Genome</span><span class="meta" data-role="dna-badge">35 DNA</span>
+        </button>
+        <button type="button" class="codon-dock-btn" data-act="codex" title="Open Field Codex (J)">
+          <span class="k">J</span><span class="lbl">Codex</span><span class="meta" data-role="codex-badge">0/23</span>
+        </button>
+        <button type="button" class="codon-dock-btn" data-act="scan" title="Hold V or click to optically scan specimen in sight">
+          <span class="k">V</span><span class="lbl" data-role="scan-lbl">Scan</span>
+        </button>
+        <button type="button" class="codon-dock-btn" data-act="weapon" title="Fire active weapon (X) · cycle unlocked weapons with B">
+          <span class="k">X</span><span class="lbl" data-role="weapon-lbl">Enzyme Pulse</span>
+          <span class="cd-bar"><span class="cd-fill" data-role="weapon-cd"></span></span>
+        </button>
+        <button type="button" class="codon-dock-btn is-hidden" data-act="form" title="Switch cell body form (1–4) · click to cycle">
+          <span class="k">1–4</span><span class="lbl" data-role="form-lbl">Rod</span>
+        </button>
+        <button type="button" class="codon-dock-btn" data-act="inspect" title="Toggle Inspect lens (Tab)">
+          <span class="k">Tab</span><span class="lbl">Inspect</span>
+        </button>
+      </div>
+
+      <div class="codon-prompts">
+        <div class="codon-vitals-strip" data-role="vitals-strip">
+          <div class="codon-meter" data-role="int-meter">
+            <span class="codon-meter-lbl">Integrity</span>
+            <span class="codon-meter-track"><span class="codon-meter-fill" data-role="int-fill"></span></span>
+            <span class="codon-meter-val" data-role="int-val">100%</span>
+          </div>
+          <div class="codon-meter is-uv is-hidden" data-role="uv-meter">
+            <span class="codon-meter-lbl">Solar UV</span>
+            <span class="codon-meter-track"><span class="codon-meter-fill" data-role="uv-fill"></span></span>
+            <span class="codon-meter-val" data-role="uv-val">0%</span>
+          </div>
+          <span class="codon-shade-tag" data-role="shade-tag">Shaded</span>
+          <span class="codon-sister-tag" data-role="sister-tag"></span>
+        </div>
+
+        <button type="button" class="codon-divide-pill" data-role="divide-pill" title="Divide cell to spawn a Kin Sister extra life (+30 DNA)">
+          <span class="k">U</span>
+          <span>Divide · Spawn Kin Sister</span>
+          <span class="bonus">+30 DNA</span>
+        </button>
+
+        <div class="codon-choice-pill" data-role="choice-pill">
+          <div class="codon-choice-head">
+            <span>Engulfed <strong data-role="choice-sp"></strong></span>
+            <span data-role="choice-sec">4.5s</span>
+          </div>
+          <div class="codon-choice-btns">
+            <button type="button" class="codon-choice-btn" data-choice="digest"><span class="k">1</span>Digest</button>
+            <button type="button" class="codon-choice-btn" data-choice="dissect"><span class="k">2</span>Dissect</button>
+            <button type="button" class="codon-choice-btn" data-choice="keep"><span class="k">3</span>Keep</button>
+          </div>
+          <div class="codon-choice-bar"><div class="codon-choice-fill" data-role="choice-fill"></div></div>
+        </div>
+      </div>
+
+      <div class="codon-autopsy" data-role="autopsy" role="dialog" aria-modal="true" aria-label="Cell lysis autopsy">
+        <div class="codon-autopsy-card">
+          <div class="codon-autopsy-top">
+            <h2>Lineage Branch Lysed</h2>
+            <span class="codon-autopsy-gen" data-role="auto-gen">Gen 1</span>
+          </div>
+          <p class="codon-autopsy-cause" data-role="auto-cause"></p>
+          <div class="codon-autopsy-hint">
+            <span class="cap">Recommended Counter Evolution</span>
+            <strong data-role="auto-hint-name"></strong>
+            <p data-role="auto-hint-reason"></p>
+          </div>
+          <div class="codon-autopsy-stats">
+            <div class="codon-autopsy-stat"><span>Lysed</span><strong data-role="auto-kills">0</strong></div>
+            <div class="codon-autopsy-stat"><span>Engulfed</span><strong data-role="auto-engulf">0</strong></div>
+            <div class="codon-autopsy-stat"><span>Codex</span><strong data-role="auto-codex">0/23</strong></div>
+            <div class="codon-autopsy-stat"><span>eDNA</span><strong data-role="auto-edna">0</strong></div>
+          </div>
+          <div class="codon-autopsy-actions">
+            <button type="button" class="codon-autopsy-btn primary" data-autopsy="respawn">Respawn Lineage</button>
+            <button type="button" class="codon-autopsy-btn" data-autopsy="genome">Open Genome (T)</button>
+          </div>
+        </div>
+      </div>
+    `;
+
+    document.body.appendChild(root);
+    this.chrome = root;
+
+    const q = (sel) => root.querySelector(sel);
+    this._chromeEl = {
+      clockWrap: q('.codon-clock-wrap'),
+      clockBtn: q('[data-role="clock-btn"]'),
+      clockGlyph: q('[data-role="clock-glyph"]'),
+      clockTxt: q('[data-role="clock-txt"]'),
+      timePop: q('[data-role="time-pop"]'),
+      timeTitle: q('[data-role="time-title"]'),
+      timeLive: q('[data-role="time-live"]'),
+      timeSlider: q('[data-role="time-slider"]'),
+      perfBtn: q('[data-role="perf-btn"]'),
+      perfTier: q('[data-role="perf-tier"]'),
+      perfFps: q('[data-role="perf-fps"]'),
+      muteBtn: q('[data-role="mute-btn"]'),
+      muteIco: q('[data-role="mute-ico"]'),
+      btnTree: q('[data-act="tree"]'),
+      dnaBadge: q('[data-role="dna-badge"]'),
+      btnCodex: q('[data-act="codex"]'),
+      codexBadge: q('[data-role="codex-badge"]'),
+      btnScan: q('[data-act="scan"]'),
+      scanLbl: q('[data-role="scan-lbl"]'),
+      btnWeapon: q('[data-act="weapon"]'),
+      weaponLbl: q('[data-role="weapon-lbl"]'),
+      weaponCd: q('[data-role="weapon-cd"]'),
+      btnForm: q('[data-act="form"]'),
+      formLbl: q('[data-role="form-lbl"]'),
+      btnInspect: q('[data-act="inspect"]'),
+      vitalsStrip: q('[data-role="vitals-strip"]'),
+      intMeter: q('[data-role="int-meter"]'),
+      intFill: q('[data-role="int-fill"]'),
+      intVal: q('[data-role="int-val"]'),
+      uvMeter: q('[data-role="uv-meter"]'),
+      uvFill: q('[data-role="uv-fill"]'),
+      uvVal: q('[data-role="uv-val"]'),
+      shadeTag: q('[data-role="shade-tag"]'),
+      sisterTag: q('[data-role="sister-tag"]'),
+      dividePill: q('[data-role="divide-pill"]'),
+      choicePill: q('[data-role="choice-pill"]'),
+      choiceSp: q('[data-role="choice-sp"]'),
+      choiceSec: q('[data-role="choice-sec"]'),
+      choiceFill: q('[data-role="choice-fill"]'),
+      choiceDigest: q('[data-choice="digest"]'),
+      choiceDissect: q('[data-choice="dissect"]'),
+      choiceKeep: q('[data-choice="keep"]'),
+      autopsy: q('[data-role="autopsy"]'),
+      autoGen: q('[data-role="auto-gen"]'),
+      autoCause: q('[data-role="auto-cause"]'),
+      autoHintName: q('[data-role="auto-hint-name"]'),
+      autoHintReason: q('[data-role="auto-hint-reason"]'),
+      autoKills: q('[data-role="auto-kills"]'),
+      autoEngulf: q('[data-role="auto-engulf"]'),
+      autoCodex: q('[data-role="auto-codex"]'),
+      autoEdna: q('[data-role="auto-edna"]'),
+    };
+
+    const el = this._chromeEl;
+
+    // Prevent clicks/drags on chrome controls from starting OrbitControls drags.
+    this._onChromePointerDown = (e) => {
+      if (e.target !== root) e.stopPropagation();
+    };
+    root.addEventListener('pointerdown', this._onChromePointerDown);
+
+    // Close time popover when clicking outside its wrapper.
+    this._onDocPointerDown = (e) => {
+      if (this._timeOpen && !el.clockWrap.contains(e.target)) {
+        this.closePopovers();
+      }
+    };
+    document.addEventListener('pointerdown', this._onDocPointerDown);
+
+    // Delegated click handler across all chrome buttons.
+    this._onChromeClick = (e) => {
+      const target = e.target.closest('button');
+      if (!target) return;
+      const role = target.dataset.role;
+      if (role === 'clock-btn') {
+        this._timeOpen = !this._timeOpen;
+        el.timePop.classList.toggle('open', this._timeOpen);
+        return;
+      }
+      if (role === 'time-live') {
+        this.callbacks.onSetLiveClock?.(true);
+        return;
+      }
+      if (target.dataset.preset !== undefined) {
+        const h = parseFloat(target.dataset.preset);
+        if (Number.isFinite(h)) this.callbacks.onSetHour?.(h);
+        return;
+      }
+      if (role === 'perf-btn') {
+        this.callbacks.onCycleQuality?.();
+        return;
+      }
+      if (role === 'mute-btn') {
+        this.callbacks.onToggleMute?.();
+        return;
+      }
+      if (role === 'divide-pill') {
+        this.callbacks.onTriggerDivide?.();
+        return;
+      }
+      if (target.dataset.choice) {
+        this.callbacks.onChooseEngulf?.(target.dataset.choice);
+        return;
+      }
+      if (target.dataset.autopsy === 'respawn') {
+        this.callbacks.onRespawn?.();
+        return;
+      }
+      if (target.dataset.autopsy === 'genome') {
+        this.callbacks.onOpenTree?.(this._autopsyHintNodeId || null);
+        return;
+      }
+      const act = target.dataset.act;
+      if (act === 'tree') this.callbacks.onOpenTree?.();
+      else if (act === 'codex') this.callbacks.onOpenCodex?.();
+      else if (act === 'scan') this.callbacks.onTriggerScan?.();
+      else if (act === 'weapon') this.callbacks.onTriggerWeapon?.();
+      else if (act === 'form') this.callbacks.onCycleForm?.();
+      else if (act === 'inspect') this.callbacks.onToggleInspect?.();
+    };
+    root.addEventListener('click', this._onChromeClick);
+
+    // Smooth 0-24h slider input handling.
+    this._onSliderStart = () => { this._sliderDragging = true; };
+    this._onSliderEnd = () => { this._sliderDragging = false; };
+    this._onSliderInput = () => {
+      const h = parseFloat(el.timeSlider.value);
+      if (Number.isFinite(h)) this.callbacks.onSetHour?.(h);
+    };
+    el.timeSlider.addEventListener('pointerdown', this._onSliderStart);
+    el.timeSlider.addEventListener('pointerup', this._onSliderEnd);
+    el.timeSlider.addEventListener('change', this._onSliderEnd);
+    el.timeSlider.addEventListener('input', this._onSliderInput);
+  }
+
+  _syncChromeVisibility(visible) {
+    if (!this.chrome) return;
+    const hide = !visible;
+    if (this._ui.chromeHidden !== hide) {
+      this._ui.chromeHidden = hide;
+      this.chrome.classList.toggle('is-hidden', hide);
+    }
+  }
+
+  _canAffordEvolution(evolution) {
+    if (!evolution?.state) return false;
+    const st = evolution.state;
+    if (st.canDivide) return true;
+    const key = `${st.dna}|${st.unlockedCount}|${st.observed?.size ?? 0}`;
+    if (key === this._affordCacheKey) return this._affordCacheVal;
+    this._affordCacheKey = key;
+    let afford = false;
+    if (typeof evolution.getNodesBySubdomain === 'function' && typeof evolution.canUnlock === 'function') {
+      for (let s = 0; s < SUBDOMAIN_IDS.length && !afford; s++) {
+        const list = evolution.getNodesBySubdomain(SUBDOMAIN_IDS[s]);
+        if (!list) continue;
+        for (let i = 0; i < list.length; i++) {
+          if (evolution.canUnlock(list[i].id)) {
+            afford = true;
+            break;
+          }
+        }
+      }
+    }
+    this._affordCacheVal = afford;
+    return afford;
+  }
+
+  _updateChrome(dt, player, extra, master) {
+    if (!this.chrome || !this._chromeEl) return;
+    const vis = Boolean(extra) && master > 0.04 && this.masterGoal > 0;
+    this._syncChromeVisibility(vis);
+    if (!vis) return;
+
+    const el = this._chromeEl;
+    const ui = this._ui;
+    const dayNight = extra.dayNight;
+    const dayState = extra.dayState ?? dayNight?.state ?? dayNight?.getState?.() ?? null;
+    const evolution = extra.evolution;
+    const evoState = evolution?.state ?? null;
+    const combat = extra.combat;
+    const cState = combat?.state ?? null;
+    const discovery = extra.discovery;
+    const ecosystem = extra.ecosystem;
+    const perf = extra.perf;
+    const audio = extra.audio;
+
+    // 1. Top-right Clock chip & popover
+    if (dayState) {
+      const clockLabel = typeof dayNight?.getClockLabel === 'function'
+        ? dayNight.getClockLabel()
+        : `${String(Math.floor(dayState.hour)).padStart(2, '0')}:00 · ${dayState.phase || 'Day'}`;
+      if (ui.clockLabel !== clockLabel) {
+        ui.clockLabel = clockLabel;
+        el.clockTxt.textContent = clockLabel;
+        el.timeTitle.textContent = clockLabel;
+      }
+      const isNightGlyph = (dayState.night ?? 0) >= 0.45;
+      if (ui.isNightGlyph !== isNightGlyph) {
+        ui.isNightGlyph = isNightGlyph;
+        el.clockGlyph.innerHTML = isNightGlyph ? MOON_SVG : SUN_SVG;
+      }
+      const live = Boolean(dayState.liveClock);
+      if (ui.liveClock !== live) {
+        ui.liveClock = live;
+        el.clockBtn.classList.toggle('is-live', live);
+        el.clockBtn.classList.toggle('is-pinned', !live);
+        el.timeLive.classList.toggle('is-active', live);
+      }
+      if (this._timeOpen && !this._sliderDragging) {
+        const roundedHour = (Math.round((dayState.hour ?? 10) * 10) / 10).toFixed(1);
+        if (ui.sliderVal !== roundedHour) {
+          ui.sliderVal = roundedHour;
+          el.timeSlider.value = roundedHour;
+        }
+      }
+    }
+
+    // 2. Top-right Quality / FPS chip
+    if (perf) {
+      const tierTxt = perf.tierLabel || 'Auto';
+      if (ui.perfTier !== tierTxt) {
+        ui.perfTier = tierTxt;
+        el.perfTier.textContent = tierTxt;
+      }
+      const fpsNum = Math.max(0, Math.round(perf.fps || 0));
+      const fpsTxt = `· ${fpsNum} fps`;
+      if (ui.perfFps !== fpsTxt) {
+        ui.perfFps = fpsTxt;
+        el.perfFps.textContent = fpsTxt;
+      }
+      const perfBand = fpsNum >= 48 ? 0 : fpsNum >= 30 ? 1 : 2;
+      if (ui.perfBand !== perfBand) {
+        ui.perfBand = perfBand;
+        el.perfBtn.classList.toggle('is-mid', perfBand === 1);
+        el.perfBtn.classList.toggle('is-low', perfBand === 2);
+      }
+    }
+
+    // 3. Top-right Mute chip
+    if (audio) {
+      const muted = Boolean(audio.muted);
+      if (ui.muted !== muted) {
+        ui.muted = muted;
+        el.muteBtn.classList.toggle('is-muted', muted);
+        el.muteIco.innerHTML = muted ? SOUND_OFF_SVG : SOUND_ON_SVG;
+      }
+    }
+
+    // 4. Bottom-left Dock: Genome (T)
+    if (evoState) {
+      const dnaTxt = `${Math.round(evoState.dna)} DNA`;
+      if (ui.dnaTxt !== dnaTxt) {
+        ui.dnaTxt = dnaTxt;
+        el.dnaBadge.textContent = dnaTxt;
+      }
+      const canGlow = this._canAffordEvolution(evolution);
+      if (ui.treeGlow !== canGlow) {
+        ui.treeGlow = canGlow;
+        el.btnTree.classList.toggle('is-glow', canGlow);
+      }
+    }
+
+    // 5. Bottom-left Dock: Codex (J) & Scan (V)
+    if (discovery) {
+      this._codexStatsTimer -= dt;
+      if (!this._codexStats || this._codexStatsTimer <= 0) {
+        this._codexStatsTimer = 0.25;
+        this._codexStats = discovery.getStats?.() ?? null;
+      }
+      if (this._codexStats) {
+        const codexTxt = `${this._codexStats.scanned}/${this._codexStats.total}`;
+        if (ui.codexTxt !== codexTxt) {
+          ui.codexTxt = codexTxt;
+          el.codexBadge.textContent = codexTxt;
+        }
+      }
+      const dRes = discovery._updateResult;
+      const lt = dRes?.lockedTarget;
+      const scanActive = Boolean(dRes?.scanning);
+      const unscannedInSight = Boolean(lt?.active && (lt.stage ?? 0) < 2);
+      if (ui.scanActive !== scanActive) {
+        ui.scanActive = scanActive;
+        el.btnScan.classList.toggle('is-active', scanActive);
+        el.scanLbl.textContent = scanActive ? 'Scanning' : 'Scan';
+      }
+      if (ui.scanPulse !== unscannedInSight) {
+        ui.scanPulse = unscannedInSight;
+        el.btnScan.classList.toggle('is-pulse', unscannedInSight);
+      }
+    }
+
+    // 6. Bottom-left Dock: Weapon (X)
+    if (cState) {
+      const wName = cState.weaponName || 'Enzyme Pulse';
+      if (ui.weaponName !== wName) {
+        ui.weaponName = wName;
+        el.weaponLbl.textContent = wName;
+      }
+      const cdMax = Math.max(cState.weaponMaxCooldown || 1, 0.05);
+      const cdFrac = clamp((cState.weaponCooldown || 0) / cdMax, 0, 1);
+      const cooling = cdFrac > 0.01;
+      if (ui.cooling !== cooling) {
+        ui.cooling = cooling;
+        el.btnWeapon.classList.toggle('is-cooling', cooling);
+      }
+      const cdPct = Math.round(cdFrac * 100);
+      if (ui.cdPct !== cdPct) {
+        ui.cdPct = cdPct;
+        el.weaponCd.style.transform = `scaleX(${(cdPct / 100).toFixed(2)})`;
+      }
+    }
+
+    // 7. Bottom-left Dock: Form (1-4) — visible once shape_program is unlocked
+    if (evolution && evoState) {
+      const formUnlocked = Boolean(evolution.isUnlocked?.('shape_program'));
+      if (ui.formUnlocked !== formUnlocked) {
+        ui.formUnlocked = formUnlocked;
+        el.btnForm.classList.toggle('is-hidden', !formUnlocked);
+      }
+      if (formUnlocked) {
+        const wallLocked = Boolean(evoState.wallActive);
+        const fLabel = wallLocked ? 'Wall · Rod' : (FORM_LABELS[evoState.form] || 'Rod');
+        if (ui.formLabel !== fLabel) {
+          ui.formLabel = fLabel;
+          el.formLbl.textContent = fLabel;
+        }
+        if (ui.formDisabled !== wallLocked) {
+          ui.formDisabled = wallLocked;
+          el.btnForm.classList.toggle('is-disabled', wallLocked);
+        }
+      }
+    }
+
+    // 8. Bottom-left Dock: Inspect (Tab)
+    const inspectOn = Boolean(player?.inspect);
+    if (ui.inspectOn !== inspectOn) {
+      ui.inspectOn = inspectOn;
+      el.btnInspect.classList.toggle('is-active', inspectOn);
+    }
+
+    // 9. Center-bottom Integrity, UV, Shade & Kin strip (always shows living +N Kin even when healthy)
+    if (cState) {
+      const dead = Boolean(cState.dead);
+      const maxInt = Math.max(1, cState.maxIntegrity || 100);
+      const intPct = Math.round(clamp((cState.integrity / maxInt) * 100, 0, 100));
+      const uvPct = Math.round(clamp((cState.uvStress || 0) * 100, 0, 100));
+      const middayUv = (dayState?.uv ?? 0) > 0.35;
+      const showInt = !dead && intPct < 99;
+      const showUv = !dead && uvPct > 10;
+      const showShade = !dead && Boolean(cState.inShade) && middayUv;
+      const sisters = !dead ? (ecosystem?.getSisterCount?.() ?? 0) : 0;
+      const showSisters = sisters > 0;
+      const hasVitals = showInt || showUv || showShade;
+      const showStrip = hasVitals || showSisters;
+      if (ui.showStrip !== showStrip) {
+        ui.showStrip = showStrip;
+        el.vitalsStrip.classList.toggle('is-vis', showStrip);
+      }
+      if (showStrip) {
+        if (ui.showInt !== showInt) {
+          ui.showInt = showInt;
+          el.intMeter.classList.toggle('is-hidden', !showInt);
+        }
+        if (showInt && ui.intPct !== intPct) {
+          ui.intPct = intPct;
+          el.intVal.textContent = `${intPct}%`;
+          el.intFill.style.transform = `scaleX(${(intPct / 100).toFixed(2)})`;
+          el.intMeter.classList.toggle('is-warn', intPct < 65 && intPct >= 35);
+          el.intMeter.classList.toggle('is-crit', intPct < 35);
+        }
+        if (ui.showUv !== showUv) {
+          ui.showUv = showUv;
+          el.uvMeter.classList.toggle('is-hidden', !showUv);
+        }
+        if (showUv && ui.uvPct !== uvPct) {
+          ui.uvPct = uvPct;
+          el.uvVal.textContent = `${uvPct}%`;
+          el.uvFill.style.transform = `scaleX(${(uvPct / 100).toFixed(2)})`;
+        }
+        if (ui.showShade !== showShade) {
+          ui.showShade = showShade;
+          el.shadeTag.classList.toggle('is-vis', showShade);
+        }
+        if (ui.sisters !== sisters) {
+          ui.sisters = sisters;
+          el.sisterTag.classList.toggle('is-vis', showSisters);
+          if (showSisters) el.sisterTag.textContent = `+${sisters} Kin`;
+        }
+        if (ui.sisterSep !== hasVitals) {
+          ui.sisterSep = hasVitals;
+          el.sisterTag.classList.toggle('has-sep', hasVitals);
+        }
+      }
+
+      // 10. Division Ready pill
+      const showDivide = Boolean(evoState?.canDivide) && !dead;
+      if (ui.showDivide !== showDivide) {
+        ui.showDivide = showDivide;
+        el.dividePill.classList.toggle('is-vis', showDivide);
+      }
+
+      // 11. Post-Engulf Choice pill
+      const cp = !dead ? cState.choicePending : null;
+      const showChoice = Boolean(cp);
+      if (ui.showChoice !== showChoice) {
+        ui.showChoice = showChoice;
+        el.choicePill.classList.toggle('is-vis', showChoice);
+      }
+      if (cp) {
+        const spName = cp.species?.name || 'Organism';
+        if (ui.choiceSp !== spName) {
+          ui.choiceSp = spName;
+          el.choiceSp.textContent = spName;
+        }
+        const canDissect = Boolean(cp.canDissect);
+        if (ui.canDissect !== canDissect) {
+          ui.canDissect = canDissect;
+          el.choiceDissect.disabled = !canDissect;
+          el.choiceDissect.title = canDissect
+            ? 'Dissect & extract DNA + unlock knowledge discount'
+            : 'Unlock Dissect & Sequence in Defence tree';
+        }
+        const canKeep = Boolean(cp.canKeep);
+        if (ui.canKeep !== canKeep) {
+          ui.canKeep = canKeep;
+          el.choiceKeep.disabled = !canKeep;
+          el.choiceKeep.title = canKeep
+            ? 'Keep alive as a photosynthetic endosymbiont'
+            : 'Unlock Keep-Not-Digest (eligible phototrophs)';
+        }
+        const secTxt = `${Math.max(0, cp.timer || 0).toFixed(1)}s`;
+        if (ui.choiceSec !== secTxt) {
+          ui.choiceSec = secTxt;
+          el.choiceSec.textContent = secTxt;
+        }
+        const fracPct = Math.round(clamp((cp.timer || 0) / Math.max(cp.maxTimer || 4.5, 0.1), 0, 1) * 100);
+        if (ui.choicePct !== fracPct) {
+          ui.choicePct = fracPct;
+          el.choiceFill.style.transform = `scaleX(${(fracPct / 100).toFixed(2)})`;
+        }
+      }
+
+      // 12. Honest Autopsy Modal
+      if (ui.dead !== dead) {
+        ui.dead = dead;
+        el.autopsy.classList.toggle('is-vis', dead);
+        if (dead) {
+          this.closePopovers();
+          const gen = evoState?.generation ?? 1;
+          el.autoGen.textContent = `Gen ${gen}`;
+          el.autoCause.textContent = cState.causeOfDeath || 'Membrane lysis ended this lineage branch.';
+          const hint = cState.counterHint || {};
+          this._autopsyHintNodeId = hint.nodeId || null;
+          el.autoHintName.textContent = hint.nodeName || 'Hopanoid Stiffener / Ribosome Fleet';
+          el.autoHintReason.textContent = hint.reason || 'Reinforce membrane armour or energy capacity before re-engaging predators.';
+          el.autoKills.textContent = String(cState.kills || 0);
+          el.autoEngulf.textContent = String(cState.engulfedOrganisms || 0);
+          const dStats = discovery?.getStats?.();
+          el.autoCodex.textContent = dStats ? `${dStats.scanned}/${dStats.total}` : '0/23';
+          el.autoEdna.textContent = String(Math.round(cState.ednaCollected || 0));
+        }
+      }
+    }
+  }
+
   // Take the whole interface out of the scene and the page.
   dispose() {
     removeEventListener('pointermove', this.onPointer);
     document.fonts?.removeEventListener?.('loadingdone', this.onFonts);
+    if (this._onDocPointerDown) document.removeEventListener('pointerdown', this._onDocPointerDown);
+    if (this.chrome) {
+      if (this._onChromePointerDown) this.chrome.removeEventListener('pointerdown', this._onChromePointerDown);
+      if (this._onChromeClick) this.chrome.removeEventListener('click', this._onChromeClick);
+      const sl = this._chromeEl?.timeSlider;
+      if (sl) {
+        sl.removeEventListener('pointerdown', this._onSliderStart);
+        sl.removeEventListener('pointerup', this._onSliderEnd);
+        sl.removeEventListener('change', this._onSliderEnd);
+        sl.removeEventListener('input', this._onSliderInput);
+      }
+      this.chrome.remove();
+      this.chrome = null;
+      this._chromeEl = null;
+    }
     for (const root of [this.ring, this.tagRoot]) {
       root.traverse((o) => o.isCSS2DObject && o.element.remove());
       root.removeFromParent();
@@ -1257,6 +2059,8 @@ export class Hud {
     this.focus = null;
   }
 }
+
+const SUBDOMAIN_IDS = ['movement', 'membrane', 'organelles', 'weapons', 'senses', 'defence'];
 
 const ALIGN = ['l', 'r', 'c', 'c'];
 const byScore = (p, q) => p.score - q.score;

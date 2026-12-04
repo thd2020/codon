@@ -8,7 +8,7 @@
     "build": "vite build",
     "preview": "vite preview",
     "deploy": "vite build && wrangler deploy",
-    "test": "node test/metabolism.test.mjs"
+    "test": "node test/metabolism.test.mjs && node test/systems.test.mjs"
   },
   "dependencies": {
     "three": "0.186.1"

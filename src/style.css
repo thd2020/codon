@@ -1,6 +1,7 @@
-/* Codon's interface: ink and plum on a pale, sunlit drop. Text stays crisp: a tight paper halo hugs
-   the letters (a pixel or two), never a cloud; accents are solid brand mint and plum. No outlines,
-   borders, leader lines, ticks or rules anywhere. */
+/* Codon's interface: ink and plum on a pale, sunlit drop by day; warm twilight amber-lilac at
+   dusk; serene deep moonlit indigo with luminous mint and orchid-violet at night. Text stays crisp
+   with a tight halo hugging the letters; zero heavy backdrop-filter blurs so software WebGL and
+   low-budget GPUs stay silky fast. */
 :root {
   --ink: #2b2340;
   --ink-soft: #4f4366;
@@ -10,19 +11,93 @@
   --paper: 248 246 240;
   --low: #a35c12;
   --ferment: #b03a5b;
+  --warn: #d4573f;
+  --uv: #c97212;
   --halo: 0 0 1px rgb(var(--paper)), 0 0 3px rgb(var(--paper)), 0 0 6px rgb(var(--paper) / 0.7);
   --font: "Avenir Next", "Futura", "Century Gothic", "Helvetica Neue", Inter, "DejaVu Sans", sans-serif;
+
+  /* Adaptive UI chrome tokens (zero backdrop-filter blur) */
+  --bg-page: #dbefec;
+  --chrome-bg: rgba(248, 246, 240, 0.84);
+  --chrome-bg-strong: rgba(248, 246, 240, 0.96);
+  --chrome-hover: rgba(255, 254, 250, 0.96);
+  --chrome-soft: rgba(94, 58, 140, 0.09);
+  --chrome-mint-soft: rgba(42, 157, 132, 0.14);
+  --chrome-border: rgba(94, 58, 140, 0.14);
+  --chrome-border-strong: rgba(42, 157, 132, 0.48);
+  --chrome-shadow: 0 4px 16px rgba(34, 30, 52, 0.09);
+  --chrome-shadow-pop: 0 16px 40px rgba(31, 27, 46, 0.16);
+  --pill-key-bg: var(--mint);
+  --pill-key-ink: #ffffff;
+  --tag-in-sub: #3a3050;
+  --tag-pin-ring: #ffffff;
+  --autopsy-backdrop: rgba(30, 38, 46, 0.44);
+}
+
+html[data-theme="dusk"] {
+  --ink: #2c203a;
+  --ink-soft: #574469;
+  --plum: #6c3f96;
+  --mint: #24927b;
+  --mint-deep: #1a6f5d;
+  --paper: 247 236 226;
+  --low: #b56015;
+  --ferment: #be3b61;
+  --warn: #cf4e39;
+  --uv: #cf7614;
+  --bg-page: #3b4d70;
+  --chrome-bg: rgba(246, 236, 226, 0.86);
+  --chrome-bg-strong: rgba(249, 240, 231, 0.96);
+  --chrome-hover: rgba(255, 248, 241, 0.98);
+  --chrome-soft: rgba(108, 63, 150, 0.11);
+  --chrome-mint-soft: rgba(36, 146, 123, 0.16);
+  --chrome-border: rgba(108, 63, 150, 0.19);
+  --chrome-border-strong: rgba(36, 146, 123, 0.5);
+  --chrome-shadow: 0 6px 20px rgba(34, 22, 42, 0.18);
+  --chrome-shadow-pop: 0 18px 44px rgba(30, 18, 38, 0.3);
+  --tag-in-sub: #422f56;
+  --autopsy-backdrop: rgba(34, 22, 40, 0.54);
+}
+
+html[data-theme="night"] {
+  --ink: #e8f4f8;
+  --ink-soft: #9dc3d0;
+  --plum: #c49eff;
+  --mint: #5ce6c8;
+  --mint-deep: #7ef2d9;
+  --paper: 11 24 38;
+  --low: #f2aa52;
+  --ferment: #ff7e9f;
+  --warn: #ff7c68;
+  --uv: #f5b95b;
+  --halo: 0 0 2px rgb(9 19 30 / 0.96), 0 0 6px rgb(9 19 30 / 0.86), 0 0 11px rgb(9 19 30 / 0.65);
+  --bg-page: #09131e;
+  --chrome-bg: rgba(11, 24, 38, 0.86);
+  --chrome-bg-strong: rgba(13, 28, 44, 0.96);
+  --chrome-hover: rgba(20, 41, 62, 0.96);
+  --chrome-soft: rgba(196, 158, 255, 0.14);
+  --chrome-mint-soft: rgba(92, 230, 200, 0.16);
+  --chrome-border: rgba(126, 218, 210, 0.2);
+  --chrome-border-strong: rgba(92, 230, 200, 0.58);
+  --chrome-shadow: 0 8px 24px rgba(2, 8, 16, 0.48);
+  --chrome-shadow-pop: 0 20px 54px rgba(2, 7, 14, 0.68);
+  --pill-key-bg: #5ce6c8;
+  --pill-key-ink: #071923;
+  --tag-in-sub: #cde3ec;
+  --tag-pin-ring: #0e2436;
+  --autopsy-backdrop: rgba(4, 10, 18, 0.68);
 }
 
 html, body {
   margin: 0;
   height: 100%;
   overflow: hidden;
-  background: #dbefec;
+  background: var(--bg-page);
   color: var(--ink);
   font-family: var(--font);
   -webkit-font-smoothing: antialiased;
   font-kerning: normal;
+  transition: background-color 0.5s ease;
 }
 #app, canvas { display: block; }
 .labels { position: fixed; inset: 0; pointer-events: none; }
@@ -42,15 +117,15 @@ html, body {
 .vital.atp .k { color: var(--mint-deep); }
 .vital.pmf .k { color: var(--plum); }
 
-/* Under the scale bar: 1 µm · speed. */
+/* Under the scale bar: 1 µm · speed · Gen N · Form. */
 .barlabel { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--ink-soft); font-variant-numeric: tabular-nums; }
 .barlabel b { font-weight: 700; color: var(--plum); font-size: 12.5px; }
 .barlabel i { width: 3px; height: 3px; border-radius: 50%; background: var(--ink-soft); opacity: 0.6; }
 
-/* A key on a solid mint pebble, white letters: the engulf prompt and the notes' advice. */
+/* A key on a solid mint pebble, crisp letters: the engulf prompt and the notes' advice. */
 .note kbd, .prompt .key {
   display: grid; place-items: center; min-width: 22px; height: 20px; padding: 0 6px; box-sizing: border-box;
-  border-radius: 10px; background: var(--mint); color: #fff; font: 700 11.5px/1 var(--font); text-shadow: none;
+  border-radius: 10px; background: var(--pill-key-bg); color: var(--pill-key-ink); font: 700 11.5px/1 var(--font); text-shadow: none;
 }
 
 /* The mode note above the cell: what is wrong, why, and what to do. */
@@ -84,16 +159,15 @@ html, body {
 .ledger .u { font-size: 11px; color: var(--ink-soft); }
 .ledger .foot { margin-top: 3px; font-size: 10.5px; color: var(--ink); }
 
-/* Inspect tags: a pin on the part (a paper-white disc with an ink core, unlike any bead) and its
-   name right beside it. No line joins them, so the name never strays from its pin. */
+/* Inspect tags: a pin on the part and its name right beside it. */
 .tag { width: 0; height: 0; }
 .tag .dot {
   position: absolute; left: -3.5px; top: -3.5px; width: 7px; height: 7px; border-radius: 50%;
-  background: radial-gradient(circle, var(--ink) 0 1.4px, #fff 1.9px);
+  background: radial-gradient(circle, var(--ink) 0 1.4px, var(--tag-pin-ring) 1.9px);
   box-shadow: 0 0 3px 1px rgb(var(--paper) / 0.85);
   transition: transform 0.3s;
 }
-.tag.focus .dot { transform: scale(1.45); background: radial-gradient(circle, var(--plum) 0 1.4px, #fff 1.9px); }
+.tag.focus .dot { transform: scale(1.45); background: radial-gradient(circle, var(--plum) 0 1.4px, var(--tag-pin-ring) 1.9px); }
 .tag .txt {
   position: absolute; left: 0; top: 0; display: flex; flex-direction: column; gap: 1px;
   width: max-content; max-width: 230px; white-space: normal; text-shadow: var(--halo);
@@ -103,7 +177,7 @@ html, body {
 .tag b { font-size: 12.5px; font-weight: 700; color: var(--ink); letter-spacing: 0.01em; line-height: 16px; }
 .tag.focus b { color: var(--plum); }
 .tag i { display: none; font-style: normal; font-size: 11.5px; font-weight: 500; line-height: 15.5px; color: var(--ink-soft); text-wrap: balance; }
-.tag.in i { color: #3a3050; }
+.tag.in i { color: var(--tag-in-sub); }
 .tag.focus i { display: block; animation: reveal 0.5s ease-out; }
 @keyframes reveal { from { opacity: 0; } }
 
@@ -112,3 +186,662 @@ html, body {
 .prompt .key { min-width: 24px; height: 24px; border-radius: 12px; font-size: 13px; animation: beckon 1.6s ease-in-out infinite; }
 .prompt .act { font-size: 13.5px; font-weight: 700; color: var(--ink); }
 @keyframes beckon { 50% { transform: scale(1.08); } }
+
+/* =========================================================================
+   Interactive Diegetic HUD Chrome (#hud-chrome)
+   Wrapper never intercepts canvas orbit/drag; only actual interactive chips do.
+   ========================================================================= */
+#hud-chrome {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  font-family: var(--font);
+  color: var(--ink);
+  transition: opacity 0.35s ease;
+  user-select: none;
+}
+#hud-chrome.is-hidden {
+  opacity: 0;
+  visibility: hidden;
+}
+#hud-chrome.is-hidden * {
+  pointer-events: none !important;
+}
+
+/* --- Top-right subtle status strip --- */
+.codon-topbar {
+  position: fixed;
+  top: 14px;
+  right: 14px;
+  z-index: 16;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  pointer-events: none;
+}
+
+.codon-clock-wrap {
+  position: relative;
+  pointer-events: none;
+}
+
+.codon-chip {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid var(--chrome-border);
+  background: var(--chrome-bg);
+  color: var(--ink);
+  font: 600 12px/1 var(--font);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.01em;
+  box-shadow: var(--chrome-shadow);
+  cursor: pointer;
+  transition: background-color 0.16s ease, border-color 0.16s ease, transform 0.14s ease, color 0.16s ease;
+}
+.codon-chip:hover {
+  background: var(--chrome-hover);
+  border-color: var(--chrome-border-strong);
+  transform: translateY(-1px);
+}
+.codon-chip:active {
+  transform: translateY(0);
+}
+.codon-chip svg {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  display: block;
+}
+.codon-chip.clock .glyph {
+  color: var(--plum);
+}
+.codon-chip.clock.is-live::after {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--mint);
+  margin-left: 1px;
+}
+.codon-chip.clock.is-pinned::after {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--low);
+  margin-left: 1px;
+}
+
+.codon-chip.perf .perf-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--mint);
+  flex: none;
+}
+.codon-chip.perf.is-mid .perf-dot { background: var(--low); }
+.codon-chip.perf.is-low .perf-dot { background: var(--ferment); }
+.codon-chip.perf .perf-fps { color: var(--ink-soft); font-weight: 500; }
+
+.codon-chip.mute {
+  padding: 0 9px;
+  gap: 5px;
+}
+.codon-chip.mute .k {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--ink-soft);
+}
+.codon-chip.mute.is-muted {
+  color: var(--ink-soft);
+  opacity: 0.78;
+}
+
+/* --- Inline Time Control popover --- */
+.codon-time-pop {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  width: 252px;
+  padding: 12px 13px;
+  border-radius: 14px;
+  border: 1px solid var(--chrome-border);
+  background: var(--chrome-bg-strong);
+  box-shadow: var(--chrome-shadow-pop);
+  pointer-events: auto;
+  display: none;
+  flex-direction: column;
+  gap: 10px;
+}
+.codon-time-pop.open {
+  display: flex;
+}
+.codon-time-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.codon-time-title {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+.codon-time-live {
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 1px solid var(--chrome-border);
+  background: var(--chrome-soft);
+  color: var(--ink);
+  font: 700 11px/1 var(--font);
+  cursor: pointer;
+  transition: background-color 0.14s, color 0.14s, border-color 0.14s;
+}
+.codon-time-live.is-active {
+  background: var(--pill-key-bg);
+  color: var(--pill-key-ink);
+  border-color: transparent;
+}
+.codon-time-slider {
+  width: 100%;
+  margin: 0;
+  accent-color: var(--mint);
+  cursor: pointer;
+}
+.codon-time-ticks {
+  display: flex;
+  justify-content: space-between;
+  font-size: 10px;
+  color: var(--ink-soft);
+  font-variant-numeric: tabular-nums;
+  margin-top: -6px;
+}
+.codon-time-presets {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 5px;
+}
+.codon-time-preset {
+  height: 25px;
+  border-radius: 8px;
+  border: 1px solid var(--chrome-border);
+  background: var(--chrome-soft);
+  color: var(--ink);
+  font: 600 11px/1 var(--font);
+  cursor: pointer;
+  transition: background-color 0.14s, border-color 0.14s, color 0.14s;
+}
+.codon-time-preset:hover {
+  background: var(--chrome-mint-soft);
+  border-color: var(--chrome-border-strong);
+}
+
+/* --- Bottom-left action dock --- */
+.codon-dock {
+  position: fixed;
+  bottom: 14px;
+  left: 14px;
+  z-index: 16;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  max-width: calc(100vw - 28px);
+  pointer-events: none;
+}
+
+.codon-dock-btn {
+  position: relative;
+  overflow: hidden;
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 32px;
+  padding: 0 11px 0 7px;
+  border-radius: 999px;
+  border: 1px solid var(--chrome-border);
+  background: var(--chrome-bg);
+  color: var(--ink);
+  font: 600 12px/1 var(--font);
+  font-variant-numeric: tabular-nums;
+  box-shadow: var(--chrome-shadow);
+  cursor: pointer;
+  transition: background-color 0.16s ease, border-color 0.16s ease, transform 0.14s ease, box-shadow 0.2s ease;
+}
+.codon-dock-btn:hover {
+  background: var(--chrome-hover);
+  border-color: var(--chrome-border-strong);
+  transform: translateY(-1px);
+}
+.codon-dock-btn:active {
+  transform: translateY(0);
+}
+.codon-dock-btn .k {
+  display: inline-grid;
+  place-items: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  box-sizing: border-box;
+  border-radius: 999px;
+  background: var(--chrome-soft);
+  color: var(--plum);
+  font: 700 10.5px/1 var(--font);
+}
+.codon-dock-btn .lbl {
+  color: var(--ink);
+  font-weight: 600;
+}
+.codon-dock-btn .meta {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--mint-deep);
+}
+.codon-dock-btn.is-active {
+  border-color: var(--chrome-border-strong);
+  background: var(--chrome-hover);
+}
+.codon-dock-btn.is-active .k {
+  background: var(--pill-key-bg);
+  color: var(--pill-key-ink);
+}
+.codon-dock-btn.is-glow {
+  border-color: var(--mint);
+  box-shadow: 0 0 0 2px var(--chrome-mint-soft), var(--chrome-shadow);
+  animation: dockGlow 2.2s ease-in-out infinite;
+}
+.codon-dock-btn.is-glow .k {
+  background: var(--pill-key-bg);
+  color: var(--pill-key-ink);
+}
+.codon-dock-btn.is-pulse {
+  border-color: var(--plum);
+  box-shadow: 0 0 0 2px var(--chrome-soft), var(--chrome-shadow);
+}
+.codon-dock-btn.is-pulse .k {
+  background: var(--plum);
+  color: #ffffff;
+}
+html[data-theme="night"] .codon-dock-btn.is-pulse .k {
+  color: #0b1624;
+}
+.codon-dock-btn.is-disabled {
+  opacity: 0.62;
+}
+.codon-dock-btn.is-hidden {
+  display: none;
+}
+
+.codon-dock-btn .cd-bar {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: 2px;
+  height: 2.5px;
+  border-radius: 2px;
+  background: var(--chrome-soft);
+  overflow: hidden;
+  opacity: 0;
+  transition: opacity 0.14s;
+}
+.codon-dock-btn.is-cooling .cd-bar {
+  opacity: 1;
+}
+.codon-dock-btn .cd-fill {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: var(--mint);
+  transform-origin: left center;
+  transform: scaleX(0);
+}
+
+@keyframes dockGlow {
+  50% { box-shadow: 0 0 0 4px var(--chrome-mint-soft), var(--chrome-shadow); }
+}
+
+/* --- Center-bottom contextual prompts --- */
+.codon-prompts {
+  position: fixed;
+  bottom: 58px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  pointer-events: none;
+  z-index: 16;
+  max-width: calc(100vw - 32px);
+}
+
+/* Integrity & UV contextual strip (hidden when healthy & unexposed) */
+.codon-vitals-strip {
+  display: none;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--chrome-border);
+  background: var(--chrome-bg-strong);
+  box-shadow: var(--chrome-shadow);
+  font-size: 11.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.codon-vitals-strip.is-vis {
+  display: inline-flex;
+}
+.codon-meter {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+.codon-meter.is-hidden { display: none; }
+.codon-meter-track {
+  width: 78px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--chrome-soft);
+  overflow: hidden;
+}
+.codon-meter-fill {
+  height: 100%;
+  width: 100%;
+  border-radius: 999px;
+  background: var(--mint);
+  transform-origin: left center;
+  transition: background-color 0.2s ease;
+}
+.codon-meter.is-warn .codon-meter-fill { background: var(--low); }
+.codon-meter.is-crit .codon-meter-fill { background: var(--ferment); }
+.codon-meter.is-uv .codon-meter-fill { background: var(--uv); }
+.codon-meter-lbl { color: var(--ink-soft); }
+.codon-meter-val { color: var(--ink); font-weight: 700; }
+
+.codon-shade-tag {
+  display: none;
+  align-items: center;
+  gap: 5px;
+  color: var(--mint-deep);
+  font-weight: 700;
+}
+.codon-shade-tag.is-vis { display: inline-flex; }
+.codon-shade-tag::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--mint);
+}
+.codon-sister-tag {
+  display: none;
+  align-items: center;
+  color: var(--plum);
+  font-weight: 700;
+}
+.codon-sister-tag.is-vis { display: inline-flex; }
+.codon-sister-tag.has-sep {
+  padding-left: 8px;
+  border-left: 1px solid var(--chrome-border);
+}
+
+/* Division Ready pill */
+.codon-divide-pill {
+  display: none;
+  pointer-events: auto;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 14px 0 9px;
+  border-radius: 999px;
+  border: 1.5px solid var(--mint);
+  background: var(--chrome-bg-strong);
+  color: var(--ink);
+  font: 700 12.5px/1 var(--font);
+  box-shadow: 0 0 0 3px var(--chrome-mint-soft), var(--chrome-shadow-pop);
+  cursor: pointer;
+  animation: dockGlow 1.9s ease-in-out infinite;
+}
+.codon-divide-pill.is-vis { display: inline-flex; }
+.codon-divide-pill:hover { transform: translateY(-1px); }
+.codon-divide-pill .k {
+  display: inline-grid;
+  place-items: center;
+  min-width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  background: var(--pill-key-bg);
+  color: var(--pill-key-ink);
+  font-size: 11px;
+  font-weight: 700;
+}
+.codon-divide-pill .bonus {
+  color: var(--mint-deep);
+  font-size: 11.5px;
+}
+
+/* Post-Engulf Choice pill */
+.codon-choice-pill {
+  display: none;
+  pointer-events: auto;
+  position: relative;
+  overflow: hidden;
+  flex-direction: column;
+  gap: 7px;
+  padding: 9px 12px 11px;
+  border-radius: 14px;
+  border: 1px solid var(--chrome-border-strong);
+  background: var(--chrome-bg-strong);
+  box-shadow: var(--chrome-shadow-pop);
+}
+.codon-choice-pill.is-vis { display: flex; }
+.codon-choice-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 11.5px;
+  color: var(--ink-soft);
+}
+.codon-choice-head strong { color: var(--ink); font-weight: 700; }
+.codon-choice-btns {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.codon-choice-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px 0 7px;
+  border-radius: 999px;
+  border: 1px solid var(--chrome-border);
+  background: var(--chrome-soft);
+  color: var(--ink);
+  font: 600 12px/1 var(--font);
+  cursor: pointer;
+  transition: background-color 0.14s, border-color 0.14s;
+}
+.codon-choice-btn:hover:not(:disabled) {
+  background: var(--chrome-mint-soft);
+  border-color: var(--chrome-border-strong);
+}
+.codon-choice-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+.codon-choice-btn .k {
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--pill-key-bg);
+  color: var(--pill-key-ink);
+  font-size: 10.5px;
+  font-weight: 700;
+}
+.codon-choice-btn:disabled .k {
+  background: var(--chrome-border);
+  color: var(--ink-soft);
+}
+.codon-choice-bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3px;
+  background: var(--chrome-soft);
+}
+.codon-choice-fill {
+  width: 100%;
+  height: 100%;
+  background: var(--mint);
+  transform-origin: left center;
+}
+
+/* --- Honest Autopsy Modal --- */
+.codon-autopsy {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: var(--autopsy-backdrop);
+  pointer-events: auto;
+}
+.codon-autopsy.is-vis {
+  display: flex;
+}
+.codon-autopsy-card {
+  width: min(460px, 100%);
+  padding: 22px 24px;
+  border-radius: 18px;
+  border: 1px solid var(--chrome-border);
+  background: var(--chrome-bg-strong);
+  box-shadow: var(--chrome-shadow-pop);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.codon-autopsy-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+.codon-autopsy-top h2 {
+  margin: 0;
+  font-size: 19px;
+  font-weight: 700;
+  color: var(--ferment);
+  letter-spacing: -0.01em;
+}
+.codon-autopsy-gen {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--plum);
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: var(--chrome-soft);
+}
+.codon-autopsy-cause {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.48;
+  color: var(--ink);
+}
+.codon-autopsy-hint {
+  padding: 11px 13px;
+  border-radius: 12px;
+  border: 1px solid var(--chrome-border);
+  background: var(--chrome-mint-soft);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.codon-autopsy-hint .cap {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--mint-deep);
+}
+.codon-autopsy-hint strong {
+  font-size: 13px;
+  color: var(--ink);
+}
+.codon-autopsy-hint p {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--ink-soft);
+}
+.codon-autopsy-stats {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+  padding: 10px 0;
+  border-top: 1px solid var(--chrome-border);
+  border-bottom: 1px solid var(--chrome-border);
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.codon-autopsy-stat span {
+  display: block;
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--ink-soft);
+  margin-bottom: 2px;
+}
+.codon-autopsy-stat strong {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--ink);
+}
+.codon-autopsy-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.codon-autopsy-btn {
+  flex: 1;
+  height: 38px;
+  border-radius: 11px;
+  border: 1px solid var(--chrome-border);
+  background: var(--chrome-soft);
+  color: var(--ink);
+  font: 700 13px/1 var(--font);
+  cursor: pointer;
+  transition: transform 0.14s, background-color 0.14s, border-color 0.14s;
+}
+.codon-autopsy-btn:hover {
+  transform: translateY(-1px);
+  border-color: var(--chrome-border-strong);
+}
+.codon-autopsy-btn.primary {
+  background: var(--pill-key-bg);
+  color: var(--pill-key-ink);
+  border-color: transparent;
+}
+
+@media (max-width: 720px) {
+  .codon-topbar { top: 10px; right: 10px; }
+  .codon-dock { bottom: 10px; left: 10px; gap: 5px; }
+  .codon-dock-btn { height: 29px; padding: 0 9px 0 6px; font-size: 11px; }
+  .codon-prompts { bottom: 88px; }
+  .codon-autopsy-stats { grid-template-columns: repeat(2, 1fr); }
+}
