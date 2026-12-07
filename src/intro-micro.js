@@ -194,7 +194,8 @@ const towerFragment = /* glsl */ `
 
 // A pollen grain: a pale amber sphere netted with raised ridges (reticulate), lit from one side by
 // the low dawn sun (a soft terminator), its night side lit only by the water, and the water's own
-// haze round its limb, like an atmosphere.
+// haze round its limb, like an atmosphere. Uses a fast 2-octave analytical reticulate web instead
+// of a 27-tap 3D Voronoi loop so passing close by stays silky smooth.
 const pollenFragment = /* glsl */ `
   #include <common>
   #include <fog_pars_fragment>
@@ -202,32 +203,32 @@ const pollenFragment = /* glsl */ `
   uniform vec3 uLumen, uMurus;
   uniform float uFade;
   varying vec3 vWorld, vN, vLocal;
-  vec3 hash3(vec3 p) {
-    p = fract(p * vec3(0.1031, 0.1030, 0.0973));
-    p += dot(p, p.yxz + 33.33);
-    return fract((p.xxy + p.yxx) * p.zyx);
+  float reticulate(vec3 d) {
+    vec3 p = d * 13.5;
+    vec3 w = p + 0.65 * sin(p.yzx * 1.15 + vec3(0.4, 1.9, 3.1));
+    float a = abs(sin(w.x) * cos(w.y) + sin(w.y) * cos(w.z) + sin(w.z) * cos(w.x));
+    vec3 p2 = d * 24.0 + 0.45 * cos(p.zxy * 1.4);
+    float b = abs(sin(p2.x + p2.y) + sin(p2.y - p2.z) + sin(p2.z + p2.x)) * 0.5;
+    return min(a, b * 1.15 + 0.14);
   }
   void main() {
     vec3 n = normalize(vN);
     vec3 v = normalize(cameraPosition - vWorld);
-    vec3 q = normalize(vLocal) * 5.2;
-    vec3 i = floor(q), f = fract(q);
-    float F1 = 8.0, F2 = 8.0;
-    for (int z = -1; z <= 1; z++) for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
-      vec3 g = vec3(float(x), float(y), float(z));
-      float d = length(g + hash3(i + g) * 0.85 - f);
-      if (d < F1) { F2 = F1; F1 = d; } else F2 = min(F2, d);
-    }
-    float e = F2 - F1;
+    vec3 dir = normalize(vLocal);
+    float e = reticulate(dir);
     float aa = fwidth(e) + 1e-4;
-    float ridge = 1.0 - smoothstep(0.07 - aa, 0.07 + aa, e);
-    float lumen = smoothstep(0.1, 0.5, e);
-    float sd = dot(n, uSunDir);
+    float ridge = 1.0 - smoothstep(0.22 - aa, 0.22 + aa, e);
+    float lumen = smoothstep(0.24, 0.95, e);
+    // Cheap directional bump from reticulate ridge slope
+    float ex = reticulate(normalize(dir + vec3(0.015, 0.0, 0.0))) - e;
+    float ey = reticulate(normalize(dir + vec3(0.0, 0.015, 0.0))) - e;
+    vec3 nb = normalize(n + vec3(ex, ey, 0.0) * 0.35);
+    float sd = dot(nb, uSunDir);
     float lit = smoothstep(-0.2, 0.45, sd);
     vec3 alb = mix(uLumen * (0.8 + 0.2 * (1.0 - lumen)), uMurus, ridge);
     // day side warm in the sun, night side in the water's cool light (held soft: a pale grain in
     // pale water, not a lamp)
-    vec3 col = alb * uSun * (0.15 + 0.85 * lit) * 0.72 + alb * envDome(n) * (0.5 - 0.2 * lit);
+    vec3 col = alb * uSun * (0.15 + 0.85 * lit) * 0.72 + alb * envDome(nb) * (0.5 - 0.2 * lit);
     float c = clamp(dot(n, v), 0.0, 1.0);
     // limb haze: the water round it, thickest at the edge
     col = mix(col, envDome(-v) * 1.03, 0.6 * pow(1.0 - c, 2.5));
@@ -248,7 +249,7 @@ function propMaterial(fragmentShader, dome, extra) {
 // shallow flutes that twist slowly round it (a hair is one long cell; its wall is ridged).
 function towerGeometry(length, r0, r1) {
   const pts = [];
-  const N = 64;
+  const N = 24;
   const tip = 6 * r1; // the last stretch draws in to a point
   for (let i = 0; i <= N; i++) {
     const s = i / N;
@@ -257,7 +258,7 @@ function towerGeometry(length, r0, r1) {
     if (y > length) r = r1 * Math.sqrt(Math.max(1 - (y - length) / tip, 0));
     pts.push(new THREE.Vector2(Math.max(r, 0.05), y));
   }
-  const g = new THREE.LatheGeometry(pts, 96);
+  const g = new THREE.LatheGeometry(pts, 32);
   const p = g.attributes.position;
   for (let i = 0; i < p.count; i++) {
     const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
@@ -429,8 +430,24 @@ export class MicroIntro {
     this.reducedMotion = reducedMotion ?? (typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches);
     this.t = 0;
     this.started = false;
+    this.prepared = false;
+    this._prepStage = 0;
     this.done = false;
     this.disposed = false;
+    this._detached = false;
+    this.group = null;
+    this.rods = [];
+    this.towers = [];
+    this.pollen = null;
+    this.crowd = null;
+    this.long = null;
+    this._daughters = [];
+    this._oldLong = null;
+    this.husk = null;
+    this.huskTurn = 0;
+    this._crowdH = 0;
+    this._crowdFov = 0;
+    this._boundInput = false;
     this.timeScale = 1;
     this.frameHeight = 2 * 260 * TAN;
     this.focus = 260;
@@ -541,6 +558,194 @@ export class MicroIntro {
     if (caption) this.caption = caption;
   }
 
+  // ---------------------------------------------------------------- incremental pre-staging
+  // Pre-builds all MicroIntro props, rods, pooled division daughters, husk, and compiles their
+  // shaders in 6 tiny frame-sliced steps while the Garden is on screen, so crossing the meniscus
+  // (start()) allocates zero meshes and compiles zero programs. Returns true while more steps remain.
+  prepareStep(renderer = this.renderer) {
+    if (this.prepared || this.disposed) return false;
+    const { L, water, neighbours } = this;
+    const spots = [
+      [7, -6.5, 2.0, 0.2, 1.0],
+      [11, -9, -1.5, 0.9, 0.92],
+      [15, -7.5, 4.5, 0.5, 1.05],
+      [9, -12.5, 3.5, 1.3, 0.95],
+      [19, -14, 7.0, 0.7, 1.1],
+    ];
+    switch (this._prepStage++) {
+      case 0: {
+        this.group = new THREE.Group();
+        this.group.visible = false;
+        this.scene.add(this.group);
+        this._buildTowers();
+        return true;
+      }
+      case 1: {
+        this._buildPollenAndCrowd();
+        return true;
+      }
+      case 2: {
+        for (let i = 0; i < 3; i++) this._spawnIntroRod(spots[i], i);
+        return true;
+      }
+      case 3: {
+        for (let i = 3; i < spots.length; i++) this._spawnIntroRod(spots[i], i);
+        // The long rod that divides (H = 1.5: two standard rods end to end), lying across the view.
+        const long = neighbours.spawnAt({ position: L.pDiv }, { seed: 420, H: 1.5, scale: 1, wall: 1 });
+        long.group.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), L.divAxis);
+        long.group.visible = false;
+        long.home = L.pDiv.clone();
+        long.lag = 1.1;
+        long.dividing = true;
+        long.pinch = 0;
+        long.tether = 0.6;
+        long.state = { run: 1.5, tumble: 0, axis: new THREE.Vector3(1, 0, 0), thrust: 0, bundle: 0.5 };
+        this.rods.push(long);
+        this.long = long;
+        return true;
+      }
+      case 4: {
+        // Pre-pool the 2 daughter rods born at T.divide[1] (6.8 s) and the shed wall husk (8.0 s)
+        // so neither moment allocates geometry or materials mid-shot.
+        for (let k = 0; k < 2; k++) {
+          const b = neighbours.spawnAt({ position: L.pDiv }, { seed: 430 + k, wall: 1 });
+          b.group.visible = false;
+          this._daughters.push(b);
+        }
+        const ref = { body: new THREE.Object3D(), R: this.hero.R, H: this.hero.H };
+        ref.body.position.copy(L.pEsc);
+        ref.body.quaternion.copy(L.qEsc);
+        this.husk = createHusk(ref);
+        this.husk.wall = 0;
+        this.husk.group.visible = false;
+        this.huskTurn = 0;
+        this.scene.add(this.husk.group);
+        this.cellPass.add(this.husk);
+        return true;
+      }
+      case 5: {
+        // Kick off shader compilation for MicroIntro's towers, pollen, crowd, and rod flagella
+        // inside the real main scene (inheriting its fog & lights) against a linear HalfFloat RT
+        // so Three.js caches the exact shader variants used by EffectComposer.
+        if (renderer?.compile) {
+          const prevGroupVis = this.group.visible;
+          const rod0 = this.rods[0];
+          const prevRodVis = rod0 ? rod0.group.visible : false;
+          const prevRT = renderer.getRenderTarget();
+          const tmpRT = prevRT ? null : new THREE.WebGLRenderTarget(2, 2, { type: THREE.HalfFloatType, depthBuffer: false });
+          try {
+            if (tmpRT) renderer.setRenderTarget(tmpRT);
+            this.group.visible = true;
+            renderer.compile(this.group, this.camera, this.scene);
+            if (rod0) {
+              rod0.group.visible = true;
+              renderer.compile(rod0.group, this.camera, this.scene);
+            }
+          } catch {
+            /* compile on first draw fallback */
+          } finally {
+            if (tmpRT) {
+              renderer.setRenderTarget(prevRT);
+              tmpRT.dispose();
+            }
+            this.group.visible = prevGroupVis;
+            if (rod0) rod0.group.visible = prevRodVis;
+          }
+        }
+        this.prepared = true;
+        return false;
+      }
+      default:
+        this.prepared = true;
+        return false;
+    }
+  }
+
+  prepare(renderer = this.renderer) {
+    while (this.prepareStep(renderer)) {
+      /* drain synchronously */
+    }
+  }
+
+  _spawnIntroRod([d, x, y, lag, scale], i) {
+    const { L, neighbours } = this;
+    const home = L.at(d, x, y);
+    const b = neighbours.spawnAt({ position: home }, { seed: 400 + i, scale, wall: 1 });
+    b.group.quaternion.setFromEuler(new THREE.Euler(this.rng() * 6, this.rng() * 6, this.rng() * 6));
+    b.group.visible = false;
+    b.home = home;
+    b.lag = lag;
+    this.rods.push(b);
+    return b;
+  }
+
+  _buildTowers() {
+    const { water, group } = this;
+    const v0 = this.poseAt(0, new THREE.Vector3(), new THREE.Vector3(), true);
+    const hf = v0.target.clone().sub(v0.pos).setY(0).normalize();
+    const hr = new THREE.Vector3().crossVectors(hf, Y).normalize();
+    this.towers = [];
+    const mk = (tip, axis, length, r0, r1) => {
+      const ax = axis.clone().normalize();
+      const m = new THREE.Mesh(towerGeometry(length, r0, r1), propMaterial(towerFragment, water.dome, {
+        uTint: { value: new THREE.Color(0.97, 1.03, 0.99) },
+        uAxis: { value: ax },
+        uFade: { value: 0 },
+      }));
+      m.quaternion.setFromUnitVectors(Y, ax);
+      m.position.copy(tip).addScaledVector(ax, -length);
+      m.userData.tip = tip.clone();
+      group.add(m);
+      this.towers.push(m);
+      return m;
+    };
+    // The far hair: a great fluted column standing up out of the depth, left of the view, its tip
+    // above the frame at first; we sink past it and see it whole as the view levels out.
+    mk(v0.pos.clone().addScaledVector(hf, 190).addScaledVector(hr, -95).add(new THREE.Vector3(0, -40, 0)), new THREE.Vector3(0.06, 1, -0.04), 1400, 17, 9);
+    // The near hair: leaning (lady's mantle hairs lie low and silky), passing on the right, nearer.
+    const v1 = this.poseAt(1.9, new THREE.Vector3(), new THREE.Vector3(), true);
+    const f1 = v1.target.clone().sub(v1.pos).normalize();
+    const r1 = new THREE.Vector3().crossVectors(f1, Y).normalize();
+    const u1 = new THREE.Vector3().crossVectors(r1, f1);
+    mk(this.inView(1.9, 70, 21, 8), u1.clone().multiplyScalar(0.8).addScaledVector(r1, -0.35).addScaledVector(f1, -0.5), 1000, 8, 5);
+  }
+
+  _buildPollenAndCrowd() {
+    const { water, group } = this;
+    // The pollen grain: a planet we pass on the way down, low on the left (lean 32x24 sphere).
+    this.pollen = new THREE.Mesh(new THREE.SphereGeometry(9, 32, 24), propMaterial(pollenFragment, water.dome, {
+      uLumen: { value: sceneColor(0xe8d3aa) },
+      uMurus: { value: sceneColor(0xf8f1df) },
+      uFade: { value: 0 },
+    }));
+    this.pollen.position.copy(this.inView(1.1, 95, -24, -12));
+    this.pollen.rotation.set(0.4, 1.1, 0.2);
+    group.add(this.pollen);
+
+    // The crowd: resident bacteria clumped on and round the hairs, and layer under layer of them
+    // loose in the water below, thinning away with depth (720 total instances for lean overdraw).
+    const clusters = [];
+    const at = (t, ahead, right, up) => this.inView(t, ahead, right, up);
+    const layers = [
+      [at(0.15, 150, 30, 20), 40, 56],
+      [at(0.15, 230, -60, -10), 60, 82],
+      [at(0.15, 330, 70, -30), 90, 112],
+      [at(0.15, 470, -40, 40), 140, 142],
+      [at(0.15, 650, 60, -60), 200, 158],
+      [at(1.2, 110, 40, -25), 28, 52],
+      [at(2.0, 120, -45, 25), 26, 42],
+    ];
+    for (const [center, radius, count] of layers) clusters.push({ center, radius, count, flat: 0.6 });
+    // a clump along each hair, below its tip
+    for (const tw of this.towers) {
+      const ax = tw.material.uniforms.uAxis.value;
+      clusters.push({ center: tw.userData.tip.clone().addScaledVector(ax, -260), radius: 24, count: 38, along: ax, length: 380 });
+    }
+    this.crowd = new Crowd({ clusters, seed: 11, near: [40, 75], sunDir: water.sunDir });
+    this.crowd.aerial = 1 / 420;
+    group.add(this.crowd.mesh);
+  }
+
   // ---------------------------------------------------------------- start
   start() {
     if (this.started) return;
@@ -552,6 +757,7 @@ export class MicroIntro {
       flowSpeed: hero.shape.uFlowSpeed.value,
       flowAmp: hero.shape.uFlowAmp.value,
       quality: cellPass.quality,
+      resolutionScale: cellPass.resolutionScale ?? 1,
       visible: [],
     };
     if (controls) controls.enabled = false;
@@ -563,10 +769,9 @@ export class MicroIntro {
     // The ordinary neighbours step out; the opening brings its own.
     neighbours.held = true;
     neighbours.hide(true);
-    this.group = new THREE.Group();
-    this.scene.add(this.group);
-    this.buildRods();
-    this.buildProps();
+    if (!this.prepared) this.prepare(this.renderer);
+    if (this.group) this.group.visible = true;
+    for (let i = 0; i < this.rods.length; i++) this.rods[i].group.visible = true;
 
     // The hero starts walled, a plain rod at the front's edge, swimming on a short tether.
     hero.wall = 1;
@@ -615,103 +820,9 @@ export class MicroIntro {
     });
   }
 
-  buildRods() {
-    const { L, neighbours } = this;
-    // depth beyond the hero, right, up (µm, in the shot 6 view), stagger (s), scale: all in the
-    // mixed water, left of the front's edge
-    const spots = [
-      [7, -6.5, 2.0, 0.2, 1.0],
-      [11, -9, -1.5, 0.9, 0.92],
-      [15, -7.5, 4.5, 0.5, 1.05],
-      [9, -12.5, 3.5, 1.3, 0.95],
-      [19, -14, 7.0, 0.7, 1.1],
-    ];
-    this.rods = spots.map(([d, x, y, lag, scale], i) => {
-      const home = L.at(d, x, y);
-      const b = neighbours.spawnAt({ position: home }, { seed: 400 + i, scale, wall: 1 });
-      b.group.quaternion.setFromEuler(new THREE.Euler(this.rng() * 6, this.rng() * 6, this.rng() * 6));
-      b.home = home;
-      b.lag = lag;
-      return b;
-    });
-    // The long rod that divides (H = 1.5: two standard rods end to end), lying across the view.
-    const long = neighbours.spawnAt({ position: L.pDiv }, { seed: 420, H: 1.5, scale: 1, wall: 1 });
-    long.group.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), L.divAxis);
-    long.home = L.pDiv.clone();
-    long.lag = 1.1;
-    long.dividing = true;
-    long.pinch = 0;
-    long.tether = 0.6;
-    long.state = { run: 1.5, tumble: 0, axis: new THREE.Vector3(1, 0, 0), thrust: 0, bundle: 0.5 };
-    this.rods.push(long);
-    this.long = long;
-  }
-
-  buildProps() {
-    const { L, water, group } = this;
-    // The opening view, for placing things in world terms: forward (level), right, and the camera.
-    const v0 = this.poseAt(0, new THREE.Vector3(), new THREE.Vector3(), true);
-    const hf = v0.target.clone().sub(v0.pos).setY(0).normalize();
-    const hr = new THREE.Vector3().crossVectors(hf, Y).normalize();
-    this.towers = [];
-    const mk = (tip, axis, length, r0, r1) => {
-      const ax = axis.clone().normalize();
-      const m = new THREE.Mesh(towerGeometry(length, r0, r1), propMaterial(towerFragment, water.dome, {
-        uTint: { value: new THREE.Color(0.97, 1.03, 0.99) },
-        uAxis: { value: ax },
-        uFade: { value: 0 },
-      }));
-      m.quaternion.setFromUnitVectors(Y, ax);
-      m.position.copy(tip).addScaledVector(ax, -length);
-      m.userData.tip = tip.clone();
-      group.add(m);
-      this.towers.push(m);
-      return m;
-    };
-    // The far hair: a great fluted column standing up out of the depth, left of the view, its tip
-    // above the frame at first; we sink past it and see it whole as the view levels out.
-    mk(v0.pos.clone().addScaledVector(hf, 190).addScaledVector(hr, -95).add(new THREE.Vector3(0, -40, 0)), new THREE.Vector3(0.06, 1, -0.04), 1400, 17, 9);
-    // The near hair: leaning (lady's mantle hairs lie low and silky), passing on the right, nearer.
-    const v1 = this.poseAt(1.9, new THREE.Vector3(), new THREE.Vector3(), true);
-    const f1 = v1.target.clone().sub(v1.pos).normalize();
-    const r1 = new THREE.Vector3().crossVectors(f1, Y).normalize();
-    const u1 = new THREE.Vector3().crossVectors(r1, f1);
-    mk(this.inView(1.9, 70, 21, 8), u1.clone().multiplyScalar(0.8).addScaledVector(r1, -0.35).addScaledVector(f1, -0.5), 1000, 8, 5);
-    // The pollen grain: a planet we pass on the way down, low on the left.
-    this.pollen = new THREE.Mesh(new THREE.SphereGeometry(9, 96, 64), propMaterial(pollenFragment, water.dome, {
-      uLumen: { value: sceneColor(0xe8d3aa) },
-      uMurus: { value: sceneColor(0xf8f1df) },
-      uFade: { value: 0 },
-    }));
-    this.pollen.position.copy(this.inView(1.1, 95, -24, -12));
-    this.pollen.rotation.set(0.4, 1.1, 0.2);
-    group.add(this.pollen);
-
-    // The crowd: resident bacteria clumped on and round the hairs, and layer under layer of them
-    // loose in the water below, thinning away with depth (aerial falloff).
-    const clusters = [];
-    const at = (t, ahead, right, up) => this.inView(t, ahead, right, up);
-    const layers = [
-      [at(0.15, 150, 30, 20), 40, 150],
-      [at(0.15, 230, -60, -10), 60, 220],
-      [at(0.15, 330, 70, -30), 90, 300],
-      [at(0.15, 470, -40, 40), 140, 380],
-      [at(0.15, 650, 60, -60), 200, 420],
-      [at(1.2, 110, 40, -25), 28, 140],
-      [at(2.0, 120, -45, 25), 26, 110],
-    ];
-    for (const [center, radius, count] of layers) clusters.push({ center, radius, count, flat: 0.6 });
-    // a clump along each hair, below its tip
-    for (const tw of this.towers) {
-      const ax = tw.material.uniforms.uAxis.value;
-      clusters.push({ center: tw.userData.tip.clone().addScaledVector(ax, -260), radius: 24, count: 150, along: ax, length: 380 });
-    }
-    this.crowd = new Crowd({ clusters, seed: 11, near: [40, 75], sunDir: water.sunDir });
-    this.crowd.aerial = 1 / 420;
-    group.add(this.crowd.mesh);
-  }
-
   bindInput() {
+    if (this._boundInput) return;
+    this._boundInput = true;
     const el = this.renderer.domElement;
     const lk = this.look_;
     this.onDown = (e) => {
@@ -988,7 +1099,7 @@ export class MicroIntro {
     if (t < T.wall) return;
     const { L } = this;
     if (!this.husk) {
-      // made at the escape pose (whatever the hero is doing, its wall is left where it was)
+      // Fallback if prepare() was skipped: make at the escape pose
       const ref = { body: new THREE.Object3D(), R: this.hero.R, H: this.hero.H };
       ref.body.position.copy(L.pEsc);
       ref.body.quaternion.copy(L.qEsc);
@@ -998,6 +1109,7 @@ export class MicroIntro {
       this.cellPass.add(this.husk);
     }
     const h = this.husk;
+    h.group.visible = true;
     h.wall = smooth(T.wall, T.wall + 0.6, t);
     h.split = smoother(T.split[0], T.split[1], t);
     const rest = this.glideAt === null ? 0 : smooth(0, 1, gu);
@@ -1061,16 +1173,24 @@ export class MicroIntro {
         b.group.visible = false;
       }
     }
-    // the division: the furrow deepens, then two standard rods take the long one's place
+    // the division: the furrow deepens, then two pre-pooled standard rods take the long one's place
     const long = this.long;
     if (long && !long.split) {
       long.pinch = smoother(T.divide[0], T.divide[1], t);
       if (t >= T.divide[1]) {
         long.split = true;
         const ax = this._v[1].set(0, 0, 1).applyQuaternion(long.group.quaternion);
-        for (const sgn of [1, -1]) {
+        const sgns = [1, -1];
+        for (let k = 0; k < 2; k++) {
+          const sgn = sgns[k];
           const pos = long.group.position.clone().addScaledVector(ax, sgn * 1.0 * long.group.scale.x);
-          const b = neighbours.spawnAt({ position: pos, quaternion: long.group.quaternion }, { seed: 430 + (sgn > 0 ? 0 : 1), wall: 1 });
+          const pooled = this._daughters.length ? this._daughters.shift() : null;
+          const b = pooled ?? neighbours.spawnAt({ position: pos, quaternion: long.group.quaternion }, { seed: 430 + k, wall: 1 });
+          b.group.position.copy(pos);
+          b.group.quaternion.copy(long.group.quaternion);
+          b.group.visible = true;
+          b.gone = false;
+          b.ghost = 0;
           // the daughters swim off a little way into the mixed water, away from the lens
           b.homeTo = pos.clone().addScaledVector(ax, sgn * 1.5).addScaledVector(this.L.beyond, 8).addScaledVector(this.L.right, -2.5);
           b.homeFrom = pos.clone();
@@ -1081,8 +1201,12 @@ export class MicroIntro {
           b.state = { run: 0.6 + (sgn > 0 ? 0.4 : 1.1), tumble: 0, axis: new THREE.Vector3(1, 0, 0), thrust: 0, bundle: 0.5 };
           this.rods.push(b);
         }
-        neighbours.despawn(long);
-        this.rods.splice(this.rods.indexOf(long), 1);
+        // Hide now, despawn lazily on dispose() to avoid a mid-shot GL delete stall.
+        long.group.visible = false;
+        long.gone = true;
+        this._oldLong = long;
+        const idx = this.rods.indexOf(long);
+        if (idx >= 0) this.rods.splice(idx, 1);
         this.long = null;
       }
     }
@@ -1207,7 +1331,12 @@ export class MicroIntro {
     const back = rm ? (this.glideAt !== null ? smooth(0, 1, gu) : 0) : this.late(13, 17.5, t, gu);
     water.caustics = 1 - 0.7 * smooth(4, 6.5, t) * (1 - back);
     water.causticThreads = smooth(5, 15, this.camElev ?? 0) * (rm && this.glideAt === null ? 0 : 1);
-    this.crowd.resize(this.renderer.getDrawingBufferSize(this._size ??= new THREE.Vector2()).y, camera.fov);
+    const bufH = this.renderer.getDrawingBufferSize(this._size ??= new THREE.Vector2()).y;
+    if (this.crowd && (bufH !== this._crowdH || camera.fov !== this._crowdFov)) {
+      this._crowdH = bufH;
+      this._crowdFov = camera.fov;
+      this.crowd.resize(bufH, camera.fov);
+    }
   }
 
   late(a, b, t, gu) {
@@ -1234,14 +1363,35 @@ export class MicroIntro {
     if (lk.rest >= 0.8) this.handOver();
   }
 
-  // The squeeze is the tightest, busiest CellPass frame of the opening: if frames run long there,
-  // shorten the march (the image stays as sharp; see CellPass.quality) and restore it after.
+  // Dynamically lowers CellPass resolutionScale (~0.75) and quality (~0.7) while 4+ raymarched
+  // cells share the screen during MicroIntro, then smoothly restores full resolution/quality
+  // once rods fade or the glide begins (before gameplay handoff).
   updateQuality(real, t) {
-    if (!this.adaptQuality || real <= 0) return;
-    this.frameEma = this.frameEma === undefined ? real : this.frameEma + (real - this.frameEma) * 0.1;
+    if (!this.adaptQuality || !this.saved) return;
+    if (real > 0) {
+      this.frameEma = this.frameEma === undefined ? real : this.frameEma + (real - this.frameEma) * 0.1;
+    }
+    let activeCells = 1; // hero
+    for (let i = 0; i < this.rods.length; i++) {
+      const b = this.rods[i];
+      if (!b.gone && b.group.visible && (b.ghost ?? 0) < 0.98) activeCells++;
+    }
+    if (this.husk && this.husk.group.visible && this.husk.wall > 0) activeCells++;
+    const crowded = this.glideAt === null && activeCells >= 4;
     const inSqueeze = t >= 8.8 && t <= 11.8;
-    const want = inSqueeze && this.frameEma > 1 / 40 ? Math.min(this.saved.quality, 0.7) : this.saved.quality;
-    if (this.cellPass.quality !== want) this.cellPass.quality = want;
+    const wantQ = crowded
+      ? Math.min(this.saved.quality, inSqueeze && (this.frameEma ?? 0) > 1 / 45 ? 0.62 : 0.7)
+      : inSqueeze && (this.frameEma ?? 0) > 1 / 40
+        ? Math.min(this.saved.quality, 0.7)
+        : this.saved.quality;
+    if (this.cellPass.quality !== wantQ) this.cellPass.quality = wantQ;
+
+    const wantScale = crowded ? Math.min(this.saved.resolutionScale, 0.75) : this.saved.resolutionScale;
+    if (Math.abs((this.cellPass.resolutionScale ?? 1) - wantScale) > 0.01) {
+      this.cellPass.resolutionScale = wantScale;
+      const sz = this.renderer.getDrawingBufferSize(this._size ??= new THREE.Vector2());
+      this.cellPass.setSize(sz.x, sz.y);
+    }
   }
 
   updateSound(t, prevT) {
@@ -1267,6 +1417,15 @@ export class MicroIntro {
   finish() {
     if (this.done) return;
     const { camera, controls, hero, water, cellPass } = this;
+    const saved = this.saved ?? {
+      near: camera.near,
+      far: camera.far,
+      flowSpeed: hero.shape.uFlowSpeed.value,
+      flowAmp: hero.shape.uFlowAmp.value,
+      quality: cellPass.quality,
+      resolutionScale: cellPass.resolutionScale ?? 1,
+      visible: [],
+    };
     hero.group.position.set(0, 0, 0);
     hero.group.quaternion.copy(this.L.qFinal);
     hero.group.rotation.set(0, START_YAW, 0);
@@ -1276,16 +1435,18 @@ export class MicroIntro {
     hero.squeeze = null;
     hero.salt = undefined;
     hero.wobbleBoost = 1;
-    this.flagellaTone(0);
-    hero.shape.uFlowAmp.value = this.saved.flowAmp;
+    if (this.flagColors) this.flagellaTone(0);
+    hero.shape.uFlowAmp.value = saved.flowAmp;
     // hand the flow back to world time without a jump in its phase
-    hero.shape.uFlowSpeed.value = this.saved.flowSpeed;
-    hero.shape.uSeed.value = this.flowPhase - clock.uTime.value * this.saved.flowSpeed;
-    this.heroParts(1);
+    hero.shape.uFlowSpeed.value = saved.flowSpeed;
+    if (this.flowPhase !== undefined) {
+      hero.shape.uSeed.value = this.flowPhase - clock.uTime.value * saved.flowSpeed;
+    }
+    if (this.parts) this.heroParts(1);
     camera.position.copy(START_OFFSET);
     camera.up.set(0, 1, 0);
-    camera.near = this.saved.near;
-    camera.far = this.saved.far;
+    camera.near = saved.near;
+    camera.far = saved.far;
     camera.updateProjectionMatrix();
     camera.lookAt(0, 0, 0);
     if (controls) {
@@ -1298,18 +1459,27 @@ export class MicroIntro {
     water.setScale(1);
     water.setFogDensity(LOOK.cellEnvironment.fogDensity);
     cellPass.setEnvironment({ fogDensity: LOOK.cellEnvironment.fogDensity });
-    cellPass.quality = this.saved.quality;
+    cellPass.quality = saved.quality;
+    if (Math.abs((cellPass.resolutionScale ?? 1) - saved.resolutionScale) > 0.01) {
+      cellPass.resolutionScale = saved.resolutionScale;
+      const sz = this.renderer.getDrawingBufferSize(this._size ??= new THREE.Vector2());
+      cellPass.setSize(sz.x, sz.y);
+    }
     water.setFront({ strength: 0 });
     water.flash = 0;
     water.caustics = 1;
     water.causticThreads = 1;
     if (this.look?.lens?.uniforms.uFlash) this.look.lens.uniforms.uFlash.value = 0;
-    this.crowd.opacity = 0;
+    if (this.crowd) this.crowd.opacity = 0;
     for (const b of this.rods) b.group.visible = false;
     if (this.husk) {
-      this.husk.salt = undefined;
-      this.husk.group.position.copy(this.L.pEsc).add(this.L.huskDrift);
-      this.husk.update();
+      if (this.husk.wall > 0) {
+        this.husk.salt = undefined;
+        this.husk.group.position.copy(this.L.pEsc).add(this.L.huskDrift);
+        this.husk.update();
+      } else {
+        this.husk.group.visible = false;
+      }
     }
     this.timeScale = 1;
     this.focus = START_D;
@@ -1324,9 +1494,23 @@ export class MicroIntro {
   }
 
   // Land in shot 7's end state at once (the director plays a blink over the cut).
+  // Fast-paths when not yet started so skipping during Garden or a replay dive never constructs props/rods.
   skip() {
-    if (!this.started) this.start();
     if (this.done) return;
+    if (!this.started) {
+      this.started = true;
+      const { camera, hero, cellPass } = this;
+      this.saved = {
+        near: camera.near,
+        far: camera.far,
+        flowSpeed: hero.shape.uFlowSpeed.value,
+        flowAmp: hero.shape.uFlowAmp.value,
+        quality: cellPass.quality,
+        resolutionScale: cellPass.resolutionScale ?? 1,
+        visible: [],
+      };
+      this.flowPhase = clock.uTime.value * this.saved.flowSpeed + hero.shape.uSeed.value;
+    }
     this.t = Math.max(this.t, T.glide + T.glideLen);
     if (this.husk && this.husk.wall > 0) {
       this.husk.wall = 1;
@@ -1339,26 +1523,34 @@ export class MicroIntro {
     this.finish();
   }
 
-  // Removes everything the intro added and gives the game back its drop. The husk stays, lying
-  // still: it is the first run's first landmark, handed to Neighbours.adopt() (which keeps it
-  // ticking and removes it once the hero is 60 µm away). dispose({ keepHusk: false }) takes it too.
-  dispose({ keepHusk = true } = {}) {
-    if (this.disposed) return;
+  // Immediately detaches intro objects from rendering/input and restores gameplay neighbours,
+  // without stalling the handoff frame with synchronous GPU buffer deletion.
+  detach({ keepHusk = true } = {}) {
+    if (this._detached) return;
     if (!this.done) this.skip();
-    this.disposed = true;
+    this._detached = true;
     const { scene, neighbours, cellPass } = this;
-    for (const b of this.rods) neighbours.despawn(b);
-    this.rods = [];
-    if (this.long) neighbours.despawn(this.long);
-    scene.remove(this.group);
-    this.group.traverse((o) => {
-      if (o.isMesh) {
-        o.geometry.dispose();
-        o.material.dispose();
-      }
-    });
-    this.crowd.dispose();
-    if (this.husk && !keepHusk) {
+    for (let i = 0; i < this.rods.length; i++) {
+      this.rods[i].group.visible = false;
+      cellPass.remove(this.rods[i]);
+    }
+    for (let i = 0; i < this._daughters.length; i++) {
+      this._daughters[i].group.visible = false;
+      cellPass.remove(this._daughters[i]);
+    }
+    if (this.long) {
+      this.long.group.visible = false;
+      cellPass.remove(this.long);
+    }
+    if (this._oldLong) {
+      this._oldLong.group.visible = false;
+      cellPass.remove(this._oldLong);
+    }
+    if (this.group) {
+      this.group.visible = false;
+      scene.remove(this.group);
+    }
+    if (this.husk && (!keepHusk || !(this.husk.wall > 0))) {
       scene.remove(this.husk.group);
       cellPass.remove(this.husk);
       this.husk = null;
@@ -1367,10 +1559,53 @@ export class MicroIntro {
     neighbours.hide(false);
     neighbours.scatter();
     if (this.husk) neighbours.adopt?.(this.husk, { removeBeyond: 60 });
-    const el = this.renderer.domElement;
-    el.removeEventListener('pointerdown', this.onDown);
-    removeEventListener('pointermove', this.onMove);
-    removeEventListener('pointerup', this.onUp);
-    removeEventListener('pointercancel', this.onUp);
+    if (this._boundInput) {
+      this._boundInput = false;
+      const el = this.renderer.domElement;
+      el.removeEventListener('pointerdown', this.onDown);
+      removeEventListener('pointermove', this.onMove);
+      removeEventListener('pointerup', this.onUp);
+      removeEventListener('pointercancel', this.onUp);
+    }
+  }
+
+  // Frees GPU geometries and materials (safe to run on a deferred idle tick after detach()).
+  disposeResources() {
+    if (this.disposed) return;
+    this.disposed = true;
+    const { neighbours } = this;
+    for (let i = 0; i < this.rods.length; i++) neighbours.despawn(this.rods[i]);
+    this.rods = [];
+    for (let i = 0; i < this._daughters.length; i++) neighbours.despawn(this._daughters[i]);
+    this._daughters = [];
+    if (this.long) {
+      neighbours.despawn(this.long);
+      this.long = null;
+    }
+    if (this._oldLong) {
+      neighbours.despawn(this._oldLong);
+      this._oldLong = null;
+    }
+    if (this.group) {
+      this.group.traverse((o) => {
+        if (o.isMesh) {
+          o.geometry?.dispose?.();
+          o.material?.dispose?.();
+        }
+      });
+      this.group = null;
+    }
+    if (this.crowd) {
+      this.crowd.dispose();
+      this.crowd = null;
+    }
+  }
+
+  // Removes everything the intro added and gives the game back its drop. The husk stays, lying
+  // still: it is the first run's first landmark, handed to Neighbours.adopt() (which keeps it
+  // ticking and removes it once the hero is 60 µm away). dispose({ keepHusk: false }) takes it too.
+  dispose({ keepHusk = true } = {}) {
+    this.detach({ keepHusk });
+    this.disposeResources();
   }
 }

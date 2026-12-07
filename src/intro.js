@@ -509,36 +509,328 @@ export class Intro {
       for (const c of this.cues) if (c.clock === 'open') c.done = true;
       this.cues = [...this.morning.buildCues(), ...this.cues];
     }
+    this._warmQueue = [];
+    this._warmDelay = 1; // let the first frame paint before draining warmup steps
+    this._finalizedPrograms = new WeakSet();
+    this._needsFinalize = false;
+    this._lastProgCount = 0;
+    this._disposeTimers = [];
     this.bindInput();
     if (this.headless) this.start();
     else if (!preroll) {
+      this._initWarmQueue();
       this.audio.resume();
       this.start();
     } else {
       this.ui.showPre(true);
-      // The pre-roll waits for a click anyway: compile the Garden's and the drop's shaders now, once
-      // it has painted, so they don't stall the reveal (0:04) and the crossing (0:27).
-      setTimeout(() => this.warmUp(), 120);
+      this._initWarmQueue();
     }
   }
 
-  warmUp() {
-    if (this.state !== 'preroll' || this.disposed) return;
-    const r = this.renderer;
+  // Temporarily makes all descendants visible for Three.js renderer.compile() (which otherwise
+  // skips visible===false objects) and restores exact visibility flags in finally.
+  _withTempVisible(root, fn) {
+    if (!root) return;
+    const hidden = [];
+    root.traverse((o) => {
+      if (o.visible === false) {
+        hidden.push(o);
+        o.visible = true;
+      }
+    });
     try {
-      this.garden.warmUp(r);
-      r.compile(this.scene, this.camera);
-      // CellPass and the other full-screen passes draw no scene of their own: compile their materials
-      // on a throwaway quad.
-      const mats = this.composer.passes.flatMap((p) => [p.material, p.quad?.material, p.composite?.material, p.fsQuad?.material]).filter((m) => m?.isMaterial);
-      const scene = new THREE.Scene();
-      const geo = new THREE.PlaneGeometry(2, 2);
-      for (const m of new Set(mats)) scene.add(new THREE.Mesh(geo, m));
-      r.compile(scene, this.camera);
-      geo.dispose();
-    } catch {
-      /* a failed warm-up only means the shaders compile when first drawn, as before */
+      fn();
+    } finally {
+      for (let i = 0; i < hidden.length; i++) hidden[i].visible = false;
     }
+  }
+
+  // EffectComposer and Garden render into HalfFloatType WebGLRenderTargets (LinearSRGBColorSpace).
+  // Compiling while renderTarget===null compiles sRGB-output variants, causing Three.js to
+  // recompile every material from scratch on first real draw. Bind the linear RT during compile().
+  _withLinearTarget(fn) {
+    const r = this.renderer;
+    const prev = r.getRenderTarget();
+    const rt = this.composer?.writeBuffer ?? this.garden?.farTarget ?? null;
+    if (rt && prev !== rt) r.setRenderTarget(rt);
+    try {
+      fn();
+    } finally {
+      if (rt && prev !== rt) r.setRenderTarget(prev);
+    }
+  }
+
+  _hasRenderable(root) {
+    let found = false;
+    root.traverse((o) => {
+      if (o.isMesh || o.isPoints || o.isLine) found = true;
+    });
+    return found;
+  }
+
+  _initWarmQueue() {
+    if (this._warmQueue.length || this.disposed) return;
+    const r = this.renderer;
+    const q = this._warmQueue;
+    const g = this.garden;
+
+    // 1. Garden shaders (needed first at 0:04 reveal & 0:05 loupe arrival).
+    if (g) {
+      if (typeof g.warmUpSteps === 'function') {
+        const steps = g.warmUpSteps(r);
+        if (Array.isArray(steps)) {
+          for (let i = 0; i < steps.length; i++) {
+            const fn = steps[i];
+            q.push(() => {
+              if (this.garden && !this.disposed) this._withLinearTarget(() => fn(r));
+            });
+          }
+        }
+      } else {
+        // Visibility-safe linear-RT fallback: compile mid scene (with disc), far scene, near scene
+        // (with loupe), and GardenPass/blur materials without running unused DoF passes unless morning.
+        q.push(() => {
+          if (!this.garden) return;
+          const prevDisc = g.disc ? g.disc.visible : false;
+          try {
+            if (g.disc) g.disc.visible = true;
+            this._withLinearTarget(() => r.compile(g.scene, g.camera));
+          } finally {
+            if (g.disc) g.disc.visible = prevDisc;
+          }
+        });
+        q.push(() => {
+          if (!this.garden) return;
+          this._withLinearTarget(() => r.compile(g.farScene, g.camera));
+        });
+        q.push(() => {
+          if (!this.garden) return;
+          const prevLoupe = g.loupe ? g.loupe.visible : false;
+          try {
+            if (g.loupe) g.loupe.visible = true;
+            this._withLinearTarget(() => r.compile(g.nearScene, g.camera));
+          } finally {
+            if (g.loupe) g.loupe.visible = prevLoupe;
+          }
+        });
+        q.push(() => {
+          if (!this.garden) return;
+          const p = g.pass;
+          const mats = [p.material, p.blur?.down, p.blur?.gauss].filter((m) => m?.isMaterial);
+          if (g.morning && p.dof) mats.push(p.dof.prep, p.dof.max, p.dof.gather, p.dof.down, p.dof.post);
+          this._compileQuadMaterials(mats);
+        });
+      }
+    }
+
+    // 2. Composer post-processing materials (including FastBloomPass internal materials).
+    const passMats = [];
+    const seenMats = new Set();
+    for (const p of this.composer.passes) {
+      const cands = [p.material, p.quad?.material, p.composite?.material, p.fsQuad?.material, p._brightMat, p._blurMat, p._blendMat];
+      for (let i = 0; i < cands.length; i++) {
+        const m = cands[i];
+        if (m?.isMaterial && !seenMats.has(m)) {
+          seenMats.add(m);
+          passMats.push(m);
+        }
+      }
+    }
+    for (let i = 0; i < passMats.length; i += 2) {
+      const batch = passMats.slice(i, i + 2);
+      q.push(() => this._compileQuadMaterials(batch));
+    }
+    // Also compile screen-output (renderTarget=null, SRGBColorSpace) variants for LensPass (which
+    // switches to renderToScreen=true on gameplay handoff when VeilPass is removed) and VeilPass.
+    const screenMats = [this.look?.lens?.material, this.veil?.material].filter((m) => m?.isMaterial);
+    if (screenMats.length) {
+      q.push(() => this._compileQuadMaterials(screenMats, { toScreen: true }));
+    }
+
+    // 3. Water front pass (4 FRONT particle shaders) and light shafts (hidden at boot).
+    if (this.water?.front) {
+      q.push(() => this._withLinearTarget(() => this._withTempVisible(this.water.front, () => r.compile(this.water.front, this.camera, this.water.front))));
+    }
+    if (this.water?.shafts?.[0]) {
+      q.push(() => this._withLinearTarget(() => this._withTempVisible(this.water.shafts[0], () => r.compile(this.water.shafts[0], this.camera, this.scene))));
+    }
+
+    // 4. MicroIntro incremental pre-staging (builds lean towers, pollen, crowd, rods, pooled
+    // division daughters, husk, and compiles their shaders before cross()).
+    if (!this.replay && typeof this.micro?.prepareStep === 'function') {
+      for (let s = 0; s < 6; s++) {
+        q.push(() => {
+          if (this.micro && !this.micro.prepared && !this.micro.disposed) {
+            this._withLinearTarget(() => this.micro.prepareStep(r));
+          }
+        });
+      }
+    }
+
+    // 5. Main gameplay scene top-level renderable groups (dewWorld, ecosystem, combat, feeding,
+    // hud, hero, water dome/back particles) compiled 1 child per frame with targetScene=this.scene
+    // and linear RT bound so fog, lights, and colorSpace match live gameplay exactly.
+    const shaftSet = new Set(this.water?.shafts ?? []);
+    const sceneChildren = this.scene.children.slice();
+    for (let i = 0; i < sceneChildren.length; i++) {
+      const child = sceneChildren[i];
+      if (!child || child.isLight || shaftSet.has(child) || !this._hasRenderable(child)) continue;
+      q.push(() => {
+        if (!child.parent) return;
+        this._withLinearTarget(() => this._withTempVisible(child, () => r.compile(child, this.camera, this.scene)));
+      });
+    }
+
+    // 6. CellPass 2x2 offscreen warm-render LAST (after non-blocking parallel shader compiles
+    // above have already started on background threads): uploads 48^3 tDna Data3DTexture cleanly.
+    if (this.cellPass?.quad) {
+      q.push(() => this._warmCellPass());
+    }
+    // 7. Mark compiled WebGLPrograms ready for incremental onFirstUse() finalization
+    // (populates cachedUniforms & cachedAttributes before first visible draw).
+    q.push(() => {
+      this._needsFinalize = true;
+    });
+  }
+
+  _compileQuadMaterials(mats, { toScreen = false } = {}) {
+    if (!mats.length) return;
+    const sc = new THREE.Scene();
+    const geo = new THREE.PlaneGeometry(2, 2);
+    // Match FullScreenQuad's FullscreenTriangleGeometry (no normal attr -> vertexNormals: false)
+    // so Blur.down, CellPass.composite, LensPass, etc. hit Three.js's program cache 100%.
+    geo.deleteAttribute('normal');
+    for (let i = 0; i < mats.length; i++) sc.add(new THREE.Mesh(geo, mats[i]));
+    try {
+      if (toScreen) {
+        const r = this.renderer;
+        const prev = r.getRenderTarget();
+        if (prev !== null) r.setRenderTarget(null);
+        try {
+          r.compile(sc, _warmOrtho);
+        } finally {
+          if (prev !== null) r.setRenderTarget(prev);
+        }
+      } else {
+        this._withLinearTarget(() => this.renderer.compile(sc, _warmOrtho));
+      }
+    } finally {
+      geo.dispose();
+    }
+  }
+
+  _warmCellPass() {
+    const cp = this.cellPass;
+    const r = this.renderer;
+    if (!cp?.quad || !cp?.uniforms) return;
+    const prevTarget = r.getRenderTarget();
+    const prevAuto = r.autoClear;
+    const prevScissor = r.getScissorTest();
+    const u = cp.uniforms;
+    const prevCount = u.uCount.value;
+    const prevBounds = _warmBounds.copy(u.uScreenBounds.value);
+    const prevDepth = u.tDepth.value;
+    const tiny = new THREE.WebGLRenderTarget(2, 2, { type: THREE.HalfFloatType, depthBuffer: false });
+    // Always use an isolated 2x2 DepthTexture — never touch composer.readBuffer.depthTexture
+    // before EffectComposer binds it as an FBO, avoiding immutable WebGL2 dimension mismatches.
+    const tmpDepth = new THREE.DepthTexture(2, 2);
+    try {
+      u.tDepth.value = tmpDepth;
+      u.uCount.value = 0;
+      u.uScreenBounds.value.set(0, 0, 1, 1);
+      r.setRenderTarget(tiny);
+      r.setScissorTest(false);
+      r.autoClear = true;
+      cp.quad.render(r);
+    } catch {
+      /* ignore fallback compile errors */
+    } finally {
+      u.uCount.value = prevCount;
+      u.uScreenBounds.value.copy(prevBounds);
+      u.tDepth.value = prevDepth;
+      r.setRenderTarget(prevTarget);
+      r.setScissorTest(prevScissor);
+      r.autoClear = prevAuto;
+      tiny.dispose();
+      tmpDepth.dispose();
+    }
+  }
+
+  // Calls prog.getUniforms() (Three.js onFirstUse()) on compiled WebGLPrograms in small batches
+  // while hidden/idle so gl.getProgramParameter(ACTIVE_UNIFORMS / ACTIVE_ATTRIBUTES) reflection
+  // completes ahead of time instead of stalling the first frame an object appears on screen.
+  _finalizePrograms(budgetMs = 12, maxCount = 4, force = false) {
+    if (this.disposed || this.state === 'done') return;
+    const progs = this.renderer?.info?.programs;
+    if (!Array.isArray(progs) || !progs.length) {
+      this._needsFinalize = false;
+      return;
+    }
+    this._lastProgCount = progs.length;
+    const t0 = performance.now();
+    let done = 0;
+    let remaining = 0;
+    for (let i = 0; i < progs.length; i++) {
+      const p = progs[i];
+      if (!p || this._finalizedPrograms.has(p)) continue;
+      if (!force && typeof p.isReady === 'function' && !p.isReady()) {
+        remaining++;
+        continue;
+      }
+      this._finalizedPrograms.add(p);
+      try {
+        p.getUniforms?.();
+      } catch {
+        /* fallback to first-draw reflection */
+      }
+      done++;
+      if (done >= maxCount || performance.now() - t0 >= budgetMs) {
+        for (let j = i + 1; j < progs.length; j++) {
+          if (progs[j] && !this._finalizedPrograms.has(progs[j])) {
+            remaining++;
+            break;
+          }
+        }
+        break;
+      }
+    }
+    if (remaining === 0) this._needsFinalize = false;
+  }
+
+  _stepWarmQueue(budgetMs = 3.5, maxSteps = 2) {
+    if (!this._warmQueue.length || this.disposed || this.state === 'done') return;
+    if (this._warmDelay > 0) {
+      this._warmDelay--;
+      return;
+    }
+    const t0 = performance.now();
+    let ran = 0;
+    while (this._warmQueue.length && ran < maxSteps) {
+      const fn = this._warmQueue.shift();
+      try {
+        fn();
+      } catch {
+        /* a failed warm-up step only falls back to first-use compilation */
+      }
+      ran++;
+      if (performance.now() - t0 >= budgetMs) break;
+    }
+  }
+
+  // Synchronous full drain (kept for compatibility if called explicitly).
+  warmUp() {
+    if (this.disposed) return;
+    if (!this._warmQueue.length) this._initWarmQueue();
+    this._warmDelay = 0;
+    while (this._warmQueue.length) {
+      const fn = this._warmQueue.shift();
+      try {
+        fn();
+      } catch {
+        /* fallback to first-use compilation */
+      }
+    }
+    this._finalizePrograms(Infinity, Infinity, true);
   }
 
   get inGarden() {
@@ -831,6 +1123,37 @@ export class Intro {
     }
     this.step(Math.min(dt, 0.25));
     this.drawGate();
+    // Drain 1-4 warmup steps per frame, then finalize compiled WebGLPrograms (onFirstUse uniform/
+    // attribute reflection) while hidden/idle so no object stalls on its first visible frame.
+    if (this.state !== 'done') {
+      if (this._warmQueue.length) {
+        if (this.state === 'preroll' || !this.drawing) {
+          this._stepWarmQueue(8, 4);
+        } else if (this.state === 'garden' && this.diveAt != null) {
+          this._stepWarmQueue(5, 2);
+        } else if (this.state === 'garden' || this.state === 'morning') {
+          this._stepWarmQueue(3, 1);
+        } else if (this.state === 'micro' && this.tm > 0.8) {
+          this._stepWarmQueue(3, 1);
+        }
+      } else {
+        const progs = this.renderer?.info?.programs;
+        if (Array.isArray(progs) && progs.length > this._lastProgCount) {
+          this._needsFinalize = true;
+        }
+        if (this._needsFinalize) {
+          if (this.state === 'preroll' || !this.drawing) {
+            this._finalizePrograms(18, 4, true);
+          } else if (this.state === 'garden' && this.diveAt != null) {
+            this._finalizePrograms(4, 2, this.td > 2.0);
+          } else if (this.state === 'garden' || this.state === 'morning') {
+            this._finalizePrograms(3, 2, false);
+          } else if (this.state === 'micro' && this.tm > 0.8) {
+            this._finalizePrograms(4, 2, this.tm > 4.0);
+          }
+        }
+      }
+    }
     if (this.inGarden && this.state !== 'done' && this.drawing) {
       const g = this.garden;
       g.prerender(this.renderer);
@@ -842,7 +1165,7 @@ export class Intro {
   // While the pre-roll or the veil hides the image entirely (0:00 to 0:04), nothing of the Garden is
   // drawn: no far layer, no glass, no scene pass, no bloom; the veil draws the dawn on its own.
   drawGate() {
-    if (!this.garden) return;
+    if (!this.garden || !this.veil) return;
     const hidden = this.state === 'preroll' || ((this.state === 'garden' || this.state === 'morning') && this.veil.uniforms.uReveal.value <= 0 && this.veil.uniforms.uHold.value <= 0);
     if (hidden === !this.drawing) return;
     this.drawing = !hidden;
@@ -862,7 +1185,7 @@ export class Intro {
 
   // The timeline alone (no drawing): also used to seek.
   step(real) {
-    if (this.state === 'done') return;
+    if (this.state === 'done' || !this.garden || !this.veil) return;
     real = Math.min(real, 0.25);
     const size = this.renderer.getDrawingBufferSize(_v2);
     if (size.x !== this.garden.size.x || size.y !== this.garden.size.y) this.garden.setSize(size.x, size.y);
@@ -886,6 +1209,7 @@ export class Intro {
     if (this.state === 'morning') return this.stepMorning(real);
     if (this.state === 'garden') this.stepGarden(real);
     else if (this.state === 'micro') this.stepMicro(real);
+    if (this.state === 'done' || !this.veil) return;
     this.stepVeil(real);
   }
 
@@ -1279,7 +1603,6 @@ export class Intro {
     this.flash = 0;
     const lf = this.look.lens?.uniforms?.uFlash;
     if (lf) lf.value = this.reducedMotion ? 0 : 0.9;
-    this.startMicro();
     try {
       this.micro.skip();
     } catch (err) {
@@ -1478,10 +1801,7 @@ export class Intro {
     if (this.blinkTo === 'hub') return this.stepBlinkHub(real);
     if (!this.landed && b >= 0.3) {
       this.landed = true;
-      if (!this.inMicro) {
-        this.enterMicro();
-        this.startMicro();
-      }
+      if (!this.inMicro) this.enterMicro();
       this.micro.skip();
       // Whatever the veil was doing (a skip in the first seconds), the blink comes up on the game.
       u.uGrad.value = 0;
@@ -1534,6 +1854,7 @@ export class Intro {
 
   // ----------------------------------------------------------------------------- the veil
   stepVeil(real) {
+    if (!this.veil) return;
     const u = this.veil.uniforms;
     const t = this.t;
     if (this.state === 'garden') {
@@ -1621,30 +1942,79 @@ export class Intro {
       /* storage blocked */
     }
     this.audio.settle();
-    this.dispose();
+    this.dispose({ defer: !this.headless });
   }
 
   // Removes the Garden, its passes and the opening's interface; the scene is left as the game
-  // expects it. The audio stays (the tide carries on as the drop's ambience).
-  dispose() {
+  // expects it. When defer is true (normal handoff), passes & scene objects detach immediately
+  // while heavy GPU buffer/texture disposals run across staggered idle ticks so Frame 1 of
+  // gameplay never stalls. The audio stays (the tide carries on as the drop's ambience).
+  dispose({ defer = false } = {}) {
+    if (this.disposed) return;
+    this.disposed = true;
+    this._warmQueue.length = 0;
+    for (let i = 0; i < this._disposeTimers.length; i++) clearTimeout(this._disposeTimers[i]);
+    this._disposeTimers.length = 0;
+
     const c = this.composer;
     if (this.gated) {
       this.look.scenePass.enabled = this.gated.scene;
       if (this.look.bloom) this.look.bloom.enabled = this.gated.bloom;
       this.gated = null;
     }
-    if (this.garden) {
-      c.removePass?.(this.garden.pass);
-      c.removePass?.(this.veil);
-      this.garden.dispose();
-      this.veil.dispose();
+    const garden = this.garden;
+    const veil = this.veil;
+    if (garden) {
+      c.removePass?.(garden.pass);
+      c.removePass?.(veil);
       this.garden = null;
+      this.veil = null;
     }
-    this.micro?.dispose?.();
-    this.morning?.dispose?.();
+    const micro = this.micro;
+    this.micro = null;
+    if (micro) {
+      if (typeof micro.detach === 'function') micro.detach();
+      else if (!defer) micro.dispose?.();
+    }
+    const morning = this.morning;
+    this.morning = null;
+
     this.restoreFeeding();
     this.ui.dispose();
     this.unbindInput();
+
+    const freeGarden = () => {
+      try { garden?.dispose?.(); } catch { /* ignore */ }
+      try { veil?.dispose?.(); } catch { /* ignore */ }
+    };
+    const freeMicro = () => {
+      try {
+        if (typeof micro?.disposeResources === 'function') micro.disposeResources();
+        else micro?.dispose?.();
+      } catch { /* ignore */ }
+    };
+    const freeMorning = () => {
+      try { morning?.dispose?.(); } catch { /* ignore */ }
+    };
+
+    if (defer && typeof setTimeout === 'function') {
+      const schedule = (fn, delay) => {
+        const id = setTimeout(() => {
+          const idx = this._disposeTimers.indexOf(id);
+          if (idx >= 0) this._disposeTimers.splice(idx, 1);
+          if (typeof requestIdleCallback === 'function') requestIdleCallback(fn, { timeout: 250 });
+          else fn();
+        }, delay);
+        this._disposeTimers.push(id);
+      };
+      schedule(freeGarden, 80);
+      schedule(freeMicro, 180);
+      if (morning) schedule(freeMorning, 280);
+    } else {
+      freeGarden();
+      freeMicro();
+      freeMorning();
+    }
   }
 }
 
@@ -1657,3 +2027,5 @@ const _b = new THREE.Vector3();
 const _c = new THREE.Vector3();
 const _d = new THREE.Vector3();
 const _ray = new THREE.Raycaster();
+const _warmOrtho = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+const _warmBounds = new THREE.Vector4();

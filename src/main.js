@@ -43,6 +43,8 @@ function shouldPlayIntro(searchParams) {
 
 // ----------------------------------------------------------------------------- Renderer & Software GPU Detection
 const renderer = new THREE.WebGLRenderer({ powerPreference: 'high-performance', antialias: false });
+// Avoid blocking gl.getProgramInfoLog/getShaderInfoLog pipeline flushes on first draw in prod builds.
+renderer.debug.checkShaderErrors = Boolean(import.meta.env?.DEV) || params.has('shaderdebug');
 const gl = renderer.getContext();
 const debugInfo = gl.getExtension('WEBGL_debug_renderer_info');
 const gpuRendererName = String(
@@ -164,6 +166,11 @@ const discoveryUI = new DiscoveryUI(discovery, {
     if (evolutionUI.isOpen()) evolutionUI.close();
   },
   onToggleOpen: syncModalPause,
+  onOpenTree: (nodeId) => {
+    discoveryUI.close();
+    if (nodeId) evolutionUI.selectNode(nodeId);
+    evolutionUI.open();
+  },
 });
 
 // ----------------------------------------------------------------------------- 5-Level Quality Governor & Tiers
@@ -178,7 +185,8 @@ const TIER_TO_LEVEL = { high: 0, balanced: 1, eco: 2, potato: 4 };
 const QUALITY_CYCLE = [null, 'high', 'balanced', 'eco', 'potato'];
 
 const maxFrames = +params.get('frames') || Infinity;
-const governor = { level: 0, ema: 1 / 60, wait: 0.6, manualTier: null };
+const governor = { level: 0, ema: 1 / 60, wait: 0.6, cooldown: 0.6, manualTier: null };
+let introDprCapped = playIntro && maxFrames === Infinity && !params.has('tier') && !params.has('govern');
 const perf = {
   fps: 60,
   frameMs: 16.7,
@@ -190,6 +198,20 @@ const perf = {
   isSoftwareGpu,
 };
 
+function syncComposerDepthTextures() {
+  for (const rt of [composer.renderTarget1, composer.renderTarget2]) {
+    const dt = rt?.depthTexture;
+    if (!dt) continue;
+    const w = Math.max(1, Math.floor(rt.width));
+    const h = Math.max(1, Math.floor(rt.height));
+    if (dt.image?.width !== w || dt.image?.height !== h) {
+      dt.dispose();
+      rt.depthTexture = new THREE.DepthTexture(w, h);
+      rt.dispose();
+    }
+  }
+}
+
 function resize() {
   camera.aspect = innerWidth / innerHeight;
   camera.updateProjectionMatrix();
@@ -200,6 +222,7 @@ function resize() {
     composer.setPixelRatio(appliedDpr);
   }
   composer.setSize(innerWidth, innerHeight);
+  syncComposerDepthTextures();
   labels.setSize(innerWidth, innerHeight);
   renderer.getDrawingBufferSize(size);
   water.resize(size.y, camera.fov);
@@ -218,16 +241,14 @@ function applyLevel(level) {
   envUniforms.uQuality.value = cfg.envQ;
   cellPass.quality = cfg.cellQ;
 
-  const targetDpr = cfg.dpr();
+  const rawDpr = cfg.dpr();
+  const targetDpr = introDprCapped && governor.manualTier === null ? Math.min(rawDpr, 1.25) : rawDpr;
   const dprChanged = Math.abs(targetDpr - appliedDpr) > 0.01;
   const scaleChanged = cellPass.resolutionScale !== cfg.cellScale;
   cellPass.resolutionScale = cfg.cellScale;
 
   if (dprChanged) {
     appliedDpr = targetDpr;
-    renderer.setPixelRatio(appliedDpr);
-    composerDpr = appliedDpr;
-    composer.setPixelRatio(appliedDpr);
     resize();
   } else if (scaleChanged) {
     renderer.getDrawingBufferSize(size);
@@ -238,13 +259,14 @@ function applyLevel(level) {
 function setQualityTier(tier) {
   if (!tier || tier === 'auto') {
     governor.manualTier = null;
-    governor.wait = 0.6;
+    governor.cooldown = governor.wait = 0.6;
     applyLevel(isSoftwareGpu ? 3 : governor.level);
     return;
   }
   const key = String(tier).toLowerCase();
   if (key in TIER_TO_LEVEL) {
     governor.manualTier = key;
+    introDprCapped = false;
     applyLevel(TIER_TO_LEVEL[key]);
   }
 }
@@ -262,13 +284,25 @@ function govern(raw) {
   perf.fps = 1 / Math.max(governor.ema, 1e-4);
 
   if (governor.manualTier !== null || maxFrames < Infinity || intro?.active || modalOpen) return;
-  governor.wait -= raw;
-  if (governor.wait > 0) return;
+  governor.cooldown = Math.max(0, governor.cooldown - raw);
+  governor.wait = governor.cooldown;
+  if (governor.cooldown > 0) return;
+
+  // After steady gameplay settles post-intro, lift the 1.25x intro DPR cap if frame pacing is fast.
+  if (introDprCapped) {
+    introDprCapped = false;
+    if (governor.ema < 1 / 52) {
+      governor.cooldown = governor.wait = 2.0;
+      applyLevel(governor.level);
+      return;
+    }
+  }
+
   let next = governor.level;
   if (governor.ema > 1 / 42 && next < GOVERN_LEVELS.length - 1) next++;
   else if (governor.ema < 1 / 56 && next > 0) next--;
   if (next === governor.level) return;
-  governor.wait = next > governor.level ? 1.0 : 3.5;
+  governor.cooldown = governor.wait = next > governor.level ? 1.0 : 3.5;
   applyLevel(next);
 }
 
@@ -619,8 +653,36 @@ const _hudExtra = { dayNight, dayState: envState, evolution, combat, discovery, 
 
 // ----------------------------------------------------------------------------- Main Animation Loop
 let frames = 0;
+let gameAudioPrewarmed = false;
 const timer = new THREE.Timer();
 let t = 0;
+
+function completeIntroHandoff() {
+  if (introHandedOff) return;
+  introHandedOff = true;
+  gameAudio.enabled = true;
+  if (!gameAudio.on) {
+    const sharedCtx = intro?.audio?.getSharedContext?.();
+    if (sharedCtx) {
+      gameAudio.attachContext(sharedCtx, intro.audio);
+    } else {
+      intro?.audio?.releaseAmbience?.(1.2);
+    }
+  }
+  dewWorld.group.visible = true;
+  ecosystem.setVisible(true);
+  if (combat.group) combat.group.visible = true;
+  discoveryHost.style.display = '';
+  hud.show(true, 0.8);
+  dayNight.update(0);
+  syncModalPause();
+  // Reset governor after intro so any transition work never causes an immediate post-handoff tier drop.
+  governor.ema = 1 / 60;
+  governor.cooldown = 2.0;
+  governor.wait = 2.0;
+  perf.frameMs = 16.7;
+  perf.fps = 60;
+}
 
 function frame(now) {
   timer.update(now);
@@ -630,26 +692,12 @@ function frame(now) {
   if (++frames >= maxFrames) renderer.setAnimationLoop(null);
   window.__frames = frames;
 
-  // Seamless hand-off once the lazy-loaded Intro completes.
+  // Seamless hand-off if the Intro finished between frames (e.g., via input or external call).
   if (intro && !intro.active && !introHandedOff) {
-    introHandedOff = true;
-    gameAudio.enabled = true;
-    const sharedCtx = intro.audio?.getSharedContext?.();
-    if (sharedCtx) {
-      gameAudio.attachContext(sharedCtx, intro.audio);
-    } else {
-      intro.audio?.releaseAmbience?.(1.2);
-    }
-    dewWorld.group.visible = true;
-    ecosystem.setVisible(true);
-    if (combat.group) combat.group.visible = true;
-    discoveryHost.style.display = '';
-    hud.show(true, 0.8);
-    dayNight.update(0);
-    syncModalPause();
+    completeIntroHandoff();
   }
 
-  const opening = Boolean(intro?.active);
+  let opening = Boolean(intro?.active);
   const dt = opening ? real * intro.timeScale : modalOpen ? 0 : real * (player.inspect ? 0.25 : 1);
   t += dt;
   clock.uTime.value = t;
@@ -657,6 +705,25 @@ function frame(now) {
 
   if (opening) {
     intro.update(real);
+    if (!intro.active && !introHandedOff) {
+      completeIntroHandoff();
+      opening = false;
+    }
+  }
+
+  if (opening) {
+    // Pre-warm GameAudio's procedural noise & Brownian water buffers on an idle tick during the
+    // final MicroIntro glide (~2 s before handoff) so Frame 1 of gameplay stays stall-free.
+    if (!gameAudioPrewarmed && intro.state === 'micro' && intro.micro?.glideAt != null && intro.audio?.on) {
+      gameAudioPrewarmed = true;
+      const warmAudio = () => {
+        if (gameAudio.on) return;
+        const sharedCtx = intro?.audio?.getSharedContext?.();
+        if (sharedCtx) gameAudio.attachContext(sharedCtx, intro.audio);
+      };
+      if (typeof requestIdleCallback === 'function') requestIdleCallback(warmAudio, { timeout: 200 });
+      else setTimeout(warmAudio, 16);
+    }
     if (!intro.inGarden) {
       neighbours.update(dt);
       water.update(camera, intro.focus ?? camera.position.distanceTo(hero.group.position));
@@ -717,10 +784,10 @@ function frame(now) {
 
   renderer.info.reset();
   composer.render();
-  discovery.afterRender();
+  if (!opening) discovery.afterRender();
   perf.calls = renderer.info.render.calls;
   perf.triangles = renderer.info.render.triangles;
-  labels.render(scene, camera);
+  if (!opening || !intro.inGarden) labels.render(scene, camera);
 }
 
 // Expose complete live API for console inspection, screenshots, and automated verification.
