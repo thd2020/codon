@@ -391,253 +391,574 @@ function escapeXml(str) {
     .replace(/"/g, '&quot;');
 }
 
-// Bespoke microscopy SVG artwork for every specimen, dew structure, and phenomenon.
-// Renders darkfield silhouettes for Undiscovered (0) and Sighted (1), and luminous sea-glass
-// scientific microscopy plates for Scanned (2) and Sequenced (3) — also serves as a clean
-// fallback whenever WebGL preserveDrawingBuffer is unavailable or running headless.
+function parseHexRgb(hex, fallback = [76, 224, 192]) {
+  if (typeof hex !== 'string') return fallback;
+  const s = hex.trim().replace(/^#/, '');
+  if (s.length === 3) {
+    return [
+      parseInt(s[0] + s[0], 16) || fallback[0],
+      parseInt(s[1] + s[1], 16) || fallback[1],
+      parseInt(s[2] + s[2], 16) || fallback[2],
+    ];
+  }
+  if (s.length >= 6) {
+    const r = parseInt(s.slice(0, 2), 16);
+    const g = parseInt(s.slice(2, 4), 16);
+    const b = parseInt(s.slice(4, 6), 16);
+    if (Number.isFinite(r) && Number.isFinite(g) && Number.isFinite(b)) return [r, g, b];
+  }
+  return fallback;
+}
+
+function rgbToHex([r, g, b]) {
+  const c = (v) => clamp(Math.round(v), 0, 255).toString(16).padStart(2, '0');
+  return `#${c(r)}${c(g)}${c(b)}`;
+}
+
+function mixHex(hexA, hexB, t) {
+  const a = parseHexRgb(hexA);
+  const b = parseHexRgb(hexB);
+  return rgbToHex([
+    a[0] + (b[0] - a[0]) * t,
+    a[1] + (b[1] - a[1]) * t,
+    a[2] + (b[2] - a[2]) * t,
+  ]);
+}
+
+function plateScaleLabel(entry) {
+  const sz = entry?.sizeUm;
+  if (typeof sz === 'number' && Number.isFinite(sz)) {
+    if (sz < 1.0) return '0.5 µm';
+    if (sz < 1.6) return '1 µm';
+    return '2 µm';
+  }
+  if (typeof sz === 'string' && sz.trim()) {
+    const m = sz.match(/(\d+(?:\.\d+)?)/);
+    if (m) {
+      const n = parseFloat(m[1]);
+      if (n >= 20) return '20 µm';
+      if (n >= 10) return '10 µm';
+      if (n >= 4) return '5 µm';
+      if (n >= 1) return '2 µm';
+      return '0.5 µm';
+    }
+  }
+  return entry?.category === 'dew' ? '10 µm' : '2 µm';
+}
+
+function buildPlateBokeh(h, discovered, sighted, glowHex, accentHex) {
+  const b1x = 18 + (h % 34);
+  const b1y = 16 + ((h >>> 5) % 26);
+  const b1r = 9 + ((h >>> 10) % 10);
+  const b2x = 114 + ((h >>> 13) % 32);
+  const b2y = 66 + ((h >>> 18) % 28);
+  const b2r = 12 + ((h >>> 22) % 12);
+  const b3x = 112 + ((h >>> 7) % 36);
+  const b3y = 16 + ((h >>> 15) % 24);
+  const b3r = 5 + ((h >>> 25) % 7);
+  const b4x = 22 + ((h >>> 11) % 28);
+  const b4y = 74 + ((h >>> 20) % 22);
+  const b4r = 6 + ((h >>> 3) % 8);
+  const op = discovered ? 0.14 : sighted ? 0.09 : 0.06;
+  const ringOp = discovered ? 0.18 : sighted ? 0.11 : 0.07;
+
+  return `<g pointer-events="none">
+    <circle cx="${b1x}" cy="${b1y}" r="${b1r}" fill="${glowHex}" opacity="${(op * 0.65).toFixed(3)}"/>
+    <circle cx="${b1x}" cy="${b1y}" r="${b1r}" fill="none" stroke="${glowHex}" stroke-width="0.8" opacity="${ringOp.toFixed(3)}"/>
+    <circle cx="${b2x}" cy="${b2y}" r="${b2r}" fill="${accentHex}" opacity="${(op * 0.55).toFixed(3)}"/>
+    <circle cx="${b2x}" cy="${b2y}" r="${b2r}" fill="none" stroke="${accentHex}" stroke-width="0.7" opacity="${(ringOp * 0.85).toFixed(3)}"/>
+    <circle cx="${b3x}" cy="${b3y}" r="${b3r}" fill="none" stroke="#9be8f2" stroke-width="0.7" opacity="${(ringOp * 0.9).toFixed(3)}"/>
+    <circle cx="${b4x}" cy="${b4y}" r="${b4r}" fill="#8ad8ec" opacity="${(op * 0.45).toFixed(3)}"/>
+    <circle cx="${(b1x + 28) % 150}" cy="${(b4y + 12) % 98}" r="1.1" fill="#d4f6ff" opacity="${discovered ? '0.45' : '0.18'}"/>
+    <circle cx="${(b2x - 19 + 160) % 150}" cy="${(b3y + 14) % 98}" r="0.9" fill="#d4f6ff" opacity="${discovered ? '0.38' : '0.14'}"/>
+  </g>`;
+}
+
+// Bespoke dark-field / phase-contrast photomicrography SVG artwork for every specimen,
+// dew structure, and phenomenon.
+// Stage 0 = ghostly unfocused silhouette + [AUG ···]
+// Stage 1 = crisp rim-lit dark-field silhouette + viewfinder brackets
+// Stage 2 = full luminous dark-field microscopy plate + bottom-right µm scale tick
+// Stage 3 = full luminous plate + iridescent sequenced diffraction halo
 export function generateSpecimenPlateSvg(entry, stage = 2) {
   const id = entry?.id || 'unknown';
   const category = entry?.category || 'organism';
-  const primary = toCssColor(entry?.iconColor ?? entry?.tintHex, '#2a9d84');
-  const accent = toCssColor(entry?.accentColor ?? entry?.accentHex ?? entry?.glowHex, '#5e3a8c');
+  const rawPrimary = toCssColor(entry?.iconColor ?? entry?.tintHex, '#4ce0c0');
+  const rawAccent = toCssColor(entry?.accentColor ?? entry?.accentHex ?? entry?.glowHex, '#84d8f2');
   const discovered = stage >= DISCOVERY_STAGES.SCANNED;
+  const sequenced = stage >= DISCOVERY_STAGES.SEQUENCED;
   const sighted = stage === DISCOVERY_STAGES.SIGHTED;
+  const locked = stage <= DISCOVERY_STAGES.UNDISCOVERED;
 
-  const bgA = discovered ? '#eef7f5' : sighted ? '#e7e4f1' : '#dfdbe9';
-  const bgB = discovered ? '#cfe9e6' : sighted ? '#d4d0e6' : '#ccc7dc';
-  const fillMain = discovered ? primary : sighted ? '#655783' : '#4a3f63';
-  const fillAccent = discovered ? accent : sighted ? '#8c7cb2' : '#5f527c';
-  const fillOpacity = discovered ? '0.88' : sighted ? '0.58' : '0.38';
+  const h = hashString(id);
   const uid = `p_${hashString(`${id}_${stage}`).toString(36)}`;
+
+  // Optical dark-field condenser palette (#081520 -> #112737)
+  const bgCenter = discovered ? '#112737' : sighted ? '#0d2030' : '#0a1824';
+  const bgEdge = discovered ? '#081520' : '#060f18';
+  const luminousMain = mixHex(rawPrimary, '#e6fffb', 0.14);
+  const luminousAccent = mixHex(rawAccent, '#f4fbff', 0.18);
+
+  const fillMain = discovered ? luminousMain : sighted ? '#1b384c' : '#243a4d';
+  const fillCore = discovered ? mixHex(luminousMain, '#091b28', 0.56) : sighted ? '#0f2332' : '#182b3b';
+  const fillAccent = discovered ? luminousAccent : sighted ? '#4c8ca4' : '#415b70';
+  const rim = discovered
+    ? mixHex(luminousMain, '#ffffff', 0.48)
+    : sighted
+      ? mixHex(luminousMain, '#7ce8f5', 0.62)
+      : '#5b7891';
+  const spec = discovered ? '#effcff' : sighted ? '#a8e8f2' : '#738fa8';
+  const bodyOp = discovered ? '0.84' : sighted ? '0.68' : '0.32';
+  const orgOp = discovered ? '0.88' : sighted ? '0.26' : '0.10';
+  const rimW = discovered ? '1.65' : sighted ? '1.8' : '1.15';
+  const rimOp = discovered ? '0.92' : sighted ? '0.88' : '0.36';
+  const glowOp = discovered ? '0.22' : sighted ? '0.12' : '0.07';
+
+  // Reusable gradient fills for Fresnel glass bodies
+  const bodyGrad = `url(#${uid}_body)`;
+  const haloGrad = `url(#${uid}_halo)`;
 
   let art = '';
   switch (id) {
     case 'ecoli_rod':
+      art = `
+        <g opacity="${discovered ? '0.88' : sighted ? '0.65' : '0.32'}">
+          <path d="M44 54 C30 44, 20 62, 7 51 M45 60 C31 66, 19 52, 6 61 M45 48 C32 34, 20 46, 10 38" fill="none" stroke="${rim}" stroke-width="${discovered ? '1.7' : '1.4'}" stroke-linecap="round" opacity="${discovered ? '0.72' : '0.45'}"/>
+        </g>
+        <rect x="43" y="33" width="79" height="46" rx="23" fill="${luminousMain}" opacity="${glowOp}"/>
+        <rect x="45" y="35" width="75" height="42" rx="21" fill="${bodyGrad}" fill-opacity="${bodyOp}" stroke="${rim}" stroke-width="${rimW}" stroke-opacity="${rimOp}"/>
+        <rect x="50" y="40" width="65" height="32" rx="16" fill="none" stroke="${fillAccent}" stroke-width="1" stroke-dasharray="3 2.5" opacity="${discovered ? '0.52' : '0.18'}"/>
+        <path d="M56 43 A18 14 0 0 1 108 43" fill="none" stroke="${spec}" stroke-width="1.8" stroke-linecap="round" opacity="${discovered ? '0.55' : '0.18'}"/>
+        <g opacity="${orgOp}">
+          <path d="M60 56 C66 44, 74 68, 82 54 C90 42, 97 66, 105 55 C108 51, 111 54, 111 57" fill="none" stroke="${fillAccent}" stroke-width="3.2" stroke-linecap="round" opacity="0.88"/>
+          <path d="M60 56 C66 44, 74 68, 82 54 C90 42, 97 66, 105 55" fill="none" stroke="${spec}" stroke-width="1" stroke-linecap="round" opacity="0.72"/>
+          <circle cx="57" cy="49" r="2.2" fill="${spec}" opacity="0.75"/>
+          <circle cx="66" cy="64" r="1.8" fill="${rim}" opacity="0.8"/>
+          <circle cx="94" cy="46" r="1.9" fill="${spec}" opacity="0.72"/>
+          <circle cx="107" cy="63" r="2.2" fill="${rim}" opacity="0.82"/>
+          <circle cx="84" cy="65" r="1.4" fill="${spec}" opacity="0.68"/>
+        </g>`;
+      break;
     case 'hero_sister':
       art = `
-        <path d="M36 58 Q18 46 8 56 M38 64 Q20 68 6 62 M38 52 Q22 36 10 42" fill="none" stroke="${fillAccent}" stroke-width="2.1" stroke-linecap="round" opacity="0.65"/>
-        <rect x="44" y="34" width="76" height="44" rx="22" fill="${fillMain}" fill-opacity="${fillOpacity}"/>
-        <rect x="50" y="40" width="64" height="32" rx="16" fill="#ffffff" fill-opacity="${discovered ? '0.32' : '0.08'}"/>
-        <path d="M62 56 C68 45, 78 67, 86 54 C94 42, 102 64, 108 55" fill="none" stroke="${fillAccent}" stroke-width="3.2" stroke-linecap="round" opacity="${discovered ? '0.85' : '0.35'}"/>
-        <circle cx="56" cy="49" r="2.6" fill="${fillAccent}" opacity="0.7"/>
-        <circle cx="106" cy="62" r="2.6" fill="${fillAccent}" opacity="0.7"/>`;
+        <path d="M43 56 C27 42, 18 68, 6 54 M44 62 C29 72, 16 56, 8 66 M44 50 C28 32, 18 44, 9 36" fill="none" stroke="${rim}" stroke-width="1.8" stroke-linecap="round" opacity="${discovered ? '0.78' : '0.42'}"/>
+        <ellipse cx="83" cy="56" rx="44" ry="26" fill="${haloGrad}" opacity="${discovered ? '0.42' : '0.16'}"/>
+        <rect x="44" y="35" width="76" height="42" rx="21" fill="${bodyGrad}" fill-opacity="${bodyOp}" stroke="${rim}" stroke-width="${rimW}" stroke-opacity="${rimOp}"/>
+        <rect x="48" y="39" width="68" height="34" rx="17" fill="none" stroke="${spec}" stroke-width="0.9" opacity="${discovered ? '0.42' : '0.15'}"/>
+        <g opacity="${orgOp}">
+          <ellipse cx="70" cy="56" rx="11" ry="8" fill="none" stroke="${fillAccent}" stroke-width="2.4" opacity="0.86"/>
+          <ellipse cx="95" cy="56" rx="11" ry="8" fill="none" stroke="${spec}" stroke-width="2" opacity="0.78"/>
+          <circle cx="70" cy="56" r="2.6" fill="#ffe89c" opacity="0.9"/>
+          <circle cx="95" cy="56" r="2.6" fill="#ffe89c" opacity="0.9"/>
+          <circle cx="57" cy="49" r="1.8" fill="${spec}" opacity="0.8"/>
+          <circle cx="108" cy="62" r="1.8" fill="${spec}" opacity="0.8"/>
+        </g>`;
       break;
     case 'coccus_cluster':
       art = `
-        <circle cx="66" cy="50" r="19" fill="${fillMain}" fill-opacity="${fillOpacity}"/>
-        <circle cx="94" cy="48" r="18" fill="${fillMain}" fill-opacity="${fillOpacity}"/>
-        <circle cx="78" cy="70" r="17" fill="${fillMain}" fill-opacity="${fillOpacity}"/>
-        <circle cx="101" cy="69" r="14" fill="${fillAccent}" fill-opacity="${discovered ? '0.72' : '0.32'}"/>
-        <circle cx="61" cy="44" r="5" fill="#fff" opacity="${discovered ? '0.45' : '0.12'}"/>
-        <circle cx="89" cy="42" r="4.5" fill="#fff" opacity="${discovered ? '0.45' : '0.12'}"/>
-        <circle cx="74" cy="65" r="4" fill="#fff" opacity="${discovered ? '0.4' : '0.1'}"/>`;
+        <circle cx="82" cy="56" r="42" fill="${haloGrad}" opacity="${discovered ? '0.32' : '0.14'}"/>
+        <g>
+          <circle cx="64" cy="47" r="19" fill="${bodyGrad}" fill-opacity="${bodyOp}" stroke="${rim}" stroke-width="${rimW}" stroke-opacity="${rimOp}"/>
+          <circle cx="95" cy="46" r="18" fill="${bodyGrad}" fill-opacity="${bodyOp}" stroke="${rim}" stroke-width="${rimW}" stroke-opacity="${rimOp}"/>
+          <circle cx="76" cy="70" r="17.5" fill="${bodyGrad}" fill-opacity="${bodyOp}" stroke="${rim}" stroke-width="${rimW}" stroke-opacity="${rimOp}"/>
+          <circle cx="102" cy="69" r="14.5" fill="${bodyGrad}" fill-opacity="${discovered ? '0.78' : bodyOp}" stroke="${rim}" stroke-width="${rimW}" stroke-opacity="${rimOp}"/>
+        </g>
+        <g opacity="${orgOp}">
+          <line x1="64" y1="30" x2="64" y2="64" stroke="${fillAccent}" stroke-width="1.2" stroke-dasharray="2.5 2" opacity="0.58"/>
+          <line x1="80" y1="46" x2="110" y2="46" stroke="${fillAccent}" stroke-width="1.2" stroke-dasharray="2.5 2" opacity="0.58"/>
+          <circle cx="64" cy="47" r="7.5" fill="${fillAccent}" fill-opacity="0.34" stroke="${spec}" stroke-width="0.9" opacity="0.65"/>
+          <circle cx="95" cy="46" r="6.8" fill="${fillAccent}" fill-opacity="0.34" stroke="${spec}" stroke-width="0.9" opacity="0.65"/>
+          <circle cx="76" cy="70" r="6.5" fill="${fillAccent}" fill-opacity="0.34" stroke="${spec}" stroke-width="0.9" opacity="0.65"/>
+          <path d="M54 39 A11 11 0 0 1 67 34" fill="none" stroke="${spec}" stroke-width="2.1" stroke-linecap="round" opacity="0.72"/>
+          <path d="M86 38 A10 10 0 0 1 98 34" fill="none" stroke="${spec}" stroke-width="2" stroke-linecap="round" opacity="0.7"/>
+          <path d="M67 63 A10 10 0 0 1 78 58" fill="none" stroke="${spec}" stroke-width="1.8" stroke-linecap="round" opacity="0.68"/>
+          <circle cx="102" cy="69" r="4" fill="${spec}" opacity="0.52"/>
+        </g>`;
       break;
     case 'methylobacterium':
       art = `
         <g transform="rotate(-14 80 56)">
-          <rect x="34" y="43" width="90" height="26" rx="13" fill="${fillMain}" fill-opacity="${fillOpacity}"/>
-          <rect x="40" y="48" width="78" height="16" rx="8" fill="#fff" fill-opacity="${discovered ? '0.28' : '0.07'}"/>
-          <circle cx="58" cy="56" r="4.5" fill="${fillAccent}" opacity="0.8"/>
-          <circle cx="82" cy="56" r="5.5" fill="${fillAccent}" opacity="0.75"/>
-          <circle cx="103" cy="56" r="4" fill="${fillAccent}" opacity="0.8"/>
+          <path d="M32 56 Q18 47 8 57" fill="none" stroke="${rim}" stroke-width="1.5" stroke-linecap="round" opacity="${discovered ? '0.68' : '0.35'}"/>
+          <rect x="33" y="42" width="94" height="28" rx="14" fill="${luminousMain}" opacity="${glowOp}"/>
+          <rect x="35" y="44" width="90" height="24" rx="12" fill="${bodyGrad}" fill-opacity="${bodyOp}" stroke="${rim}" stroke-width="${rimW}" stroke-opacity="${rimOp}"/>
+          <path d="M46 48 H114" fill="none" stroke="${spec}" stroke-width="1.5" stroke-linecap="round" opacity="${discovered ? '0.52' : '0.16'}"/>
+          <g opacity="${orgOp}">
+            <circle cx="56" cy="56" r="5.2" fill="${spec}" fill-opacity="0.38" stroke="${rim}" stroke-width="1.2"/>
+            <circle cx="80" cy="56" r="6.2" fill="${spec}" fill-opacity="0.44" stroke="${rim}" stroke-width="1.3"/>
+            <circle cx="104" cy="56" r="4.8" fill="${spec}" fill-opacity="0.38" stroke="${rim}" stroke-width="1.2"/>
+            <circle cx="55" cy="54.5" r="1.6" fill="#ffffff" opacity="0.85"/>
+            <circle cx="78.5" cy="54.2" r="2" fill="#ffffff" opacity="0.88"/>
+            <circle cx="103" cy="54.5" r="1.4" fill="#ffffff" opacity="0.85"/>
+          </g>
         </g>
-        <circle cx="128" cy="34" r="3" fill="${fillMain}" opacity="0.45"/>
-        <circle cx="136" cy="46" r="2" fill="${fillAccent}" opacity="0.5"/>
-        <circle cx="28" cy="74" r="2.5" fill="${fillMain}" opacity="0.4"/>`;
+        <g opacity="${discovered ? '0.72' : '0.22'}">
+          <circle cx="129" cy="31" r="2.4" fill="${rim}"/>
+          <circle cx="137" cy="45" r="1.6" fill="${spec}"/>
+          <circle cx="28" cy="76" r="2.2" fill="${fillAccent}"/>
+        </g>`;
       break;
     case 'spirillum':
       art = `
-        <path d="M16 58 Q26 42 36 52 M16 64 Q24 72 34 62 M126 52 Q138 42 146 50 M126 60 Q138 70 148 60" fill="none" stroke="${fillAccent}" stroke-width="2" stroke-linecap="round" opacity="0.65"/>
-        <path d="M34 58 C46 28, 62 28, 72 56 C82 84, 98 84, 110 54 C116 40, 122 44, 126 56" fill="none" stroke="${fillMain}" stroke-width="11" stroke-linecap="round" opacity="${fillOpacity}"/>
-        <path d="M34 58 C46 28, 62 28, 72 56 C82 84, 98 84, 110 54 C116 40, 122 44, 126 56" fill="none" stroke="#fff" stroke-width="3.5" stroke-linecap="round" opacity="${discovered ? '0.4' : '0.1'}"/>`;
+        <g opacity="${discovered ? '0.82' : '0.45'}">
+          <path d="M12 53 Q23 41 33 54 M10 61 Q22 71 33 59 M15 46 Q25 38 34 51" fill="none" stroke="${rim}" stroke-width="1.5" stroke-linecap="round"/>
+          <path d="M127 54 Q138 41 149 51 M127 59 Q138 71 150 61 M126 51 Q136 37 146 44" fill="none" stroke="${rim}" stroke-width="1.5" stroke-linecap="round"/>
+        </g>
+        <path d="M32 57 C44 24, 62 24, 73 56 C84 88, 102 88, 113 54 C118 41, 123 46, 127 56" fill="none" stroke="${luminousMain}" stroke-width="17" stroke-linecap="round" opacity="${glowOp}"/>
+        <path d="M32 57 C44 24, 62 24, 73 56 C84 88, 102 88, 113 54 C118 41, 123 46, 127 56" fill="none" stroke="${rim}" stroke-width="12.5" stroke-linecap="round" opacity="${rimOp}"/>
+        <path d="M32 57 C44 24, 62 24, 73 56 C84 88, 102 88, 113 54 C118 41, 123 46, 127 56" fill="none" stroke="${fillCore}" stroke-width="8.5" stroke-linecap="round" opacity="${discovered ? '0.82' : '0.78'}"/>
+        <path d="M32 57 C44 24, 62 24, 73 56 C84 88, 102 88, 113 54 C118 41, 123 46, 127 56" fill="none" stroke="${spec}" stroke-width="2.2" stroke-linecap="round" stroke-dasharray="10 6" opacity="${discovered ? '0.76' : '0.2'}"/>
+        <g opacity="${orgOp}">
+          <circle cx="52" cy="34" r="2.2" fill="${spec}"/>
+          <circle cx="73" cy="56" r="2.4" fill="${fillAccent}"/>
+          <circle cx="94" cy="78" r="2.2" fill="${spec}"/>
+          <circle cx="115" cy="50" r="2" fill="${spec}"/>
+        </g>`;
       break;
     case 'cyanobacterium':
       art = `
-        <g transform="rotate(-10 80 56)">
-          <rect x="26" y="42" width="24" height="28" rx="12" fill="${fillMain}" fill-opacity="${fillOpacity}"/>
-          <rect x="52" y="42" width="24" height="28" rx="12" fill="${fillMain}" fill-opacity="${fillOpacity}"/>
-          <rect x="78" y="42" width="24" height="28" rx="12" fill="${fillMain}" fill-opacity="${fillOpacity}"/>
-          <rect x="104" y="42" width="24" height="28" rx="12" fill="${fillMain}" fill-opacity="${fillOpacity}"/>
-          <ellipse cx="38" cy="56" rx="6" ry="9" fill="none" stroke="${fillAccent}" stroke-width="2.2" opacity="0.75"/>
-          <ellipse cx="64" cy="56" rx="6" ry="9" fill="none" stroke="${fillAccent}" stroke-width="2.2" opacity="0.75"/>
-          <ellipse cx="90" cy="56" rx="6" ry="9" fill="none" stroke="${fillAccent}" stroke-width="2.2" opacity="0.75"/>
-          <ellipse cx="116" cy="56" rx="6" ry="9" fill="none" stroke="${fillAccent}" stroke-width="2.2" opacity="0.75"/>
+        <g transform="rotate(-10 80 58)">
+          <rect x="21" y="40" width="114" height="32" rx="16" fill="${luminousMain}" opacity="${glowOp}"/>
+          <rect x="24" y="42" width="25" height="28" rx="12" fill="${bodyGrad}" fill-opacity="${bodyOp}" stroke="${rim}" stroke-width="${rimW}" stroke-opacity="${rimOp}"/>
+          <rect x="51" y="42" width="25" height="28" rx="12" fill="${bodyGrad}" fill-opacity="${bodyOp}" stroke="${rim}" stroke-width="${rimW}" stroke-opacity="${rimOp}"/>
+          <rect x="78" y="42" width="25" height="28" rx="12" fill="${bodyGrad}" fill-opacity="${bodyOp}" stroke="${rim}" stroke-width="${rimW}" stroke-opacity="${rimOp}"/>
+          <rect x="105" y="42" width="25" height="28" rx="12" fill="${bodyGrad}" fill-opacity="${bodyOp}" stroke="${rim}" stroke-width="${rimW}" stroke-opacity="${rimOp}"/>
+          <g opacity="${orgOp}">
+            <ellipse cx="36.5" cy="56" rx="7.5" ry="9.5" fill="none" stroke="${fillAccent}" stroke-width="1.8"/>
+            <ellipse cx="36.5" cy="56" rx="4.2" ry="6" fill="none" stroke="${spec}" stroke-width="1.1" opacity="0.8"/>
+            <ellipse cx="63.5" cy="56" rx="7.5" ry="9.5" fill="none" stroke="${fillAccent}" stroke-width="1.8"/>
+            <ellipse cx="63.5" cy="56" rx="4.2" ry="6" fill="none" stroke="${spec}" stroke-width="1.1" opacity="0.8"/>
+            <ellipse cx="90.5" cy="56" rx="7.5" ry="9.5" fill="none" stroke="${fillAccent}" stroke-width="1.8"/>
+            <ellipse cx="90.5" cy="56" rx="4.2" ry="6" fill="none" stroke="${spec}" stroke-width="1.1" opacity="0.8"/>
+            <ellipse cx="117.5" cy="56" rx="7.5" ry="9.5" fill="none" stroke="${fillAccent}" stroke-width="1.8"/>
+            <ellipse cx="117.5" cy="56" rx="4.2" ry="6" fill="none" stroke="${spec}" stroke-width="1.1" opacity="0.8"/>
+            <polygon points="36.5,53 39,55 38,58.5 35,58.5 34,55" fill="#d8fff0" opacity="0.85"/>
+            <polygon points="63.5,53 66,55 65,58.5 62,58.5 61,55" fill="#d8fff0" opacity="0.85"/>
+            <polygon points="90.5,53 93,55 92,58.5 89,58.5 88,55" fill="#d8fff0" opacity="0.85"/>
+            <polygon points="117.5,53 120,55 119,58.5 116,58.5 115,55" fill="#d8fff0" opacity="0.85"/>
+          </g>
         </g>
-        <circle cx="54" cy="24" r="3.5" fill="#fff" opacity="${discovered ? '0.75' : '0.2'}"/>
-        <circle cx="96" cy="22" r="4.5" fill="#fff" opacity="${discovered ? '0.7' : '0.18'}"/>
-        <circle cx="116" cy="28" r="2.5" fill="#fff" opacity="${discovered ? '0.65' : '0.18'}"/>`;
+        <g opacity="${discovered ? '0.88' : '0.25'}">
+          <circle cx="52" cy="24" r="3.8" fill="none" stroke="#a6f4ff" stroke-width="1.3"/>
+          <path d="M50 22.5 A2.2 2.2 0 0 1 53.5 21.8" fill="none" stroke="#ffffff" stroke-width="1.1"/>
+          <circle cx="96" cy="20" r="4.8" fill="none" stroke="#a6f4ff" stroke-width="1.4"/>
+          <path d="M93.5 18 A3 3 0 0 1 98 17" fill="none" stroke="#ffffff" stroke-width="1.2"/>
+          <circle cx="118" cy="27" r="2.6" fill="none" stroke="#a6f4ff" stroke-width="1.1"/>
+        </g>`;
       break;
     case 'bdellovibrio':
       art = `
-        <path d="M22 68 Q38 82 54 66" fill="none" stroke="${fillAccent}" stroke-width="3" stroke-linecap="round" opacity="0.75"/>
-        <path d="M54 66 C66 36, 98 28, 122 44 C104 48, 86 58, 72 78 C62 84, 50 76, 54 66 Z" fill="${fillMain}" fill-opacity="${fillOpacity}"/>
-        <circle cx="112" cy="43" r="4" fill="#fff" opacity="${discovered ? '0.65' : '0.15'}"/>
-        <path d="M126 38 L138 33 M128 46 L140 46" stroke="${fillAccent}" stroke-width="2" stroke-linecap="round" opacity="0.55"/>`;
+        <path d="M16 74 C28 86, 40 80, 52 67" fill="none" stroke="${rim}" stroke-width="3.2" stroke-linecap="round" opacity="${discovered ? '0.82' : '0.45'}"/>
+        <path d="M16 74 C28 86, 40 80, 52 67" fill="none" stroke="${spec}" stroke-width="1" stroke-linecap="round" opacity="${discovered ? '0.68' : '0.2'}"/>
+        <path d="M51 67 C63 32, 99 24, 125 43 C106 47, 87 58, 72 79 C61 86, 47 77, 51 67 Z" fill="${luminousMain}" opacity="${glowOp}"/>
+        <path d="M53 66 C65 34, 98 27, 123 43 C105 47, 87 58, 73 78 C62 84, 49 76, 53 66 Z" fill="${bodyGrad}" fill-opacity="${bodyOp}" stroke="${rim}" stroke-width="${rimW}" stroke-opacity="${rimOp}"/>
+        <g opacity="${orgOp}">
+          <path d="M62 66 C72 48, 92 40, 111 43" fill="none" stroke="${spec}" stroke-width="1.6" stroke-linecap="round" opacity="0.72"/>
+          <ellipse cx="83" cy="54" rx="11" ry="5" transform="rotate(-24 83 54)" fill="${fillAccent}" fill-opacity="0.58" stroke="${spec}" stroke-width="0.9"/>
+          <circle cx="114" cy="43" r="4.2" fill="#ffe1a8" opacity="0.9"/>
+          <circle cx="114" cy="43" r="1.8" fill="#ffffff"/>
+          <path d="M128 36 L142 30 M130 44 L145 44 M128 52 L140 57" stroke="${rim}" stroke-width="1.5" stroke-linecap="round" opacity="0.72"/>
+        </g>`;
       break;
     case 'tetrahymena':
       art = `
-        <ellipse cx="82" cy="56" rx="44" ry="29" fill="${fillMain}" fill-opacity="${discovered ? '0.68' : '0.35'}"/>
-        <ellipse cx="82" cy="56" rx="34" ry="20" fill="#fff" fill-opacity="${discovered ? '0.26' : '0.07'}"/>
-        <path d="M36 56 L28 56 M40 42 L32 37 M52 31 L46 24 M70 25 L68 17 M90 25 L93 17 M108 31 L114 24 M120 42 L128 37 M126 56 L134 56 M120 70 L128 75 M108 81 L114 88 M90 87 L93 95 M70 87 L68 95 M52 81 L46 88 M40 70 L32 75" stroke="${fillAccent}" stroke-width="2" stroke-linecap="round" opacity="0.72"/>
-        <circle cx="72" cy="52" r="8" fill="${fillAccent}" opacity="${discovered ? '0.72' : '0.3'}"/>
-        <circle cx="96" cy="61" r="6" fill="${fillMain}" opacity="0.7"/>
-        <path d="M112 48 Q124 54 114 63" fill="none" stroke="${fillAccent}" stroke-width="3" stroke-linecap="round"/>`;
+        <ellipse cx="82" cy="56" rx="48" ry="33" fill="${haloGrad}" opacity="${discovered ? '0.36' : '0.14'}"/>
+        <path d="M34 56 L24 56 M38 41 L29 35 M50 30 L43 21 M68 24 L65 14 M88 24 L91 14 M107 29 L114 21 M120 40 L129 35 M128 56 L138 56 M120 72 L129 77 M107 83 L114 91 M88 88 L91 98 M68 88 L65 98 M50 82 L43 91 M38 71 L29 77 M42 49 L33 47 M42 63 L33 65 M123 48 L132 45 M123 64 L132 67" stroke="${rim}" stroke-width="1.45" stroke-linecap="round" opacity="${discovered ? '0.78' : '0.45'}"/>
+        <path d="M38 56 C38 36, 62 25, 86 27 C112 29, 128 42, 127 56 C128 70, 112 83, 86 85 C62 87, 38 76, 38 56 Z" fill="${bodyGrad}" fill-opacity="${discovered ? '0.72' : bodyOp}" stroke="${rim}" stroke-width="${rimW}" stroke-opacity="${rimOp}"/>
+        <path d="M46 56 C46 42, 66 34, 86 35 C106 36, 118 45, 118 56 C118 67, 106 76, 86 77 C66 78, 46 70, 46 56 Z" fill="none" stroke="${spec}" stroke-width="0.9" stroke-dasharray="4 3" opacity="${discovered ? '0.42' : '0.14'}"/>
+        <g opacity="${orgOp}">
+          <path d="M62 49 C64 41, 76 41, 79 49 C82 57, 74 63, 66 60 C60 58, 60 53, 62 49 Z" fill="${fillAccent}" fill-opacity="0.72" stroke="${spec}" stroke-width="1.1"/>
+          <circle cx="83" cy="48" r="2.6" fill="${spec}" opacity="0.88"/>
+          <circle cx="96" cy="64" r="6.2" fill="${luminousMain}" fill-opacity="0.45" stroke="${rim}" stroke-width="1.2"/>
+          <circle cx="54" cy="61" r="4.6" fill="none" stroke="${spec}" stroke-width="1.1" stroke-dasharray="2 1.8"/>
+          <path d="M110 46 C121 51, 121 61, 108 66 C114 60, 114 52, 110 46 Z" fill="#9be9f5" fill-opacity="0.52" stroke="${spec}" stroke-width="1.5" stroke-linejoin="round"/>
+        </g>`;
       break;
     case 'amoeba':
       art = `
-        <path d="M52 36 C64 20, 88 26, 98 34 C118 28, 134 46, 122 60 C130 76, 108 92, 90 82 C74 96, 48 88, 48 72 C28 70, 28 44, 52 36 Z" fill="${fillMain}" fill-opacity="${discovered ? '0.72' : '0.36'}"/>
-        <path d="M58 44 C68 34, 86 38, 94 44 C108 40, 116 52, 108 62 C112 72, 98 78, 86 72 C74 80, 58 76, 58 66 C46 64, 46 48, 58 44 Z" fill="#fff" fill-opacity="${discovered ? '0.24' : '0.07'}"/>
-        <circle cx="80" cy="56" r="10" fill="${fillAccent}" opacity="${discovered ? '0.72' : '0.28'}"/>
-        <circle cx="62" cy="64" r="4.5" fill="#fff" opacity="${discovered ? '0.55' : '0.12'}"/>
-        <circle cx="100" cy="50" r="4" fill="#fff" opacity="${discovered ? '0.5' : '0.12'}"/>`;
+        <path d="M51 35 C63 18, 88 24, 98 33 C120 26, 136 46, 123 61 C131 78, 108 94, 89 83 C73 98, 46 89, 46 72 C26 70, 26 43, 51 35 Z" fill="${luminousMain}" opacity="${glowOp}"/>
+        <path d="M52 36 C64 20, 88 26, 98 34 C118 28, 134 46, 122 60 C130 76, 108 92, 90 82 C74 96, 48 88, 48 72 C28 70, 28 44, 52 36 Z" fill="${bodyGrad}" fill-opacity="${discovered ? '0.68' : bodyOp}" stroke="${rim}" stroke-width="${rimW}" stroke-opacity="${rimOp}"/>
+        <path d="M60 44 C69 34, 85 38, 93 44 C106 40, 114 51, 107 61 C111 71, 97 77, 86 71 C75 79, 59 75, 59 65 C48 63, 48 48, 60 44 Z" fill="${fillCore}" fill-opacity="${discovered ? '0.52' : '0.28'}" stroke="${fillAccent}" stroke-width="1.1" stroke-opacity="${discovered ? '0.65' : '0.2'}"/>
+        <g opacity="${orgOp}">
+          <circle cx="80" cy="56" r="9.5" fill="${fillAccent}" fill-opacity="0.55" stroke="${spec}" stroke-width="1.4"/>
+          <circle cx="80" cy="56" r="4" fill="${spec}" opacity="0.82"/>
+          <circle cx="62" cy="64" r="5" fill="none" stroke="${spec}" stroke-width="1.3"/>
+          <circle cx="101" cy="49" r="4.2" fill="${rim}" fill-opacity="0.45" stroke="${spec}" stroke-width="1"/>
+          <circle cx="94" cy="70" r="2.2" fill="${spec}" opacity="0.72"/>
+          <circle cx="66" cy="46" r="1.9" fill="${spec}" opacity="0.65"/>
+        </g>`;
       break;
     case 'vibrio_lux':
       art = `
-        ${discovered ? `<circle cx="80" cy="56" r="40" fill="${fillMain}" opacity="0.18"/>` : ''}
-        <path d="M44 48 Q58 34 74 42" fill="none" stroke="${fillMain}" stroke-width="9" stroke-linecap="round" opacity="${fillOpacity}"/>
-        <path d="M74 68 Q90 54 106 62" fill="none" stroke="${fillMain}" stroke-width="9" stroke-linecap="round" opacity="${fillOpacity}"/>
-        <path d="M88 40 Q104 30 118 40" fill="none" stroke="${fillAccent}" stroke-width="8" stroke-linecap="round" opacity="${fillOpacity}"/>
-        <circle cx="58" cy="70" r="3" fill="${fillAccent}" opacity="0.7"/>
-        <circle cx="122" cy="58" r="2.5" fill="${fillMain}" opacity="0.75"/>
-        <circle cx="40" cy="34" r="2.5" fill="${fillAccent}" opacity="0.65"/>`;
+        <circle cx="80" cy="56" r="44" fill="${haloGrad}" opacity="${discovered ? '0.55' : '0.18'}"/>
+        <g>
+          <path d="M40 48 Q56 32 74 42" fill="none" stroke="${rim}" stroke-width="10.5" stroke-linecap="round" opacity="${rimOp}"/>
+          <path d="M40 48 Q56 32 74 42" fill="none" stroke="${fillCore}" stroke-width="6.5" stroke-linecap="round" opacity="${discovered ? '0.78' : '0.7'}"/>
+          <path d="M72 68 Q89 52 108 62" fill="none" stroke="${rim}" stroke-width="10.5" stroke-linecap="round" opacity="${rimOp}"/>
+          <path d="M72 68 Q89 52 108 62" fill="none" stroke="${fillCore}" stroke-width="6.5" stroke-linecap="round" opacity="${discovered ? '0.78' : '0.7'}"/>
+          <path d="M88 39 Q104 28 119 39" fill="none" stroke="${fillAccent}" stroke-width="9" stroke-linecap="round" opacity="${rimOp}"/>
+          <path d="M88 39 Q104 28 119 39" fill="none" stroke="${fillCore}" stroke-width="5.2" stroke-linecap="round" opacity="${discovered ? '0.76' : '0.7'}"/>
+        </g>
+        <g opacity="${orgOp}">
+          <path d="M42 47 Q56 34 72 41" fill="none" stroke="#c8ffff" stroke-width="2" stroke-linecap="round"/>
+          <path d="M74 67 Q89 54 106 61" fill="none" stroke="#c8ffff" stroke-width="2" stroke-linecap="round"/>
+          <path d="M90 38 Q104 30 117 38" fill="none" stroke="#e4ffff" stroke-width="1.8" stroke-linecap="round"/>
+          <path d="M36 51 Q28 57 22 53 M68 71 Q60 77 54 74 M84 41 Q76 44 72 40" fill="none" stroke="${rim}" stroke-width="1.2" stroke-linecap="round" opacity="0.65"/>
+          <circle cx="56" cy="70" r="2.6" fill="#7ff8ff"/>
+          <circle cx="123" cy="57" r="2.2" fill="#c8ffff"/>
+          <circle cx="38" cy="32" r="2" fill="#7ff8ff"/>
+          <circle cx="114" cy="24" r="1.5" fill="#ffffff"/>
+        </g>`;
       break;
     case 'lytic_phage':
       art = `
-        <polygon points="80,18 100,30 100,52 80,64 60,52 60,30" fill="${fillMain}" fill-opacity="${fillOpacity}"/>
-        <polygon points="80,24 94,32 94,50 80,58 66,50 66,32" fill="#fff" fill-opacity="${discovered ? '0.24' : '0.07'}"/>
-        <rect x="76" y="64" width="8" height="22" rx="2" fill="${fillAccent}" opacity="0.88"/>
-        <path d="M72 86 L88 86 M76 86 L54 96 L46 102 M78 86 L62 100 M84 86 L106 96 L114 102 M82 86 L98 100" fill="none" stroke="${fillAccent}" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>`;
+        <circle cx="80" cy="41" r="30" fill="${haloGrad}" opacity="${discovered ? '0.42' : '0.15'}"/>
+        <polygon points="80,15 102,28 102,52 80,65 58,52 58,28" fill="${bodyGrad}" fill-opacity="${bodyOp}" stroke="${rim}" stroke-width="${rimW}" stroke-linejoin="round" stroke-opacity="${rimOp}"/>
+        <g opacity="${orgOp}">
+          <polygon points="80,22 95,31 95,49 80,58 65,49 65,31" fill="none" stroke="${spec}" stroke-width="1" opacity="0.72"/>
+          <line x1="80" y1="15" x2="80" y2="65" stroke="${spec}" stroke-width="0.9" opacity="0.45"/>
+          <line x1="58" y1="28" x2="102" y2="52" stroke="${spec}" stroke-width="0.8" opacity="0.38"/>
+          <line x1="102" y1="28" x2="58" y2="52" stroke="${spec}" stroke-width="0.8" opacity="0.38"/>
+          <path d="M72 34 C76 28, 86 30, 87 38 C88 45, 74 44, 73 50 C73 54, 83 55, 87 50" fill="none" stroke="#70ffea" stroke-width="2" stroke-linecap="round" opacity="0.88"/>
+        </g>
+        <rect x="74" y="64" width="12" height="4" rx="1.5" fill="${rim}" opacity="${rimOp}"/>
+        <rect x="76" y="68" width="8" height="19" rx="2" fill="${bodyGrad}" stroke="${rim}" stroke-width="1.3" stroke-opacity="${rimOp}"/>
+        <path d="M76 72 H84 M76 76 H84 M76 80 H84 M76 84 H84" stroke="${spec}" stroke-width="1" opacity="${discovered ? '0.68' : '0.2'}"/>
+        <path d="M71 87 H89 M76 87 L56 94 L46 102 M78 87 L62 99 L57 104 M84 87 L104 94 L114 102 M82 87 L98 99 L103 104" fill="none" stroke="${rim}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" opacity="${rimOp}"/>`;
       break;
     case 'spirogyra_algae':
       art = `
-        <path d="M22 98 C44 74, 58 34, 80 54 C102 74, 118 36, 138 16" fill="none" stroke="${fillMain}" stroke-width="18" stroke-linecap="round" opacity="${discovered ? '0.52' : '0.32'}"/>
-        <path d="M22 98 C34 80, 50 76, 62 56 C74 36, 88 68, 102 52 C116 36, 128 32, 138 16" fill="none" stroke="${fillAccent}" stroke-width="4.5" stroke-linecap="round" opacity="${discovered ? '0.9' : '0.4'}"/>
-        <circle cx="64" cy="34" r="3" fill="#fff" opacity="${discovered ? '0.75' : '0.2'}"/>
-        <circle cx="110" cy="70" r="3.5" fill="#fff" opacity="${discovered ? '0.7' : '0.2'}"/>`;
+        <path d="M18 100 C40 76, 56 32, 80 54 C104 76, 120 34, 142 12" fill="none" stroke="${luminousMain}" stroke-width="25" stroke-linecap="round" opacity="${glowOp}"/>
+        <path d="M18 100 C40 76, 56 32, 80 54 C104 76, 120 34, 142 12" fill="none" stroke="${rim}" stroke-width="19" stroke-linecap="round" opacity="${discovered ? '0.78' : rimOp}"/>
+        <path d="M18 100 C40 76, 56 32, 80 54 C104 76, 120 34, 142 12" fill="none" stroke="${fillCore}" stroke-width="15" stroke-linecap="round" opacity="0.85"/>
+        <g opacity="${orgOp}">
+          <path d="M22 96 C34 78, 50 72, 62 52 C74 34, 88 68, 102 52 C116 36, 128 28, 138 16" fill="none" stroke="${fillAccent}" stroke-width="4.2" stroke-linecap="round"/>
+          <path d="M26 98 C39 82, 54 64, 67 48 C81 36, 94 70, 108 50 C120 32, 130 24, 141 13" fill="none" stroke="${spec}" stroke-width="1.4" stroke-linecap="round" opacity="0.72"/>
+          <line x1="48" y1="53" x2="61" y2="67" stroke="${spec}" stroke-width="1.2" opacity="0.65"/>
+          <line x1="94" y1="45" x2="107" y2="59" stroke="${spec}" stroke-width="1.2" opacity="0.65"/>
+          <circle cx="59" cy="30" r="3.4" fill="none" stroke="#b6f8ff" stroke-width="1.3"/>
+          <circle cx="112" cy="72" r="4" fill="none" stroke="#b6f8ff" stroke-width="1.3"/>
+          <circle cx="101" cy="79" r="2.1" fill="#d8fbff" opacity="0.7"/>
+        </g>`;
       break;
     case 'leaf_trichome':
       art = `
-        <polygon points="56,108 74,10 86,10 104,108" fill="${fillMain}" fill-opacity="${discovered ? '0.58' : '0.35'}"/>
-        <line x1="76" y1="14" x2="66" y2="106" stroke="#fff" stroke-width="2.2" opacity="${discovered ? '0.75' : '0.2'}"/>
-        <line x1="80" y1="12" x2="80" y2="106" stroke="${fillAccent}" stroke-width="1.8" opacity="0.5"/>
-        <line x1="84" y1="14" x2="94" y2="106" stroke="#fff" stroke-width="1.8" opacity="${discovered ? '0.55' : '0.15'}"/>`;
+        <polygon points="50,108 72,8 88,8 110,108" fill="${luminousMain}" opacity="${glowOp}"/>
+        <polygon points="55,108 74,10 86,10 105,108" fill="${bodyGrad}" fill-opacity="${discovered ? '0.68' : bodyOp}" stroke="${rim}" stroke-width="${rimW}" stroke-linejoin="round" stroke-opacity="${rimOp}"/>
+        <g opacity="${orgOp}">
+          <line x1="75" y1="12" x2="64" y2="106" stroke="${spec}" stroke-width="2" opacity="0.82"/>
+          <line x1="80" y1="11" x2="80" y2="106" stroke="${fillAccent}" stroke-width="1.6" opacity="0.68"/>
+          <line x1="85" y1="12" x2="96" y2="106" stroke="${spec}" stroke-width="1.5" opacity="0.62"/>
+          <path d="M68 38 Q80 34 92 38 M63 66 Q80 61 97 66 M59 92 Q80 87 101 92" fill="none" stroke="${spec}" stroke-width="1" opacity="0.34"/>
+        </g>`;
       break;
     case 'pennate_diatom':
       art = `
         <g transform="rotate(-12 80 56)">
-          <path d="M20 56 Q80 22 140 56 Q80 90 20 56 Z" fill="${fillMain}" fill-opacity="${discovered ? '0.64' : '0.35'}"/>
-          <path d="M32 56 Q80 32 128 56 Q80 80 32 56 Z" fill="#fff" fill-opacity="${discovered ? '0.36' : '0.08'}"/>
-          <line x1="30" y1="56" x2="130" y2="56" stroke="${fillAccent}" stroke-width="2" opacity="0.8"/>
-          <path d="M52 46 V66 M64 42 V70 M76 40 V72 M88 40 V72 M100 42 V70 M112 46 V66" stroke="${fillAccent}" stroke-width="1.3" opacity="0.45"/>
-          <ellipse cx="64" cy="56" rx="10" ry="5" fill="${fillAccent}" opacity="${discovered ? '0.65' : '0.22'}"/>
-          <ellipse cx="96" cy="56" rx="10" ry="5" fill="${fillAccent}" opacity="${discovered ? '0.65' : '0.22'}"/>
+          <path d="M16 56 Q80 18 144 56 Q80 94 16 56 Z" fill="${luminousMain}" opacity="${glowOp}"/>
+          <path d="M20 56 Q80 22 140 56 Q80 90 20 56 Z" fill="${bodyGrad}" fill-opacity="${discovered ? '0.66' : bodyOp}" stroke="${rim}" stroke-width="${rimW}" stroke-opacity="${rimOp}"/>
+          <path d="M30 56 Q80 30 130 56 Q80 82 30 56 Z" fill="none" stroke="${spec}" stroke-width="1.1" opacity="${discovered ? '0.68' : '0.2'}"/>
+          <g opacity="${orgOp}">
+            <line x1="28" y1="56" x2="132" y2="56" stroke="${spec}" stroke-width="1.6"/>
+            <circle cx="80" cy="56" r="3.4" fill="${fillCore}" stroke="${spec}" stroke-width="1.3"/>
+            <path d="M44 48 V64 M54 44 V68 M64 41 V71 M72 40 V72 M88 40 V72 M96 41 V71 M106 44 V68 M116 48 V64" stroke="${fillAccent}" stroke-width="1.25" opacity="0.68"/>
+            <ellipse cx="62" cy="56" rx="11" ry="5.5" fill="${luminousMain}" fill-opacity="0.72" stroke="${spec}" stroke-width="0.9"/>
+            <ellipse cx="98" cy="56" rx="11" ry="5.5" fill="${luminousMain}" fill-opacity="0.72" stroke="${spec}" stroke-width="0.9"/>
+          </g>
         </g>`;
       break;
     case 'pollen_grain':
       art = `
-        <circle cx="80" cy="56" r="32" fill="${fillMain}" fill-opacity="${fillOpacity}"/>
-        <circle cx="80" cy="56" r="24" fill="none" stroke="${fillAccent}" stroke-width="2.5" stroke-dasharray="6 5" opacity="0.72"/>
-        <circle cx="68" cy="46" r="7" fill="none" stroke="#fff" stroke-width="2" opacity="${discovered ? '0.6' : '0.18'}"/>
-        <circle cx="90" cy="50" r="8" fill="none" stroke="#fff" stroke-width="2" opacity="${discovered ? '0.55' : '0.16'}"/>
-        <circle cx="78" cy="68" r="7" fill="none" stroke="#fff" stroke-width="2" opacity="${discovered ? '0.55' : '0.16'}"/>
-        <circle cx="80" cy="56" r="37" fill="none" stroke="${fillMain}" stroke-width="2" stroke-dasharray="3 7" opacity="0.6"/>`;
+        <circle cx="80" cy="56" r="38" fill="${haloGrad}" opacity="${discovered ? '0.45' : '0.15'}"/>
+        <circle cx="80" cy="56" r="35.5" fill="none" stroke="${rim}" stroke-width="2.4" stroke-dasharray="2 5.2" stroke-linecap="round" opacity="${rimOp}"/>
+        <circle cx="80" cy="56" r="31.5" fill="${bodyGrad}" fill-opacity="${bodyOp}" stroke="${rim}" stroke-width="${rimW}" stroke-opacity="${rimOp}"/>
+        <circle cx="80" cy="56" r="24.5" fill="none" stroke="${fillAccent}" stroke-width="1.6" stroke-dasharray="5 4" opacity="${discovered ? '0.78' : '0.28'}"/>
+        <g opacity="${orgOp}">
+          <circle cx="68" cy="46" r="7" fill="none" stroke="${spec}" stroke-width="1.6"/>
+          <circle cx="91" cy="49" r="7.8" fill="none" stroke="${spec}" stroke-width="1.6"/>
+          <circle cx="78" cy="68" r="7" fill="none" stroke="${spec}" stroke-width="1.6"/>
+          <circle cx="68" cy="46" r="2.2" fill="${fillAccent}" opacity="0.8"/>
+          <circle cx="91" cy="49" r="2.5" fill="${fillAccent}" opacity="0.8"/>
+          <circle cx="78" cy="68" r="2.2" fill="${fillAccent}" opacity="0.8"/>
+          <circle cx="122" cy="36" r="2" fill="${spec}" opacity="0.7"/>
+          <circle cx="38" cy="76" r="1.8" fill="${rim}" opacity="0.65"/>
+        </g>`;
       break;
     case 'leaf_fragment':
       art = `
-        <path d="M22 86 Q40 24 136 28 Q126 90 22 86 Z" fill="${fillMain}" fill-opacity="${discovered ? '0.66' : '0.35'}"/>
-        <ellipse cx="80" cy="58" rx="22" ry="13" fill="${fillAccent}" fill-opacity="${discovered ? '0.65' : '0.3'}"/>
-        <ellipse cx="80" cy="58" rx="11" ry="4.5" fill="${bgA}" opacity="0.9"/>
-        <path d="M40 72 L56 46 M106 42 L120 72" stroke="#fff" stroke-width="1.6" opacity="0.35"/>`;
+        <path d="M20 86 Q39 22 138 26 Q128 92 20 86 Z" fill="${bodyGrad}" fill-opacity="${discovered ? '0.68' : bodyOp}" stroke="${rim}" stroke-width="${rimW}" stroke-opacity="${rimOp}"/>
+        <g opacity="${orgOp}">
+          <path d="M36 74 L56 44 M54 80 L76 30 M98 28 L114 78 M112 34 L124 62" stroke="${spec}" stroke-width="1" opacity="0.34"/>
+          <ellipse cx="80" cy="58" rx="23" ry="14" fill="${fillAccent}" fill-opacity="0.52" stroke="${rim}" stroke-width="1.6"/>
+          <path d="M62 58 Q80 46 98 58 Q80 70 62 58 Z" fill="${bgEdge}" stroke="${spec}" stroke-width="1.3"/>
+          <circle cx="71" cy="53" r="1.8" fill="${spec}" opacity="0.8"/>
+          <circle cx="89" cy="63" r="1.8" fill="${spec}" opacity="0.8"/>
+        </g>`;
       break;
     case 'cellulose_fibre':
       art = `
-        <path d="M12 84 C44 64, 72 48, 108 38 C126 33, 140 26, 150 22" fill="none" stroke="${fillMain}" stroke-width="14" stroke-linecap="round" opacity="${discovered ? '0.62' : '0.34'}"/>
-        <path d="M16 82 C48 62, 76 46, 112 36 C128 32, 140 26, 148 23" fill="none" stroke="#fff" stroke-width="3.2" stroke-linecap="round" opacity="${discovered ? '0.65' : '0.18'}"/>
-        <path d="M22 86 C54 66, 82 52, 116 42" fill="none" stroke="${fillAccent}" stroke-width="1.8" stroke-dasharray="8 6" opacity="0.5"/>`;
+        <path d="M10 86 C42 64, 72 48, 108 38 C126 33, 140 26, 152 20" fill="none" stroke="${luminousMain}" stroke-width="20" stroke-linecap="round" opacity="${glowOp}"/>
+        <path d="M12 85 C44 64, 72 48, 108 38 C126 33, 140 26, 150 22" fill="none" stroke="${rim}" stroke-width="14.5" stroke-linecap="round" opacity="${discovered ? '0.72' : rimOp}"/>
+        <path d="M12 85 C44 64, 72 48, 108 38 C126 33, 140 26, 150 22" fill="none" stroke="${fillCore}" stroke-width="10.5" stroke-linecap="round" opacity="0.82"/>
+        <g opacity="${orgOp}">
+          <path d="M16 83 C48 62, 76 46, 112 36 C128 32, 140 26, 148 23" fill="none" stroke="${spec}" stroke-width="2.4" stroke-linecap="round" opacity="0.85"/>
+          <path d="M22 87 C54 67, 82 52, 116 42" fill="none" stroke="${fillAccent}" stroke-width="1.5" stroke-dasharray="7 5" opacity="0.72"/>
+          <path d="M46 58 L54 67 M78 42 L86 52 M110 32 L117 42" stroke="${spec}" stroke-width="1.1" opacity="0.52"/>
+        </g>`;
       break;
     case 'mineral_crystal':
       art = `
-        <polygon points="80,14 116,44 102,94 56,94 44,44" fill="${fillMain}" fill-opacity="${discovered ? '0.64' : '0.34'}"/>
-        <polygon points="80,14 116,44 80,58 44,44" fill="#fff" fill-opacity="${discovered ? '0.45' : '0.12'}"/>
-        <polygon points="80,58 116,44 102,94" fill="${fillAccent}" fill-opacity="${discovered ? '0.42' : '0.18'}"/>
-        <line x1="80" y1="14" x2="80" y2="94" stroke="#fff" stroke-width="1.4" opacity="0.55"/>`;
+        <polygon points="80,12 118,44 103,96 55,96 42,44" fill="${haloGrad}" opacity="${discovered ? '0.35' : '0.14'}"/>
+        <polygon points="80,14 116,44 102,94 56,94 44,44" fill="${bodyGrad}" fill-opacity="${discovered ? '0.62' : bodyOp}" stroke="${rim}" stroke-width="${rimW}" stroke-linejoin="round" stroke-opacity="${rimOp}"/>
+        <g opacity="${orgOp}">
+          <polygon points="80,14 116,44 80,58 44,44" fill="${spec}" fill-opacity="0.28"/>
+          <polygon points="80,58 116,44 102,94" fill="${fillAccent}" fill-opacity="0.32"/>
+          <line x1="80" y1="14" x2="80" y2="94" stroke="${spec}" stroke-width="1.4" opacity="0.82"/>
+          <line x1="44" y1="44" x2="80" y2="58" stroke="${spec}" stroke-width="1.2" opacity="0.7"/>
+          <line x1="116" y1="44" x2="80" y2="58" stroke="${spec}" stroke-width="1.2" opacity="0.7"/>
+          <path d="M80 6 V22 M72 14 H88" stroke="#ffffff" stroke-width="1.4" stroke-linecap="round" opacity="0.85"/>
+        </g>`;
       break;
     case 'air_bubble':
       art = `
-        <circle cx="80" cy="56" r="34" fill="${fillMain}" fill-opacity="${discovered ? '0.28' : '0.22'}" stroke="${fillAccent}" stroke-width="3.2" stroke-opacity="${discovered ? '0.75' : '0.4'}"/>
-        <path d="M58 40 A26 26 0 0 1 88 31" fill="none" stroke="#fff" stroke-width="4.5" stroke-linecap="round" opacity="${discovered ? '0.88' : '0.28'}"/>
-        <circle cx="96" cy="70" r="5" fill="#fff" opacity="${discovered ? '0.55' : '0.16'}"/>`;
+        <circle cx="80" cy="56" r="39" fill="none" stroke="${rim}" stroke-width="0.9" stroke-dasharray="3 4" opacity="${discovered ? '0.45' : '0.18'}"/>
+        <circle cx="80" cy="56" r="33" fill="${bgEdge}" fill-opacity="0.72" stroke="${rim}" stroke-width="4.2" stroke-opacity="${rimOp}"/>
+        <circle cx="80" cy="56" r="29" fill="none" stroke="${spec}" stroke-width="1.2" opacity="${discovered ? '0.88' : '0.36'}"/>
+        <g opacity="${orgOp}">
+          <path d="M56 41 A26 26 0 0 1 91 31" fill="none" stroke="#ffffff" stroke-width="3.8" stroke-linecap="round" opacity="0.92"/>
+          <path d="M98 73 A24 24 0 0 1 70 79" fill="none" stroke="${rim}" stroke-width="1.8" stroke-linecap="round" opacity="0.65"/>
+          <circle cx="98" cy="67" r="3.4" fill="#ffffff" opacity="0.68"/>
+          <circle cx="38" cy="36" r="2" fill="#9cf2ff" opacity="0.72"/>
+          <circle cx="122" cy="76" r="1.8" fill="#9cf2ff" opacity="0.68"/>
+        </g>`;
       break;
     case 'organic_detritus':
       art = `
-        <path d="M36 62 C32 42, 58 28, 78 36 C96 28, 126 40, 120 62 C116 82, 86 88, 66 80 C48 86, 38 74, 36 62 Z" fill="${fillMain}" fill-opacity="${discovered ? '0.62' : '0.34'}"/>
-        <circle cx="58" cy="54" r="6" fill="${fillAccent}" opacity="0.55"/>
-        <circle cx="88" cy="60" r="8" fill="${fillAccent}" opacity="0.45"/>
-        <circle cx="106" cy="44" r="3.5" fill="#fff" opacity="0.5"/>`;
+        <path d="M35 62 C31 41, 58 27, 78 35 C97 27, 127 40, 121 63 C117 83, 86 89, 65 81 C47 87, 37 74, 35 62 Z" fill="${bodyGrad}" fill-opacity="${discovered ? '0.58' : bodyOp}" stroke="${rim}" stroke-width="1.4" stroke-dasharray="6 3" stroke-opacity="${rimOp}"/>
+        <g opacity="${orgOp}">
+          <path d="M44 58 C56 46, 72 68, 86 52 C98 40, 108 62, 114 55" fill="none" stroke="${fillAccent}" stroke-width="2" stroke-linecap="round" opacity="0.72"/>
+          <circle cx="58" cy="54" r="6" fill="${fillAccent}" fill-opacity="0.52" stroke="${spec}" stroke-width="0.9"/>
+          <circle cx="88" cy="61" r="7.5" fill="${fillAccent}" fill-opacity="0.44" stroke="${spec}" stroke-width="0.9"/>
+          <circle cx="105" cy="45" r="3.2" fill="${spec}" opacity="0.78"/>
+          <circle cx="48" cy="69" r="2.2" fill="${rim}" opacity="0.72"/>
+          <circle cx="76" cy="43" r="2" fill="#96f2de" opacity="0.76"/>
+        </g>`;
       break;
     case 'solar_uv_focus':
       art = `
-        <path d="M36 12 L78 72 L124 12" fill="${fillMain}" fill-opacity="${discovered ? '0.32' : '0.16'}"/>
-        <line x1="50" y1="10" x2="78" y2="72" stroke="${fillMain}" stroke-width="2" opacity="0.7"/>
-        <line x1="110" y1="10" x2="78" y2="72" stroke="${fillMain}" stroke-width="2" opacity="0.7"/>
-        <circle cx="78" cy="74" r="16" fill="${fillAccent}" fill-opacity="${discovered ? '0.55' : '0.28'}"/>
-        <circle cx="78" cy="74" r="7" fill="#fff" opacity="${discovered ? '0.9' : '0.25'}"/>
-        <path d="M24 94 Q80 82 136 94" fill="none" stroke="${fillAccent}" stroke-width="2.2" opacity="0.45"/>`;
+        <path d="M18 16 Q80 4 142 16" fill="none" stroke="${rim}" stroke-width="1.8" opacity="${discovered ? '0.72' : '0.35'}"/>
+        <path d="M32 14 L79 75 L128 14 Z" fill="${haloGrad}" opacity="${discovered ? '0.55' : '0.2'}"/>
+        <line x1="48" y1="12" x2="79" y2="75" stroke="${luminousMain}" stroke-width="1.6" opacity="${discovered ? '0.82' : '0.35'}"/>
+        <line x1="112" y1="12" x2="79" y2="75" stroke="${luminousMain}" stroke-width="1.6" opacity="${discovered ? '0.82' : '0.35'}"/>
+        <circle cx="79" cy="74" r="19" fill="${fillAccent}" fill-opacity="${discovered ? '0.45' : '0.22'}" stroke="${rim}" stroke-width="1.4" stroke-opacity="${rimOp}"/>
+        <circle cx="79" cy="74" r="10.5" fill="${luminousMain}" fill-opacity="${discovered ? '0.78' : '0.26'}"/>
+        <circle cx="79" cy="74" r="4.8" fill="#ffffff" opacity="${discovered ? '0.96' : '0.3'}"/>
+        <path d="M24 95 Q80 82 136 95" fill="none" stroke="${fillAccent}" stroke-width="1.8" stroke-dasharray="4 3" opacity="${discovered ? '0.68' : '0.28'}"/>`;
       break;
     case 'nocturnal_anoxia':
       art = `
-        <path d="M12 28 Q80 18 148 28 L148 50 L12 50 Z" fill="${fillMain}" fill-opacity="${discovered ? '0.28' : '0.15'}"/>
-        <ellipse cx="80" cy="76" rx="46" ry="22" fill="${fillAccent}" fill-opacity="${discovered ? '0.45' : '0.26'}"/>
-        <circle cx="54" cy="28" r="3.5" fill="#fff" opacity="${discovered ? '0.85' : '0.25'}"/>
-        <circle cx="84" cy="24" r="4" fill="#fff" opacity="${discovered ? '0.85' : '0.25'}"/>
-        <circle cx="112" cy="29" r="3" fill="#fff" opacity="${discovered ? '0.8' : '0.25'}"/>
-        <path d="M54 76 Q80 64 106 76 Q80 88 54 76 Z" fill="none" stroke="#fff" stroke-width="1.6" stroke-dasharray="4 4" opacity="0.5"/>`;
+        <path d="M12 27 Q80 17 148 27 L148 48 L12 48 Z" fill="${luminousMain}" fill-opacity="${discovered ? '0.26' : '0.12'}"/>
+        <path d="M12 27 Q80 17 148 27" fill="none" stroke="${rim}" stroke-width="1.8" opacity="${rimOp}"/>
+        <ellipse cx="80" cy="75" rx="48" ry="23" fill="${fillAccent}" fill-opacity="${discovered ? '0.38' : '0.2'}" stroke="${fillAccent}" stroke-width="1.5" stroke-opacity="${rimOp}"/>
+        <ellipse cx="80" cy="75" rx="30" ry="13" fill="none" stroke="${spec}" stroke-width="1.2" stroke-dasharray="4 3.5" opacity="${discovered ? '0.62' : '0.22'}"/>
+        <g opacity="${discovered ? '0.9' : '0.3'}">
+          <circle cx="52" cy="28" r="3.6" fill="none" stroke="#a6f4ff" stroke-width="1.3"/>
+          <circle cx="82" cy="23" r="4.4" fill="none" stroke="#a6f4ff" stroke-width="1.4"/>
+          <circle cx="112" cy="28" r="3.2" fill="none" stroke="#a6f4ff" stroke-width="1.3"/>
+        </g>`;
       break;
     case 'endocytic_seal':
       art = `
-        <path d="M26 56 C26 24, 62 18, 86 30 C74 40, 74 72, 86 82 C62 94, 26 88, 26 56 Z" fill="${fillMain}" fill-opacity="${fillOpacity}"/>
-        <circle cx="100" cy="56" r="17" fill="${fillAccent}" fill-opacity="${discovered ? '0.84' : '0.4'}"/>
-        <circle cx="95" cy="50" r="4.5" fill="#fff" opacity="${discovered ? '0.6' : '0.16'}"/>
-        <path d="M84 34 Q96 42 96 56 Q96 70 84 78" fill="none" stroke="#fff" stroke-width="2" stroke-dasharray="4 3" opacity="0.65"/>`;
+        <path d="M25 56 C25 22, 63 16, 88 30 C74 41, 74 71, 88 82 C63 96, 25 90, 25 56 Z" fill="${bodyGrad}" fill-opacity="${bodyOp}" stroke="${rim}" stroke-width="${rimW}" stroke-opacity="${rimOp}"/>
+        <circle cx="102" cy="56" r="17" fill="${fillAccent}" fill-opacity="${discovered ? '0.65' : '0.28'}" stroke="${spec}" stroke-width="1.6" stroke-opacity="${rimOp}"/>
+        <path d="M92 48 A11 11 0 0 1 105 43" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" opacity="${discovered ? '0.78' : '0.22'}"/>
+        <path d="M85 32 Q97 41 97 56 Q97 71 85 80" fill="none" stroke="${spec}" stroke-width="1.8" stroke-dasharray="3.5 3" opacity="${discovered ? '0.82' : '0.34'}"/>`;
       break;
     case 'quorum_bioluminescence':
       art = `
-        <circle cx="80" cy="56" r="42" fill="none" stroke="${fillMain}" stroke-width="1.8" stroke-dasharray="5 5" opacity="${discovered ? '0.65' : '0.28'}"/>
-        <circle cx="80" cy="56" r="26" fill="${fillMain}" fill-opacity="${discovered ? '0.28' : '0.14'}"/>
-        <rect x="52" y="42" width="22" height="9" rx="4.5" transform="rotate(-18 63 46)" fill="${fillMain}" opacity="${fillOpacity}"/>
-        <rect x="86" y="44" width="22" height="9" rx="4.5" transform="rotate(20 97 48)" fill="${fillAccent}" opacity="${fillOpacity}"/>
-        <rect x="68" y="64" width="24" height="9" rx="4.5" transform="rotate(-6 80 68)" fill="${fillMain}" opacity="${fillOpacity}"/>`;
+        <circle cx="80" cy="56" r="42" fill="none" stroke="${rim}" stroke-width="1.3" stroke-dasharray="4 4" opacity="${discovered ? '0.68' : '0.26'}"/>
+        <circle cx="80" cy="56" r="29" fill="${haloGrad}" opacity="${discovered ? '0.58' : '0.18'}"/>
+        <circle cx="80" cy="56" r="27" fill="none" stroke="${fillAccent}" stroke-width="1.1" opacity="${discovered ? '0.56' : '0.22'}"/>
+        <rect x="49" y="40" width="24" height="9.5" rx="4.75" transform="rotate(-18 61 45)" fill="${bodyGrad}" stroke="${rim}" stroke-width="1.4" opacity="${rimOp}"/>
+        <rect x="86" y="42" width="24" height="9.5" rx="4.75" transform="rotate(20 98 47)" fill="${bodyGrad}" stroke="${spec}" stroke-width="1.4" opacity="${rimOp}"/>
+        <rect x="67" y="64" width="26" height="9.5" rx="4.75" transform="rotate(-6 80 68)" fill="${bodyGrad}" stroke="${rim}" stroke-width="1.4" opacity="${rimOp}"/>
+        <g opacity="${discovered ? '0.88' : '0.24'}">
+          <circle cx="44" cy="30" r="2" fill="#88ffff"/>
+          <circle cx="118" cy="34" r="1.8" fill="#88ffff"/>
+          <circle cx="112" cy="80" r="2.2" fill="#c8ffff"/>
+          <circle cx="48" cy="78" r="1.6" fill="#88ffff"/>
+        </g>`;
       break;
     default:
       art = category === 'dew'
-        ? `<polygon points="80,20 118,56 80,92 42,56" fill="${fillMain}" fill-opacity="${fillOpacity}"/><circle cx="80" cy="56" r="12" fill="${fillAccent}" opacity="0.6"/>`
-        : `<ellipse cx="80" cy="56" rx="34" ry="22" fill="${fillMain}" fill-opacity="${fillOpacity}"/><circle cx="80" cy="56" r="9" fill="${fillAccent}" opacity="0.7"/>`;
+        ? `<polygon points="80,18 118,56 80,94 42,56" fill="${bodyGrad}" fill-opacity="${bodyOp}" stroke="${rim}" stroke-width="${rimW}" stroke-opacity="${rimOp}"/><circle cx="80" cy="56" r="11" fill="${fillAccent}" fill-opacity="${orgOp}" stroke="${spec}" stroke-width="1.2"/>`
+        : `<ellipse cx="80" cy="56" rx="35" ry="22" fill="${bodyGrad}" fill-opacity="${bodyOp}" stroke="${rim}" stroke-width="${rimW}" stroke-opacity="${rimOp}"/><circle cx="80" cy="56" r="9" fill="${fillAccent}" fill-opacity="${orgOp}" stroke="${spec}" stroke-width="1.2"/>`;
       break;
   }
 
-  const reticleOverlay = !discovered
-    ? `<g opacity="${sighted ? '0.52' : '0.32'}" stroke="#5e3a8c" stroke-width="1.4" fill="none">
-         <path d="M18 28 V16 H30 M130 16 H142 V28 M18 84 V96 H30 M130 96 H142 V84"/>
-         ${sighted ? '<circle cx="80" cy="56" r="38" stroke-dasharray="4 4"/>' : ''}
+  // Stage 3: iridescent thin-film sequenced diffraction halo + prism corner pip
+  const sequencedHalo = sequenced
+    ? `<g pointer-events="none">
+         <ellipse cx="80" cy="56" rx="68" ry="46" fill="none" stroke="url(#${uid}_seq)" stroke-width="1.75" stroke-dasharray="18 7 5 7" opacity="0.82"/>
+         <ellipse cx="80" cy="56" rx="62" ry="41" fill="none" stroke="url(#${uid}_seq)" stroke-width="0.75" opacity="0.45"/>
+         <path d="M144 12 L146 16 L150 18 L146 20 L144 24 L142 20 L138 18 L142 16 Z" fill="url(#${uid}_seq)" opacity="0.95"/>
        </g>`
     : '';
 
-  const cipherText = !discovered
-    ? `<text x="80" y="102" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="9.5" font-weight="700" fill="#4f4366" opacity="0.88">${escapeXml(formatCodonRibbon(id, stage))}</text>`
+  // Optical framing reticles: strong on Stage 0/1, hairline precision marks on Stage 2/3
+  const reticleOverlay = !discovered
+    ? `<g opacity="${sighted ? '0.78' : '0.42'}" stroke="${sighted ? '#5ce4d4' : '#7ea2be'}" stroke-width="1.35" fill="none" stroke-linecap="round">
+         <path d="M14 24 V12 H26 M134 12 H146 V24 M14 88 V100 H26 M134 100 H146 V88"/>
+         ${sighted ? '<circle cx="80" cy="56" r="39" stroke-dasharray="3.5 4.5" opacity="0.72"/>' : '<circle cx="80" cy="56" r="34" stroke-dasharray="2 6" opacity="0.45"/>'}
+       </g>`
+    : `<g opacity="0.26" stroke="#8adce4" stroke-width="1" fill="none">
+         <path d="M10 18 V10 H18 M142 10 H150 V18 M10 94 V102 H18"/>
+       </g>`;
+
+  // Bottom-right calibrated µm scale tick on discovered plates
+  const scaleTick = discovered
+    ? `<g opacity="0.86" pointer-events="none">
+         <path d="M126 101 V104 H150 V101" fill="none" stroke="#9be4ec" stroke-width="1.15" stroke-linecap="square"/>
+         <text x="138" y="98" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="7.4" font-weight="600" fill="#bceef4">${escapeXml(plateScaleLabel(entry))}</text>
+       </g>`
     : '';
+
+  // Stage 0 & 1 locked codon cipher ([AUG ···] / [AUG · XXX ···]) — NEVER emitted on Stage >= 2
+  const cipherText = !discovered
+    ? `<text x="80" y="103" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="9.5" font-weight="700" letter-spacing="0.04em" fill="${sighted ? '#9cecf2' : '#96b4cc'}" opacity="${sighted ? '0.94' : '0.84'}">${escapeXml(formatCodonRibbon(id, stage))}</text>`
+    : '';
+
+  const bokeh = buildPlateBokeh(h, discovered, sighted, luminousMain, luminousAccent);
 
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 112" width="160" height="112" role="img" aria-label="${escapeXml(discovered ? entry?.name || id : 'Undiscovered specimen')}">
     <defs>
-      <radialGradient id="${uid}_bg" cx="46%" cy="38%" r="68%">
-        <stop offset="0%" stop-color="${bgA}"/>
-        <stop offset="100%" stop-color="${bgB}"/>
+      <radialGradient id="${uid}_bg" cx="48%" cy="44%" r="72%">
+        <stop offset="0%" stop-color="${bgCenter}"/>
+        <stop offset="100%" stop-color="${bgEdge}"/>
       </radialGradient>
+      <radialGradient id="${uid}_body" cx="38%" cy="32%" r="74%">
+        <stop offset="0%" stop-color="${discovered ? mixHex(fillMain, '#ffffff', 0.25) : fillMain}"/>
+        <stop offset="52%" stop-color="${fillMain}"/>
+        <stop offset="100%" stop-color="${fillCore}"/>
+      </radialGradient>
+      <radialGradient id="${uid}_halo" cx="50%" cy="50%" r="50%">
+        <stop offset="0%" stop-color="${luminousMain}" stop-opacity="0.65"/>
+        <stop offset="65%" stop-color="${luminousAccent}" stop-opacity="0.18"/>
+        <stop offset="100%" stop-color="${bgEdge}" stop-opacity="0"/>
+      </radialGradient>
+      ${sequenced ? `<linearGradient id="${uid}_seq" x1="0%" y1="0%" x2="100%" y2="100%">
+        <stop offset="0%" stop-color="#4ce0c0"/>
+        <stop offset="35%" stop-color="#7ce8ff"/>
+        <stop offset="68%" stop-color="#c39bfa"/>
+        <stop offset="100%" stop-color="#f2ba49"/>
+      </linearGradient>` : ''}
     </defs>
     <rect width="160" height="112" fill="url(#${uid}_bg)"/>
-    <circle cx="26" cy="22" r="18" fill="#ffffff" opacity="${discovered ? '0.26' : '0.1'}"/>
-    <circle cx="136" cy="88" r="24" fill="${fillAccent}" opacity="${discovered ? '0.1' : '0.06'}"/>
-    ${art}
+    <ellipse cx="80" cy="56" rx="72" ry="48" fill="none" stroke="#4cc4dc" stroke-width="0.6" opacity="${discovered ? '0.12' : '0.07'}"/>
+    ${bokeh}
+    <g opacity="${locked ? '0.72' : '1'}">${art}</g>
+    ${sequencedHalo}
     ${reticleOverlay}
+    ${scaleTick}
     ${cipherText}
   </svg>`;
 }

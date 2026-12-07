@@ -4,16 +4,26 @@ A biology game about one bacterium and its genes, built with three.js.
 
 You play as a soft, wall-less bacterium (an *E. coli* L-form, 1 × 2 µm) living inside a dew drop on a lady's mantle leaf. Every ray-marched cell is lit by the same live sun and sky as the water, its nucleoid strands and metabolic beads run in real time inside the body, and you evolve your genome as you swim, scan, shelter, fight, engulf, and divide through a real-time 24-hour cycle.
 
+## 2026-12-07 — Wet-Mount Microscopy Realism, Optical Focal Probe, Visual-First UI & Smooth Zoom-In
+
+The look, pace, interface, and opening transition have all been rebuilt around real wet-mount microscopy:
+
+- **Calmer low-Reynolds swimming.** Both your cell and the other microbes in the drop now move at a much steadier, unhurried pace suited to viscous water, so neighboring ciliates, amoebae, rods, and predators glide smoothly instead of darting across the screen.
+- **Optical Focal Probe (`Tab`).** Inspecting the cell no longer covers it in simultaneous labels, leader dots, or text tables. The cell stays clean at rest inside subtle eyepiece framing; sweeping your cursor near an organelle brings up quiet proximity glints, and hovering, clicking, or stepping with `[` and `]` locks a single autofocus reticle and opens a compact Specimen Lens card in the corner with live flux gauges above.
+- **Visual-first dark-glass interface.** The Genome Wheel (`T`), Evolution Trees, Field Codex (`J`/`K`), and in-water HUD now share smoked dark-glass chrome led by custom biological SVG glyphs, dark-field microscopy specimen plates, and an interactive **Drop Web** ecological map instead of text-heavy cards.
+- **Wet-mount realism and living surfaces.** Daytime water shifts from washed-out pastel to deeper oblique-illuminated glacial teal with volumetric Gaussian light shafts and diffraction bokeh, while night moves into dark-field bioluminescence. Living cell membranes show continuous three-band Helfrich surface micro-tremble and subtle optical relief, neighboring microbes render with glassy translucent walls and visible internal organelles, and the nine dew-drop structures now feature sculpted algal septa, fluted trichome pedestals, etched diatom frustules, tricolporate pollen, jigsaw-cell stomatal leaf plates, and billowing gossamer biofilm veils.
+- **Smooth loupe-to-drop zoom-in.** The opening pre-warms shaders incrementally across the dawn garden, renders the magnifying loupe through a fixed non-MSAA target without mid-dive reallocations, and pre-stages the microscopic crossing so the dive into gameplay flows cleanly.
+
 ## 2026-12-04 — Evolution, Real-Time Day/Night, Ecosystem, Discovery & Engine Overhaul
 
-Players can now play the full dew-drop survival and evolution loop rather than an open swimming sandbox:
+Players can play the full dew-drop survival and evolution loop rather than an open swimming sandbox:
 
 - **Six Evolution Trees & Codon Wheel (`T`).** Express 48 genes across Movement, Cell Membrane, Organelles & Energy, Weapons & Secretion, Senses & Signalling, and Defence & Engulfment. Every node carries a biological honesty badge, a trade-off, and a proteome cost (going over budget applies a mild speed and growth tax rather than hard-locking builds). Sighting and scanning matching species or structures unlocks a 25% Knowledge Gate DNA discount. Expressing Morphological Forms lets you switch between Rod, Sphere, Sheet, and Tendril (`1–4`), rebuilding the peptidoglycan wall trades engulfment and shape-shifting for rigid armour, and dividing at 100% biomass (`U`) awards +30 DNA and spawns a cooperative Kin Sister that serves as an extra life.
-- **1:1 Real-Time Day/Night Cycle.** The drop follows your local clock by default, and the top-right clock chip lets you scrub any hour (`00:00–24:00`), jump to Dawn, Noon, Dusk, or Night, or return to Live 1:1. Midday solar UV stresses exposed cells unless you shelter in lateral shade behind leaf trichomes or algae, sunlight drives phototrophy and algal oxygen output, and night brings local micro-anoxia alongside bioluminescent *Vibrio* schools.
-- **Ten AI Microbial Varieties & Nine Dew-Drop Structures.** The drop now holds 9 discoverable, interactive structures (*Spirogyra* algae, *Alchemilla* leaf trichomes, *Navicula* diatoms, wildflower pollen grains, leaf cuticle plates, cellulose fibres, mineral crystals, suspended air bubbles, and biofilm veils) and 10 AI-steered microbial species (foraging rods, drifting cocci, fast spirilla, photosynthetic cyanobacteria, glowing *Vibrio*, filamentous *Streptomyces*, predatory *Bdellovibrio*, grazing *Tetrahymena* ciliates, slow amoebae, and lytic phages) plus your Kin Sisters.
+- **1:1 Real-Time Day/Night Cycle.** The drop follows your local clock by default, and the top-right orbital clock dial lets you scrub any hour (`00:00–24:00`), jump to Dawn, Noon, Dusk, or Night, or return to Live 1:1. Midday solar UV stresses exposed cells unless you shelter in lateral shade behind leaf trichomes or algae, sunlight drives phototrophy and algal oxygen output, and night brings local micro-anoxia alongside bioluminescent *Vibrio* schools.
+- **Ten AI Microbial Varieties & Nine Dew-Drop Structures.** The drop holds 9 discoverable, interactive structures (*Spirogyra* algae, *Alchemilla* leaf trichomes, *Navicula* diatoms, wildflower pollen grains, leaf cuticle plates, cellulose fibres, mineral crystals, suspended air bubbles, and gossamer biofilm veils) and 10 AI-steered microbial species (foraging *E. coli* rods, drifting *Micrococcus* clusters, leaf-native *Methylobacterium*, helical *Spirillum*, photosynthetic *Synechococcus* cyanobacteria, glowing *Vibrio*, predatory *Bdellovibrio*, grazing *Tetrahymena* ciliates, creeping amoebae, and lytic phages) plus your Kin Sisters.
 - **Battle & Whole-Cell Endocytosis.** Equip and fire 6 bacterial weapons (`X` to fire, `B` to cycle: T6SS Spear, Colicin Cloud, Tailocin Dart, Flagellar Harpoon, Outer-Membrane Decoys, and Oxidative Burst), grapple structures or prey with Type IV Pili (`G`), sprint with a right-click Proton Burst, and engulf weakened microbes (`R`) to Digest (`1`), Dissect (`2`), or Keep phototrophs alive as endosymbionts (`3`). If your cell lyses with no living Kin Sisters, an Honest Autopsy modal explains what killed you and points to a counter-evolution.
-- **Field Codex & Optical Scanner (`J`/`K`, `V`).** Catalogue 23 entries (10 organisms, 9 dew-drop structures, and 4 world phenomena) through Undiscovered, Sighted, Scanned (capturing live WebGL specimen snapshots), and Sequenced stages. Pin any sighted entry to Sensor+ for directional tracking, and read every deliberate biological shortcut in the built-in "Where We Cheated" ledger.
-- **Low-Budget Engine Optimization.** Post-processing now runs with zero MSAA resolves, a 2-mip fast bloom pass, scissor-clipped adaptive-resolution raymarching, instanced dew-world (9 draw calls) and ecosystem (10 draw calls) meshes, lazy-loaded opening assets, and a 5-level Quality Governor (`Auto`, `High`, `Balanced`, `Eco`, `Potato`) that detects software WebGL automatically, paired with procedural WebAudio sound (`M`).
+- **Field Codex & Optical Scanner (`J`/`K`, `V`).** Catalogue 23 entries (10 organisms, 9 dew-drop structures, and 4 world phenomena) through Undiscovered, Sighted, Scanned (capturing live WebGL specimen snapshots alongside dark-field microscopy plates), and Sequenced stages. Explore ecological links in the **Drop Web** tab, inspect diurnal activity on a 24-hour clock dial, click Knowledge Gate medallions to jump straight into the Evolution Tree, pin any sighted entry to Sensor+ for directional tracking, and read every deliberate biological shortcut in the built-in "Where We Cheated" ledger.
+- **Low-Budget Engine Optimization.** Post-processing runs with zero MSAA resolves, a 2-mip fast bloom pass, scissor-clipped adaptive-resolution raymarching, instanced dew-world (9 draw calls) and ecosystem (10 draw calls) meshes, lazy-loaded opening assets, and a 5-level Quality Governor (`High`, `Balanced`, `Eco`, `Eco-Low`, `Potato`) that detects software WebGL automatically, paired with procedural WebAudio sound (`M`).
 
 ## Run it
 
@@ -52,23 +62,24 @@ It plays once (a flag in local storage; if storage is blocked it does not play),
 | `F` | Tumble: the flagella splay and the cell flips to a new heading |
 | `R` | Engulf a nearby food particle or weakened microbe |
 | `1` `2` `3` `4` | Switch cell form (Rod, Sphere, Sheet, Tendril once unlocked), or choose `1` Digest / `2` Dissect / `3` Keep after engulfing an organism |
-| `T` | Open or close the Genome & Evolution Trees (Codon Wheel) |
-| `J` / `K` | Open or close the Field Codex and "Where We Cheated" ledger |
+| `T` | Open or close the Genome & Evolution Trees (Living Codon Wheel) |
+| `J` / `K` | Open or close the Field Codex, Drop Web, and "Where We Cheated" ledger |
 | `V` (hold or click reticle) | Optically scan or photograph the specimen in view |
 | `X` | Fire the active weapon |
 | `B` | Cycle through unlocked weapons |
 | `G` | Latch Type IV Pili Grapple onto a nearby dew structure or target |
 | `U` | Divide at 100% biomass (+30 DNA and a cooperative Kin Sister) |
-| `Tab` | Inspect: slows time, moves in close, names the cell's parts and keeps a ledger of the energy route |
+| `Tab` | Toggle the Optical Focal Probe: slows time and moves in close without clutter; hover or click a part to lock the autofocus reticle and open the Specimen Lens card, with a compact flux and bead ribbon above |
+| `[` / `]` | Step the Optical Focal Probe lock across visible organelles while inspecting |
 | `M` | Mute or unmute procedural sound |
-| `Esc` | Close the topmost open panel (Genome, Codex, or Time popover) |
-| `Drag`, `Wheel` | Look around, zoom |
+| `Esc` | Release a pinned Optical Focal Probe lock, or close the topmost open panel (Genome, Codex, or Time popover) |
+| `Drag`, `Wheel` | Look around, zoom (zooming in close also arms the Optical Focal Probe) |
 
 ## What's modelled
 
 - **Scale.** One unit is one micrometre. The bar under the cell is exactly 1 µm at the cell's depth.
 - **Low Reynolds number.** At this size water behaves like syrup: no coasting, speed follows the motors almost at once, and the body counter-rotates against its flagella.
-- **Run and tumble.** Running, the flagella bundle behind the cell; tumbling, they splay and the cell flips. Neighbouring swimmers run their own chemotaxis, flocking, foraging, predation, and shade-seeking states.
+- **Run and tumble.** Running, the flagella bundle behind the cell; tumbling, they splay and the cell flips. Neighbouring swimmers run their own chemotaxis, flocking, foraging, predation, and shade-seeking states at a calm microscopic pace.
 - **The energy route, as *E. coli* runs it.** Glucose comes in through the PTS, runs down glycolysis, through pyruvate dehydrogenase and round the TCA cycle: 10 NADH, 2 QH₂, 4 substrate-level ATP and 6 CO₂ per glucose. Complex I and cytochrome bo₃ pump 88 H⁺ into the periplasm per glucose; ATP synthase turns 36° per proton (a c₁₀ ring) and makes ATP; the polysomes spend it. Below a quarter of air-saturated oxygen cytochrome bd takes over (64 H⁺); below 5% the cell ferments (formate, acetate and ethanol, 3 ATP per glucose) and runs its synthases backwards to hold the gradient. Phototrophy genes and kept photosynthetic endosymbionts add light-driven proton pumping and carbon fixation.
 - **Motors on Δp.** The flagellar motors run on the proton motive force, not ATP: swimming spends the gradient, food rebuilds it, and a Proton Burst burns Δp fast. A wall-less cell's motors would have nothing to brace on; that the hero's work anyway is flagged openly as Codon staging.
 - **Feeding, predation and endosymbiosis.** Glucose drifts in patches and enters molecule by molecule. Protein and glycogen clumps—and, once evolved, weakened microbes—are engulfed through a folding membrane cup that pinches off into a vesicle. Engulfed microbes can be digested for fuel, dissected for DNA and Knowledge Gate discounts, or kept alive (eligible phototrophs) as endosymbionts.
@@ -78,13 +89,15 @@ Every biological shortcut is tagged with an Honesty Badge inside the Evolution T
 
 ## Performance
 
-The hero cell is ray-marched inside a tight screen-space scissor box (`CellPass`) at adaptive resolution, while all 9 dew-drop structure types (9 draw calls) and all 10 wild microbial varieties plus Kin Sisters (10 draw calls) use GPU instancing. Post-processing runs with zero MSAA resolves (`samples: 0`), a 2-mip `FastBloomPass`, and a fused tone-mapping and lens-grade shader, with zero CSS `backdrop-filter` blurs anywhere in the UI.
+The hero cell is ray-marched inside a tight screen-space scissor box (`CellPass`) at adaptive resolution, while all 9 dew-drop structure types (9 draw calls) and all 10 wild microbial varieties plus Kin Sisters (10 draw calls) use GPU instancing. Post-processing runs with zero MSAA resolves (`samples: 0`), a 2-mip `FastBloomPass`, and a fused tone-mapping and lens-grade shader, with zero CSS `backdrop-filter` blurs anywhere in the UI. During the opening, shaders warm up in a time-sliced visibility-safe queue, the loupe renders into a fixed non-MSAA `portalTarget` with dynamic sub-viewports, microscopic crossing props are pre-staged before meniscus entry, and intro DPR and multi-cell `CellPass` resolution scale down cleanly until gameplay handoff.
 
 A 5-level Quality Governor (`High`, `Balanced`, `Eco`, `Eco-Low`, `Potato`) watches an exponential moving average of frame time and scales DPR, raymarch resolution, shader step budget, and bloom automatically. Software WebGL renderers (such as SwiftShader or llvmpipe) are detected at boot and start directly in Eco-Low so the page stays responsive without manual tuning; you can also cycle tiers live from the top-right quality chip or pin one with `?tier=`.
 
 ## The interface
 
-Vitals still live in the water around the cell: two SDF arcs (ATP in mint, proton motive force in plum), the 1 µm scale bar with speed, generation and body form beneath it, mode warnings above it, and pinned inspect labels without leader lines. Compact, theme-adaptive chips sit at the corners for the live clock (with an inline time scrubber), quality/FPS, sound mute, and bottom-left quick actions (`T`, `J`, `V`, `X`, `1–4`, `Tab`), while contextual Integrity/UV/Kin indicators, Division prompts, Post-Engulf choices, and the Autopsy modal appear only when relevant.
+Vitals live in the water around the cell: two SDF arcs (ATP in mint, proton motive force in plum), the 1 µm scale bar with speed, generation, and body form beneath it, and mode warnings above it. When you inspect the cell (`Tab`) or zoom in close, the Optical Focal Probe keeps the view clear until you sweep the cursor over a structure or step with `[` / `]`, locking a single autofocus reticle and opening a compact dark-glass Specimen Lens card in the bottom-right corner alongside a small metabolic flux and active bead ribbon near the top.
+
+Across Day, Dusk, and Night, the surrounding chrome stays in smoked dark optical glass with light ink: an icon-led dock of medallions in the bottom-left (`T`, `J`, `V`, `X`, `1–4`, `Tab`), an orbital 24-hour Sun/Moon clock dial with a sky/UV gradient scrubber, a quality/FPS chip, and an audio toggle in the top-right. Full-screen drawers follow the same visual-first language—sculpted biological medallions and a live cell portrait in the Living Codon Wheel and Evolution Trees, and dark-field microscopy plates paired with the interactive Drop Web in the Field Codex. Contextual Integrity/UV/Kin meters, Division prompts, illustrated Post-Engulf choices, and the Microscopy Lysis Autopsy modal appear only when needed.
 
 ## Design
 
@@ -95,32 +108,33 @@ Vitals still live in the water around the cell: two SDF arcs (ATP in mint, proto
 | File | What |
 |---|---|
 | `src/main.js` | Renderer, software-GPU detection, Quality Governor, lazy intro boot, input dispatch, main frame loop |
-| `src/env-state.js` | Shared Day/Night uniforms (`envUniforms`) and live simulation state (`envState`) |
+| `src/env-state.js` | Shared Day/Night uniforms (`envUniforms`, including Nomarski DIC shear axis) and live simulation state (`envState`) |
 | `src/daynight.js` | 1:1 local-clock Day/Night cycle, theme switching, UV/shade and local O₂ sampling |
-| `src/cellpass.js` | Scissor-clipped ray-marched volume renderer for the hero and intro cells |
-| `src/bacterium.js` | Hero and neighbour cell geometry, forms, organelles, weapons, coats, flagella, endosymbionts |
-| `src/materials.js` | Flow warp, dents, and shared organic surface shaders |
-| `src/water.js` | The drop: sky dome, caustics, depth-of-field particles, light shafts |
-| `src/lens.js` | Day/Dusk/Night palettes, 2-mip `FastBloomPass`, fused Neutral tone map and lens grade |
-| `src/dew-world.js` | 9 instanced dew-drop structures with collision, lateral UV shade, O₂/nutrient auras, and grapple anchors |
-| `src/ecosystem.js` | Spatial hash and 10 instanced AI microbial species + cooperative Kin Sisters |
+| `src/cellpass.js` | Scissor-clipped ray-marched volume renderer with 3-tier Helfrich membrane micro-tremble and streaming cytosolic gel |
+| `src/bacterium.js` | Hero and neighbour cell geometry, forms, organelles, weapons, coats, translucent flagella, endosymbionts |
+| `src/materials.js` | Flow warp, dents, and wet-mount SSS/DIC/tremble biological surface shaders |
+| `src/water.js` | The drop: sky dome, chromatic caustics, Brownian colloids, diffraction-ring bokeh, volumetric Gaussian light shafts |
+| `src/lens.js` | 6-keyframe Wet-Mount Oblique / Dark-Field palettes, 2-mip `FastBloomPass`, fused Neutral tone map and optical-barrel lens grade |
+| `src/dew-world.js` | 9 instanced botanical, mineral, bubble, and gossamer biofilm-veil structures with collision, UV shade, O₂/nutrient auras, and grapple anchors |
+| `src/ecosystem.js` | Spatial hash and 10 instanced translucent AI microbial species + cooperative Kin Sisters |
 | `src/evolution.js` | 6-subdomain, 48-node genome DAG, proteome budget, Knowledge Gates, forms, wall, weapons, division |
-| `src/evolution-ui.js` | Interactive Codon Wheel and subdomain tree drawer (`T`) |
+| `src/ui-glyphs.js` | Procedural biological SVG glyphs for all 48 evolution nodes, organelles, HUD controls, and the live cell portrait |
+| `src/evolution-ui.js` | Visual-first Living Codon Wheel, medallion subdomain trees, and slim focus drawer (`T`) |
 | `src/combat.js` | 6 bacterial weapons, Type IV Pili Grapple, whole-cell engulfment choices, UV/lysis, sister transfer, autopsy |
-| `src/discovery.js` | 23-entry Field Codex, live WebGL snapshot capture, Sensor+ tracking, "Where We Cheated" ledger |
-| `src/discovery-ui.js` | Optical reticle, Sensor+ indicator, discovery toasts, and searchable Field Codex drawer (`J`/`K`) |
-| `src/player.js` | Input, low-Reynolds swimming, tumble, and right-click Proton Burst sprint |
+| `src/discovery.js` | 23-entry Field Codex, dark-field microscopy SVG plates, live WebGL snapshot capture, Sensor+ tracking, "Where We Cheated" ledger |
+| `src/discovery-ui.js` | Optical scanner reticle, Sensor+ indicator, dark-field slide toasts, plate-dominant Field Codex, and Drop Web (`J`/`K`) |
+| `src/player.js` | Input, calm low-Reynolds swimming, tumble, and right-click Proton Burst sprint |
 | `src/metabolism.js` | Exact *E. coli* energy route, phototrophy/endosymbiont hooks, and live ledger |
-| `src/feeding.js` | Glucose patches, food particles, eDNA bursts, and vesicle endocytosis |
+| `src/feeding.js` | Glucose patches, gelatinous protein/glycogen food clumps, eDNA bursts, and vesicle endocytosis |
 | `src/neighbours.js` | Adapter bridging the legacy intro crowd and live ecosystem neighbours |
-| `src/hud.js`, `src/style.css` | In-water arcs/tags/plaque plus adaptive Day/Dusk/Night interactive chrome |
+| `src/hud.js`, `src/style.css` | In-water arcs and plaque, Optical Focal Probe and Specimen Lens, and smoked dark-glass instrument HUD |
 | `src/game-audio.js` | Persistent procedural WebAudio gameplay ambience, flagellar hum, and event cues (`M`) |
-| `src/intro.js` | Lazy-loaded opening director: timeline, input, skip, captions |
-| `src/garden.js` | The garden at dawn: the leaf, the dew, the loupe and its optics |
-| `src/intro-micro.js`, `src/crowd.js` | The opening's descent into the drop and the birth of the hero |
+| `src/intro.js` | Lazy-loaded opening director: time-sliced shader warmup, timeline, input, skip, captions |
+| `src/garden.js` | The garden at dawn: the velvet leaf, dew optics, fixed non-MSAA loupe portal, and hand-held brass lens |
+| `src/intro-micro.js`, `src/crowd.js` | Pre-staged microscopic descent into the drop and the birth of the hero |
 | `src/morning.js` | The first morning |
 | `src/audio.js` | The opening's procedural sound and shared `AudioContext` handoff |
-| `src/palette.js` | Colours for biology and for the interface |
+| `src/palette.js` | Naturalistic wet-mount colours for biology and interface accents |
 | `test/metabolism.test.mjs` | `npm test` (part 1): per-glucose energy route bookkeeping in every respiration/fermentation mode |
 | `test/systems.test.mjs` | `npm test` (part 2): headless verification of evolution, day/night, dew world, ecosystem, combat, discovery, and audio |
 
@@ -159,12 +173,12 @@ To deploy from your own machine instead: `npx wrangler login`, then `npm run dep
 
 ## Screenshots
 
-Rendered in headless Chromium with a software renderer at 960 × 540, so they are softer and grainier than on a GPU.
+Rendered in headless Chromium with a software WebGL renderer at 960 × 540, so they are softer than on a hardware GPU. The start, close-up, Optical Focal Probe inspect, and opening-loupe views below reflect the current wet-mount microscopy build.
 
-| Start | Swimming |
+| Start (Morning drop) | Close-up in the drop |
 |---|---|
-| ![The start view](docs/start.jpg) | ![Swimming](docs/swimming.jpg) |
-| **Inspect** | **Engulfing a protein particle** |
+| ![The start view](docs/start.jpg) | ![Close-up in the drop](docs/swimming.jpg) |
+| **Inspect (Optical Focal Probe)** | **Engulfing a protein particle** |
 | ![Inspect](docs/inspect.jpg) | ![Engulf](docs/engulf.jpg) |
 | **The opening: the loupe over the leaf** | **The opening: the soft one squeezes out** |
 | ![The loupe](docs/opening-loupe.jpg) | ![The squeeze](docs/opening-squeeze.jpg) |
