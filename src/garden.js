@@ -30,17 +30,17 @@ export const EYE_H = 117; // the child's eye above the bead in the hub
 export const LOUPE = { f: 25, R: 15, rest: 23, min: 6, max: 60 };
 export const FOV = 42;
 
-// Dawn, before the sun is up (display sRGB). The sky is lilac overhead, pearl at the horizon and warm
-// peach low in the east; there is no direct sun yet, so shadows are soft and lilac.
+// Dawn, before the sun is up (display sRGB). Rich slate-indigo zenith, luminous lilac sky,
+// and warm golden-peach glow low in the east; soft cool shadows contrast with silver leaf hairs.
 const DAWN = {
-  zenith: 0xaeb8e0,
-  sky: 0xccd3ec,
-  horizon: 0xe2dcec,
-  glow: 0xf6dccb,
-  ground: 0x9a9a8e,
-  sun: 0xfff1e2,
-  child: 0x564c66,
-  haze: 0xdcd8ea,
+  zenith: 0x909ed4,
+  sky: 0xb7c2e6,
+  horizon: 0xddd6ea,
+  glow: 0xffd0ac,
+  ground: 0x8e8f84,
+  sun: 0xfff0dc,
+  child: 0x4b425c,
+  haze: 0xd6d2e6,
 };
 // The sun's azimuth, about 12 degrees up (the morning sunDir of the story).
 const GLOW_DIR = new THREE.Vector3(0.35, 0.12, 0.45).normalize();
@@ -361,13 +361,13 @@ const BLADE = /* glsl */ `
   }
   float lobeU2(float phi, float rn) { return psiOf(phi, rn) * uLobes / TAU; }
   float lobeU(float phi) { return lobeU2(phi, 0.95); }
-  // Radius of the margin at angle phi: shallow rounded lobes, each with a row of small teeth.
+  // Radius of the margin at angle phi: shallow rounded lobes, each with soft crenate botanical teeth.
   float marginR(float phi) {
     float f = fract(lobeU(phi));
     float lobe = pow(sin(PI * f), 0.55);
     float R = uR0 * (0.885 + 0.115 * lobe);
     float g = fract(f * uTeeth);
-    float tooth = 1.0 - pow(abs(2.0 * g - 1.0), 0.72);
+    float tooth = pow(max(sin(PI * g), 0.0), 0.55);
     return R + uTooth * tooth * (0.5 + 0.5 * lobe);
   }
   // Signed distance (mm, negative inside) to the margin, with the narrow basal sinus.
@@ -489,11 +489,11 @@ function marginR(phi, L = LEAF) {
   const lobe = Math.pow(Math.sin(Math.PI * f), 0.55);
   const R = L.R0 * (0.885 + 0.115 * lobe);
   const g = f * L.teeth - Math.floor(f * L.teeth);
-  const tooth = 1 - Math.pow(Math.abs(2 * g - 1), 0.72);
+  const tooth = Math.pow(Math.max(Math.sin(Math.PI * g), 0), 0.55);
   return R + L.tooth * tooth * (0.5 + 0.5 * lobe);
 }
 
-function leafGeometry(L = LEAF, NR = 96, NS = 216) {
+function leafGeometry(L = LEAF, NR = 72, NS = 168) {
   const Rmax = L.R0 * 1.0 + L.tooth + 0.8;
   const pos = [0, leafHeight(0, 0, L), 0];
   const flat = [0, 0];
@@ -571,7 +571,7 @@ const leafFragment = /* glsl */ `
     vec3 alb = bladeColor(p, pw, bump);
 #endif
     // A paler, slightly golden band along the margin.
-    alb = mix(alb, uLeafEdge, smoothstep(-2.2, 0.0, sd) * 0.4);
+    alb = mix(alb, uLeafEdge, smoothstep(-2.2, 0.0, sd) * 0.36);
     vec3 N = normalize(vN);
     if (!gl_FrontFacing) N = -N;
     N = normalize(N + vec3(bump.x, 0.0, bump.y));
@@ -581,7 +581,7 @@ const leafFragment = /* glsl */ `
     float rnv = length(p) / uR0;
     float vp = abs(2.0 * fract(lobeU2(atan(p.y, p.x), rnv) + 0.5) - 1.0);
     float valley = smoothstep(0.3, 1.0, vp);
-    hemi *= mix(vec3(1.0), uLilac, valley * 0.42 * smoothstep(0.08, 0.4, rnv));
+    hemi *= mix(vec3(1.0), uLilac, valley * 0.46 * smoothstep(0.08, 0.4, rnv));
     // The beads: each shades the sky above the blade (a soft lilac shadow) and, being a lens,
     // gathers the glow into a bright core inside its own shadow.
     float occ = 0.0, key = 1.0;
@@ -596,22 +596,20 @@ const leafFragment = /* glsl */ `
     hemi *= mix(vec3(1.0), uLilac, clamp(occ * 0.9, 0.0, 0.75));
     vec3 col = alb * (hemi + skyKey(N) * key);
     // Light through the blade from the glow side lights the pleats that face away from it.
-    col += alb * vec3(1.0, 0.95, 0.6) * uLightGlow * 0.7 * max(dot(-N, glowL()), 0.0);
-    // The silver hairs: a fine sheen, strongest where the blade turns away from the eye, and a
-    // broad silvery shine where the pleats face the glow (the hairs catch it like brushed metal).
+    col += alb * vec3(1.0, 0.95, 0.6) * uLightGlow * 0.74 * max(dot(-N, glowL()), 0.0);
+    // The silver hairs: crisp silvery-velvet rim sheen contrasting against the deeper velvet-green blade.
     float nv = clamp(dot(N, V), 0.0, 1.0);
-    col += uSheen * min(skyColor(reflect(-V, N)), vec3(1.4)) * (0.05 + 0.75 * uGraze * pow(1.0 - nv, 2.5)) * uExpo;
+    col += uSheen * min(skyColor(reflect(-V, N)), vec3(1.45)) * (0.05 + 0.92 * uGraze * pow(1.0 - nv, 2.25)) * uExpo;
     float nh = max(dot(N, normalize(glowL() + V)), 0.0);
-    col += vec3(0.95, 0.93, 0.9) * uLightGlow * (pow(nh, 8.0) * 0.38 + pow(nh, 40.0) * 0.3) * key * uExpo;
+    col += vec3(0.96, 0.95, 0.92) * uLightGlow * (pow(nh, 8.0) * 0.42 + pow(nh, 40.0) * 0.34) * key * uExpo;
     // Seen low across the leaf (The First Morning), the dense silky hairs of the margin catch the sky
-    // as a soft fringe of light along the edge, broken where the hairs part (the shells, which would
-    // stack into bands there, are let down).
+    // as a soft fringe of light along the edge, broken where the hairs part.
     float fringe = (1.0 - uGraze) * smoothstep(-1.1, -0.15, sd) * (0.55 + 0.45 * (1.0 - nv));
     fringe *= 0.55 + 0.45 * vn2(p * 2.3);
-    col += uSheen * min(skyColor(vec3(0.0, 1.0, 0.0)), vec3(1.2)) * fringe * 0.75 * uExpo;
-    // A waxy highlight from the bright part of the sky.
+    col += uSheen * min(skyColor(vec3(0.0, 1.0, 0.0)), vec3(1.25)) * fringe * 0.82 * uExpo;
+    // A subtle waxy highlight from the bright part of the sky.
     vec3 H = normalize(uGlowDir + V);
-    col += uSun * pow(max(dot(N, H), 0.0), 60.0) * 0.08 * uExpo;
+    col += uSun * pow(max(dot(N, H), 0.0), 60.0) * 0.07 * uExpo;
     col = mix(col, uHaze, 1.0 - exp(-dist * uHazeK));
     gl_FragColor = vec4(col, alpha);
   }
@@ -899,18 +897,20 @@ const beadFragment = /* glsl */ `
     vec3 N2 = normalize(P2 - vC);
 #endif
     vec3 col = vec3(0.0);
-    // Three indices for a faint dispersion; the blade below is traced once.
+    // Three indices for a faint dispersion; guard the 3 chromatic envColor() calls when hitting the blade.
     vec3 T2g = refract(T1, -N2, 1.333);
     bool tir = dot(T2g, T2g) < 1e-4;
     if (tir) T2g = reflect(T1, -N2);
     vec3 thru = behind(P2, T2g, pw);
-    vec3 T2r = refract(T1, -N2, 1.331), T2b = refract(T1, -N2, 1.336);
-    if (!tir && dot(T2r, T2r) > 1e-4 && dot(T2b, T2b) > 1e-4) {
-      vec3 e0 = envColor(P2 - uB, T2g);
-      vec3 dr = envColor(P2 - uB, T2r) - e0;
-      vec3 db = envColor(P2 - uB, T2b) - e0;
-      float toBlade = step(0.02, -T2g.y) * (1.0 - step(1.5, vBead.y));
-      thru += vec3(dr.r, 0.0, db.b) * (1.0 - toBlade);
+    float toBlade = step(0.02, -T2g.y) * (1.0 - step(1.5, vBead.y));
+    if (!tir && toBlade < 0.5) {
+      vec3 T2r = refract(T1, -N2, 1.331), T2b = refract(T1, -N2, 1.336);
+      if (dot(T2r, T2r) > 1e-4 && dot(T2b, T2b) > 1e-4) {
+        vec3 e0 = envColor(P2 - uB, T2g);
+        vec3 dr = envColor(P2 - uB, T2r) - e0;
+        vec3 db = envColor(P2 - uB, T2b) - e0;
+        thru += vec3(dr.r, 0.0, db.b);
+      }
     }
     // A mote drifting in the tear bead, off to one side: a speck of pollen-dust lit from the glow,
     // translucent, brighter on its glow side.
@@ -930,10 +930,9 @@ const beadFragment = /* glsl */ `
     // Toward its edge a bead held up on hairs turns to quicksilver: rays that reach its underside
     // at a slant are turned back by the film of air the hairs hold under it, and show the sky.
     float rr = dc / BR;
-    // Inside the rim a drop shows the dark, low world bent up into it: a deeper band, which gives
-    // the bead its depth...
-    // (less so where the yard is seen through it: the inverted world there should read clearly)
-    thru *= 1.0 - 0.3 * (1.0 - 0.7 * uYard) * smoothstep(0.5, 0.82, rr) * (1.0 - smoothstep(0.86, 0.95, rr));
+    // Crisper dark total-internal-reflection band inside the rim giving jewel-like dew volume
+    // (softened where the yard is refracted in The First Morning so the inverted world reads clearly).
+    thru *= 1.0 - 0.42 * (1.0 - 0.72 * uYard) * smoothstep(0.52, 0.80, rr) * (1.0 - smoothstep(0.85, 0.94, rr));
     // ...and at the very edge, a bead held up on hairs turns to quicksilver: rays that reach its
     // underside at a slant are turned back by the film of air the hairs hold under it.
     vec2 gxz = normalize(uGlowDir.xz);
@@ -942,9 +941,9 @@ const beadFragment = /* glsl */ `
     vec3 silver = skyColor(normalize(vec3(-N1.x * 0.6, 1.0, -N1.z * 0.6))) * 1.3 + uSun * 0.15;
     thru = mix(thru, silver, qs * 0.7);
     // The glow, gathered by the bead as by a lens, lands inside it on the side away from the glow:
-    // a warm, bright crescent (the second highlight every dewdrop has).
-    float cres = smoothstep(0.45, 0.78, rr) * (1.0 - smoothstep(0.8, 0.93, rr)) * pow(away, 6.0);
-    thru += uLightGlow * vec3(1.15, 1.0, 0.85) * cres * 1.6 * (vBead.y < 1.5 ? 1.0 : 0.7) * uExpo;
+    // a warmer, richly focused golden caustic core (the second highlight every dewdrop has).
+    float cres = smoothstep(0.46, 0.77, rr) * (1.0 - smoothstep(0.80, 0.92, rr)) * pow(away, 5.5);
+    thru += uLightGlow * vec3(1.24, 1.02, 0.78) * cres * 1.95 * (vBead.y < 1.5 ? 1.0 : 0.7) * uExpo;
     // Reflection: Fresnel, a little stronger than clean water's 2% so the skin reads as a mirror of
     // sky; stronger still when we are pressed against it, and brighter at a ting.
     float F0 = mix(0.03, mix(0.12, 0.24, uSkin), uMirror * tear) * (1.0 + 0.2 * vBead.z);
@@ -997,8 +996,8 @@ const meshVertex = /* glsl */ `
 `;
 
 // Worn brass mirroring the same dawn sky. tMap: r = engraved letters, g = scratches and wear.
-// Old brass is not yellow paint: a pale gold mirror where hands have polished it, and a dark olive
-// patina in the letters, the seat of the glass and the underside, where nothing has rubbed it.
+// Brushed radial lathe micro-grooves catch anisotropic light while antique-bronze patina settles
+// deeply into the engraved letters, the seat of the glass, and the underside.
 const brassFragment = /* glsl */ `
   ${NOISE}
   ${SKY}
@@ -1017,23 +1016,35 @@ const brassFragment = /* glsl */ `
     float scratch = m.g;
     // Where it is recessed: the glass's seat (the inner wall), the underside, the engraving.
     float rad = uUseMap > 0.5 ? length(vObj.xy) : length(vObj.xz);
+    float latheAng = uUseMap > 0.5 ? atan(vObj.y, vObj.x) : atan(vObj.z, vObj.x);
     float ht = uUseMap > 0.5 ? 1.7 : vObj.y;
-    float recess = (1.0 - smoothstep(15.25, 15.9, rad)) * 0.85 + (1.0 - smoothstep(-2.4, 0.2, ht)) * 0.55;
+    float recess = (1.0 - smoothstep(15.25, 15.95, rad)) * 0.90 + (1.0 - smoothstep(-2.4, 0.25, ht)) * 0.62;
     float mottle = vn2(vObj.xz * 0.55 + vObj.y * 0.3) * 0.6 + vn2(vObj.xz * 2.1) * 0.4;
-    float patina = clamp(letters * 1.1 + recess * 0.7 + (mottle - 0.55) * 0.45 - scratch * 0.7, 0.0, 1.0);
-    float rough = clamp(uRough + 0.45 * patina - 0.2 * scratch, 0.06, 1.0);
-    vec3 R = reflect(-V, N);
-    float nv = clamp(dot(N, V), 0.0, 1.0);
-    vec3 F = mix(uBrass, vec3(1.0), pow(1.0 - nv, 5.0));
-    // Polished: a sharp mirror of the sky; rough: the sky's light spread out.
-    vec3 spec = mix(min(skyColor(R), vec3(6.0)) * uExpo * 1.3, skyLight(N) * 0.95, rough);
-    // The glow's crisp highlight on the polished edges.
+    float patina = clamp(letters * 1.18 + recess * 0.78 + (mottle - 0.52) * 0.50 - scratch * 0.68, 0.0, 1.0);
+
+    // Brushed radial lathe micro-grooves + fine hand-wear micro-scratches perturbing surface normal
+    float groovePhase = rad * 56.0 + vn2(vec2(rad * 7.5, latheAng * 2.5)) * 2.2;
+    float fineLathe = sin(groovePhase) * 0.65 + sin(rad * 135.0 + mottle * 3.0) * 0.35;
+    vec3 upRef = abs(N.y) < 0.92 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+    vec3 circT = normalize(cross(upRef, N));
+    vec3 radT = cross(N, circT);
+    vec3 Nb = normalize(N + radT * (0.044 * cos(groovePhase) * (1.0 - patina * 0.55)) + circT * (0.018 * (mottle - 0.5)));
+
+    float rough = clamp(uRough + 0.46 * patina - 0.18 * scratch + 0.05 * (0.5 - 0.5 * fineLathe), 0.06, 1.0);
+    vec3 R = reflect(-V, Nb);
+    float nv = clamp(dot(Nb, V), 0.0, 1.0);
+    // Warm antique bronze transition band where patina meets hand-rubbed brass
+    vec3 brassTint = mix(uBrass, uBrass * vec3(0.92, 0.74, 0.52), smoothstep(0.15, 0.65, patina) * 0.45);
+    vec3 F = mix(brassTint, vec3(1.0), pow(1.0 - nv, 5.0));
+    // Polished: a sharp mirror of the sky; rough: the sky's light spread out across lathe grooves.
+    vec3 spec = mix(min(skyColor(R), vec3(6.0)) * uExpo * 1.28, skyLight(Nb) * 0.92, rough);
+    // The glow's crisp highlight caught along turned micro-grooves on polished edges.
     float g = max(dot(R, glowL()), 0.0);
-    spec += uSun * (pow(g, 300.0) * 6.0 + pow(g, 40.0) * 0.5) * (1.0 - rough) * uExpo;
+    spec += uSun * (pow(g, 280.0) * 5.8 + pow(g, 36.0) * 0.52) * (1.0 - rough) * (0.88 + 0.18 * fineLathe) * uExpo;
     vec3 col = spec * F;
-    // Patina: dark, olive-brown, matte.
-    vec3 dark = uPatina * (skyLight(N) * 0.75 + 0.05);
-    col = mix(col, dark, patina * 0.75);
+    // Deep antique-bronze patina in recesses & engraving: dark olive-umber, matte.
+    vec3 dark = uPatina * (skyLight(Nb) * 0.70 + 0.04);
+    col = mix(col, dark, patina * 0.84);
     // The engraving glints as the glass settles: a sweep of light along the letters' edges.
     float ang = atan(vUv.y - 0.5, vUv.x - 0.5);
     float sweep = exp(-pow((mod(ang - uGlintAng + PI, TAU) - PI) / 0.22, 2.0));
@@ -1042,10 +1053,8 @@ const brassFragment = /* glsl */ `
   }
 `;
 
-// A child's fingers: warm skin; light from the low glow passing through the thin edges and coming
-// out warm red on the far side (the same warm glow the cell holds inside it); creases at the
-// knuckles, a cuticle at each short bitten nail, a paper plaster, a smudge of ink. vL is the
-// position in the loupe's own space, where the joints and the ink are placed.
+// A child's fingers: warm skin with fine pores & dermal ridges, deeper knuckle & inter-finger AO,
+// hemoglobin subsurface warmth, matte woven-cotton bandage bump, and subtle translucent keratin nails.
 const skinVertex = /* glsl */ `
   uniform mat4 uLoupeInv;
   varying vec3 vWorld, vN, vObj, vL;
@@ -1075,77 +1084,124 @@ const skinFragment = /* glsl */ `
   void main() {
     vec3 N = normalize(vN);
     vec3 V = normalize(cameraPosition - vWorld);
-    float nv = clamp(dot(N, V), 0.0, 1.0);
+    vec3 upRef = abs(N.y) < 0.92 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+    vec3 T = normalize(cross(upRef, N));
+    vec3 B = cross(N, T);
+
     vec3 alb = uSkin;
+    float poreMicro = 0.5;
     if (uKind < 0.5) {
-      alb *= 0.96 + 0.07 * vn2(vL.xz * 0.9 + vL.y * 0.5);
-      // Knuckle creases: a few soft folds across the back of each joint (shading, not lines).
+      // Fine procedural skin pores & curved dermal-ridge micro-normal bump
+      vec2 pCoord = vL.xz * 7.6 + vec2(vL.y * 4.2, -vL.y * 3.6);
+      float p0 = vn2(pCoord);
+      float px = vn2(pCoord + vec2(0.32, 0.0)) - p0;
+      float py = vn2(pCoord + vec2(0.0, 0.32)) - p0;
+      float ridgePhase = dot(vL.xz, vec2(14.5, 9.2)) + vn2(vL.xz * 2.4 + vL.y * 0.6) * 3.8;
+      float ridgeSlope = cos(ridgePhase);
+      N = normalize(N + T * (0.048 * px + 0.026 * ridgeSlope) + B * (0.048 * py + 0.018 * sin(ridgePhase)));
+      poreMicro = p0;
+
+      alb *= 0.95 + 0.07 * vn2(vL.xz * 0.9 + vL.y * 0.5) - 0.025 * (1.0 - p0);
+      // Deeper knuckle creases & joint AO folds across the back of each joint
+      float knuckleAO = 0.0;
       for (int i = 0; i < 4; i++) {
         vec3 d = vL - uJoints[i].xyz;
         float along = dot(d, uJointAx[i]);
         float near = exp(-dot(d, d) / (uJoints[i].w * uJoints[i].w * 2.2));
-        float folds = 0.5 + 0.5 * cos(along * 5.2);
-        alb *= 1.0 - 0.13 * near * folds * exp(-along * along / 3.0);
+        float folds = 0.5 + 0.5 * cos(along * 5.4);
+        knuckleAO = max(knuckleAO, near * folds * exp(-along * along / 3.2));
       }
+      // Inter-finger & underside crevice AO where the middle finger curls beneath the index & brass rim
+      float cleftAO = smoothstep(5.5, -8.5, vL.y) * smoothstep(0.45, -0.35, N.y) * 0.24;
+      alb *= 1.0 - 0.18 * knuckleAO - cleftAO;
+
       // A smudge of violet ink, as from a fountain pen.
       vec3 dI = vL - uInk.xyz;
       dI.z *= 0.35; // smeared along the finger
       float ragged = vn2(vL.xz * 1.1 + 3.0) * 0.6 + vn2(vL.xz * 3.3) * 0.4;
       float ink = (1.0 - smoothstep(uInk.w * 0.25, uInk.w, length(dI) + (ragged - 0.5) * uInk.w * 0.9)) * (0.45 + 0.55 * ragged);
       alb = mix(alb, uInkCol, ink * 0.5);
-      // Warmer, redder skin at the knuckles and the fingertips.
+      // Warmer, rosier hemoglobin flush at the knuckles and fingertips.
       float flush = 0.0;
-      for (int i = 0; i < 4; i++) flush = max(flush, exp(-dot(vL - uJoints[i].xyz, vL - uJoints[i].xyz) / 30.0));
-      alb *= mix(vec3(1.0), vec3(1.02, 0.9, 0.86), flush * 0.6);
+      for (int i = 0; i < 4; i++) flush = max(flush, exp(-dot(vL - uJoints[i].xyz, vL - uJoints[i].xyz) / 32.0));
+      alb *= mix(vec3(1.0), vec3(1.04, 0.87, 0.82), flush * 0.68);
     } else if (uKind > 1.5) {
-      // Plaster: woven fabric, a row of tiny breathing holes, its gauze pad paler.
-      float holes = smoothstep(0.32, 0.18, length(fract(vUv * vec2(22.0, 6.0)) - 0.5));
-      alb *= 1.0 - 0.1 * holes - 0.05 * vn2(vUv * 90.0);
+      // Matte woven-cotton bandage: warp & weft threads + linen bump + recessed breathing holes
+      float warp = sin(vUv.x * 260.0);
+      float weft = sin(vUv.y * 92.0);
+      float weave = warp * weft;
+      float cloth = vn2(vUv * 72.0);
+      N = normalize(N + T * (0.11 * cos(vUv.x * 260.0) * weft) + B * (0.10 * warp * cos(vUv.y * 92.0) + 0.05 * (cloth - 0.5)));
+      vec2 hc = fract(vUv * vec2(22.0, 6.0)) - 0.5;
+      float hDist = length(hc);
+      float holes = smoothstep(0.30, 0.16, hDist);
+      float holeRim = smoothstep(0.36, 0.24, hDist) * (1.0 - holes);
+      alb *= 1.0 - 0.17 * holes - 0.05 * holeRim - 0.045 * cloth + 0.03 * weave;
+    } else {
+      // Subtle longitudinal keratin micro-ridges on fingernails
+      float kRidge = cos(vObj.x * 58.0);
+      N = normalize(N + T * (0.028 * kRidge));
     }
+
+    float nv = clamp(dot(N, V), 0.0, 1.0);
     vec3 L = glowL();
     float nl = dot(N, L);
     vec3 E = skyLight(N);
     vec3 col = alb * E;
     if (uKind < 1.5) {
-      // Skin scatters light under itself: the shaded side stays warm instead of going grey.
-      col += alb * vec3(0.12, 0.04, 0.025) * (1.0 - clamp(nl * 0.5 + 0.5, 0.0, 1.0)) * uExpo;
+      // Hemoglobin subsurface scatter: shaded side glows warm rosy-amber instead of going grey
+      float wrapShadow = 1.0 - clamp(nl * 0.5 + 0.5, 0.0, 1.0);
+      col += alb * vec3(0.18, 0.055, 0.030) * wrapShadow * uExpo;
       // Light through the finger from the glow: on the far side, where the chord through the finger
       // along the light is short, it comes out red-orange (red travels furthest in skin).
       float chord = 2.0 * uThick * max(-nl, 0.0) + 0.35;
-      vec3 trans = exp(-chord / vec3(3.2, 1.15, 0.6));
-      float far = smoothstep(0.05, -0.25, nl);
-      col += uGlowSkin * trans * far * (0.4 + 0.6 * pow(1.0 - nv, 1.5)) * 3.2 * uExpo;
-      // At the silhouette the finger is thin: the low light shines through its edges warm red,
-      // strongest on the side turned from the glow, and a paler lit rim on the side facing it.
+      vec3 trans = exp(-chord / vec3(3.4, 1.15, 0.58));
+      float far = smoothstep(0.08, -0.25, nl);
+      col += uGlowSkin * trans * far * (0.42 + 0.58 * pow(1.0 - nv, 1.5)) * 3.5 * uExpo;
+      // At the silhouette the finger is thin: warm crimson-orange rim glow, soft lit edge toward glow
       float edgeT = pow(1.0 - nv, 2.2);
-      col += uGlowSkin * vec3(1.0, 0.4, 0.2) * edgeT * (0.3 + 0.7 * smoothstep(0.35, -0.3, nl)) * 1.25 * uExpo;
-      col += uLightGlow * vec3(1.0, 0.9, 0.8) * pow(1.0 - nv, 3.0) * smoothstep(-0.1, 0.4, nl) * 0.5 * uExpo;
+      col += uGlowSkin * vec3(1.0, 0.38, 0.18) * edgeT * (0.34 + 0.66 * smoothstep(0.35, -0.3, nl)) * 1.35 * uExpo;
+      col += uLightGlow * vec3(1.0, 0.9, 0.8) * pow(1.0 - nv, 3.0) * smoothstep(-0.1, 0.4, nl) * 0.42 * uExpo;
+      // Delicate pore-broken skin micro-satin sheen (zero plastic gloss)
+      if (uKind < 0.5) {
+        float skinSpec = pow(max(dot(N, normalize(L + V)), 0.0), 18.0) * (0.55 + 0.45 * poreMicro);
+        col += uLightGlow * skinSpec * 0.055 * uExpo;
+      }
     } else {
-      col += uGlowSkin * pow(1.0 - nv, 3.0) * 0.05 * uExpo;
+      // Ultra-matte cotton bandage rim (no cylinder glare)
+      col += uLightGlow * pow(1.0 - nv, 3.5) * 0.025 * uExpo;
     }
     if (uKind > 0.5 && uKind < 1.5) {
-      // Nail: a pale, short free edge (bitten), a pink cuticle at its base, and a soft sheen.
-      col = mix(col, skyLight(N) * vec3(0.95, 0.92, 0.9), smoothstep(0.6, 0.9, vObj.z) * 0.3);
-      col = mix(col, col * vec3(1.0, 0.86, 0.84), smoothstep(-0.6, -0.9, vObj.z) * 0.5);
-      float gl = pow(max(dot(reflect(-V, N), glowL()), 0.0), 30.0);
-      col += min(skyColor(reflect(-V, N)), vec3(1.5)) * 0.06 + uLightGlow * gl * 0.8;
+      // Subtler translucent keratin nail: pale crescent lunula at base, short free edge, soft satin sheen
+      float lunula = 1.0 - smoothstep(-0.78, -0.34, vObj.z - 0.34 * vObj.x * vObj.x);
+      col = mix(col, E * vec3(0.92, 0.88, 0.85), lunula * 0.28);
+      col = mix(col, E * vec3(0.94, 0.91, 0.87), smoothstep(0.62, 0.92, vObj.z) * 0.28);
+      col = mix(col, col * vec3(1.0, 0.85, 0.82), smoothstep(-0.65, -0.92, vObj.z) * 0.48);
+      float gl = pow(max(dot(reflect(-V, N), glowL()), 0.0), 22.0);
+      col += min(skyColor(reflect(-V, N)), vec3(1.3)) * 0.035 + uLightGlow * gl * 0.34;
     }
     gl_FragColor = vec4(col, 1.0);
   }
 `;
 
 // The glass: the mid layer seen through it, magnified by M about its axis (inverted when M < 0),
-// with a little barrel distortion and colour fringing toward its rim, and the sky faint on its face.
+// reading cleanly from the fixed portalTarget sub-viewport, with subtle optical lens bloom,
+// warm bezel-seat edge reflection, and whisper-fine backlit micro-dust specks.
 const glassFragment = /* glsl */ `
   ${NOISE}
   ${SKY}
   uniform sampler2D tPortal, tPortalBlur;
   uniform float uBlurMix, uM, uDiscR, uBarrel, uFringe, uVignette;
   uniform vec2 uC, uRectC, uRectS;
+  uniform vec2 uPortalUvScale, uPortalUvMin, uPortalUvMax;
+  uniform vec2 uPortalBlurUvScale, uPortalBlurUvMin, uPortalBlurUvMax;
   varying vec3 vWorld, vN, vObj;
   varying vec2 vUv;
   vec3 look(vec2 st) {
-    return mix(texture2D(tPortal, st).rgb, texture2D(tPortalBlur, st).rgb, uBlurMix);
+    vec2 s = clamp(st, vec2(0.0), vec2(1.0));
+    vec2 uvS = clamp(s * uPortalUvScale, uPortalUvMin, uPortalUvMax);
+    vec2 uvB = clamp(s * uPortalBlurUvScale, uPortalBlurUvMin, uPortalBlurUvMax);
+    return mix(texture2D(tPortal, uvS).rgb, texture2D(tPortalBlur, uvB).rgb, uBlurMix);
   }
   void main() {
     vec2 rel = gl_FragCoord.xy - uC;
@@ -1166,7 +1222,14 @@ const glassFragment = /* glsl */ `
     vec3 N = normalize(vN);
     vec3 V = normalize(cameraPosition - vWorld);
     float nv = abs(dot(N, V));
-    col += skyColor(reflect(-V, N)) * (0.025 + 0.4 * pow(1.0 - nv, 5.0)) * uExpo;
+    // Subtle optical lens bloom & warm internal brass-seat ring reflection
+    float rimEdge = smoothstep(0.84, 0.99, r);
+    col += uGlow * (0.016 * (1.0 - 0.45 * r) + 0.055 * rimEdge * vec3(1.05, 0.88, 0.62)) * uExpo;
+    // Sparse backlit optical micro-dust specks on the outdoor glass surface
+    float dustField = vn2(vUv * 44.0 + vec2(1.7, 3.1)) * vn2(vUv * 79.0 - vec2(2.3, 4.7));
+    float dust = smoothstep(0.76, 0.92, dustField) * (0.35 + 0.65 * smoothstep(0.2, 0.92, r));
+    col += (uSun * 0.14 + uHorizon * 0.10) * dust * uExpo;
+    col += skyColor(reflect(-V, N)) * (0.028 + 0.42 * pow(1.0 - nv, 5.0)) * uExpo;
     gl_FragColor = vec4(col, 1.0);
   }
 `;
@@ -1248,12 +1311,14 @@ const backdropFragment = /* glsl */ `
   uniform mat4 uMainVP;
   uniform float uShade;
   uniform vec3 uShadeCol;
+  uniform vec2 uFarUvScale, uFarUvMin, uFarUvMax;
   varying vec3 vWorld, vN, vObj;
   varying vec2 vUv;
   void main() {
     vec4 c = uMainVP * vec4(vWorld, 1.0);
     vec2 uv = clamp(c.xy / c.w * 0.5 + 0.5, 0.001, 0.999);
-    vec3 col = texture2D(tFar, uv).rgb;
+    vec2 fuv = clamp(uv * uFarUvScale, uFarUvMin, uFarUvMax);
+    vec3 col = texture2D(tFar, fuv).rgb;
     // The child leaning in over the leaf (The First Morning, shot 2), too close and too far out of
     // focus to be anything but shadow: their body hides the yard and the lit door from the top of
     // the frame down. It lies behind the tear, the beads and the leaf, which stay lit in front of it.
@@ -1267,24 +1332,34 @@ const backdropFragment = /* glsl */ `
 
 // ------------------------------------------------------------------------------- blur helper
 // A Gaussian blur of any size: the source is halved until the kernel fits in a few texels, then
-// blurred in two passes. Premultiplied alpha blurs correctly.
+// blurred in two passes into pre-allocated fixed targets using dynamic sub-viewports (zero FBO
+// reallocations mid-dive). Premultiplied alpha blurs correctly.
 const blurVertex = /* glsl */ `varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`;
 const downFragment = /* glsl */ `
-  uniform sampler2D tSrc; uniform vec2 uTexel; varying vec2 vUv;
+  uniform sampler2D tSrc;
+  uniform vec2 uTexel, uUvScale, uUvMin, uUvMax;
+  varying vec2 vUv;
   void main() {
-    vec4 a = texture2D(tSrc, vUv + uTexel * vec2(-0.5, -0.5)) + texture2D(tSrc, vUv + uTexel * vec2(0.5, -0.5));
-    vec4 b = texture2D(tSrc, vUv + uTexel * vec2(-0.5, 0.5)) + texture2D(tSrc, vUv + uTexel * vec2(0.5, 0.5));
+    vec2 uv = vUv * uUvScale;
+    vec4 a = texture2D(tSrc, clamp(uv + uTexel * vec2(-0.5, -0.5), uUvMin, uUvMax))
+           + texture2D(tSrc, clamp(uv + uTexel * vec2(0.5, -0.5), uUvMin, uUvMax));
+    vec4 b = texture2D(tSrc, clamp(uv + uTexel * vec2(-0.5, 0.5), uUvMin, uUvMax))
+           + texture2D(tSrc, clamp(uv + uTexel * vec2(0.5, 0.5), uUvMin, uUvMax));
     gl_FragColor = (a + b) * 0.25;
   }
 `;
 const gaussFragment = /* glsl */ `
-  uniform sampler2D tSrc; uniform vec2 uStep; uniform float uSigma; varying vec2 vUv;
+  uniform sampler2D tSrc;
+  uniform vec2 uStep, uUvScale, uUvMin, uUvMax;
+  uniform float uSigma;
+  varying vec2 vUv;
   void main() {
+    vec2 uv = vUv * uUvScale;
     vec4 acc = vec4(0.0); float wsum = 0.0;
     for (int i = -7; i <= 7; i++) {
       float x = float(i);
       float w = exp(-0.5 * x * x / (uSigma * uSigma));
-      acc += texture2D(tSrc, vUv + uStep * x) * w;
+      acc += texture2D(tSrc, clamp(uv + uStep * x, uUvMin, uUvMax)) * w;
       wsum += w;
     }
     gl_FragColor = acc / wsum;
@@ -1294,47 +1369,123 @@ const gaussFragment = /* glsl */ `
 class Blur {
   constructor() {
     this.targets = [];
-    this.down = new THREE.ShaderMaterial({ uniforms: { tSrc: { value: null }, uTexel: { value: new THREE.Vector2() } }, vertexShader: blurVertex, fragmentShader: downFragment, depthTest: false, depthWrite: false });
-    this.gauss = new THREE.ShaderMaterial({ uniforms: { tSrc: { value: null }, uStep: { value: new THREE.Vector2() }, uSigma: { value: 1 } }, vertexShader: blurVertex, fragmentShader: gaussFragment, depthTest: false, depthWrite: false });
+    this.uvScale = new THREE.Vector2(1, 1);
+    this.uvMin = new THREE.Vector2(0, 0);
+    this.uvMax = new THREE.Vector2(1, 1);
+    this.down = new THREE.ShaderMaterial({
+      uniforms: {
+        tSrc: { value: null },
+        uTexel: { value: new THREE.Vector2() },
+        uUvScale: { value: new THREE.Vector2(1, 1) },
+        uUvMin: { value: new THREE.Vector2(0, 0) },
+        uUvMax: { value: new THREE.Vector2(1, 1) },
+      },
+      vertexShader: blurVertex,
+      fragmentShader: downFragment,
+      depthTest: false,
+      depthWrite: false,
+    });
+    this.gauss = new THREE.ShaderMaterial({
+      uniforms: {
+        tSrc: { value: null },
+        uStep: { value: new THREE.Vector2() },
+        uSigma: { value: 1 },
+        uUvScale: { value: new THREE.Vector2(1, 1) },
+        uUvMin: { value: new THREE.Vector2(0, 0) },
+        uUvMax: { value: new THREE.Vector2(1, 1) },
+      },
+      vertexShader: blurVertex,
+      fragmentShader: gaussFragment,
+      depthTest: false,
+      depthWrite: false,
+    });
     this.quad = new FullScreenQuad(this.down);
+  }
+
+  // Pre-allocates pyramid targets [0..4] and ping-pong targets [10, 11] once per setSize().
+  preallocate(maxW, maxH) {
+    let cw = Math.max(1, Math.floor(maxW));
+    let ch = Math.max(1, Math.floor(maxH));
+    const ensureExact = (i, w, h) => {
+      let t = this.targets[i];
+      if (!t) t = this.targets[i] = new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, depthBuffer: false });
+      else if (t.width !== w || t.height !== h) t.setSize(w, h);
+    };
+    ensureExact(10, cw, ch);
+    ensureExact(11, cw, ch);
+    for (let k = 0; k < 5; k++) {
+      cw = Math.max(1, Math.ceil(cw / 2));
+      ch = Math.max(1, Math.ceil(ch / 2));
+      ensureExact(k, cw, ch);
+    }
   }
 
   target(i, w, h) {
     let t = this.targets[i];
     if (!t) t = this.targets[i] = new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, depthBuffer: false });
-    if (t.width !== w || t.height !== h) t.setSize(w, h);
+    else if (t.width < w || t.height < h) t.setSize(Math.max(t.width, w), Math.max(t.height, h));
     return t;
   }
 
-  // Returns the texture of `src` (w x h) blurred by a Gaussian of `sigma` source pixels.
-  run(renderer, src, w, h, sigma) {
-    if (!(sigma > 0.35)) return src;
-    let tex = src, cw = w, ch = h, scale = 1, k = 0;
+  // Returns the texture of `src` (active sub-rect w x h inside srcFullW x srcFullH) blurred by `sigma` pixels.
+  run(renderer, src, w, h, sigma, srcFullW = w, srcFullH = h) {
+    if (!(sigma > 0.35)) {
+      this.uvScale.set(w / srcFullW, h / srcFullH);
+      this.uvMin.set(0.5 / srcFullW, 0.5 / srcFullH);
+      this.uvMax.set(Math.max(0.5, w - 0.5) / srcFullW, Math.max(0.5, h - 0.5) / srcFullH);
+      return src;
+    }
+    let tex = src, cw = w, ch = h, fw = srcFullW, fh = srcFullH, scale = 1, k = 0;
     while (sigma * scale > 2.2 && scale > 1 / 32) {
       const nw = Math.max(1, Math.ceil(cw / 2)), nh = Math.max(1, Math.ceil(ch / 2));
       const t = this.target(k++, nw, nh);
-      this.down.uniforms.tSrc.value = tex;
-      this.down.uniforms.uTexel.value.set(1 / cw, 1 / ch);
+      t.viewport.set(0, 0, nw, nh);
+      t.scissor.set(0, 0, nw, nh);
+      t.scissorTest = true;
+      const du = this.down.uniforms;
+      du.tSrc.value = tex;
+      du.uTexel.value.set(1 / fw, 1 / fh);
+      du.uUvScale.value.set(cw / fw, ch / fh);
+      du.uUvMin.value.set(0.5 / fw, 0.5 / fh);
+      du.uUvMax.value.set(Math.max(0.5, cw - 0.5) / fw, Math.max(0.5, ch - 0.5) / fh);
       this.quad.material = this.down;
       renderer.setRenderTarget(t);
       this.quad.render(renderer);
       tex = t.texture;
       cw = nw;
       ch = nh;
+      fw = t.width;
+      fh = t.height;
       scale /= 2;
     }
     const s = Math.max(sigma * scale, 0.3);
     const a = this.target(10, cw, ch), b = this.target(11, cw, ch);
+    a.viewport.set(0, 0, cw, ch);
+    a.scissor.set(0, 0, cw, ch);
+    a.scissorTest = true;
+    b.viewport.set(0, 0, cw, ch);
+    b.scissor.set(0, 0, cw, ch);
+    b.scissorTest = true;
     this.quad.material = this.gauss;
-    this.gauss.uniforms.uSigma.value = s;
-    this.gauss.uniforms.tSrc.value = tex;
-    this.gauss.uniforms.uStep.value.set(1 / cw, 0);
+    const gu = this.gauss.uniforms;
+    gu.uSigma.value = s;
+    gu.tSrc.value = tex;
+    gu.uStep.value.set(1 / fw, 0);
+    gu.uUvScale.value.set(cw / fw, ch / fh);
+    gu.uUvMin.value.set(0.5 / fw, 0.5 / fh);
+    gu.uUvMax.value.set(Math.max(0.5, cw - 0.5) / fw, Math.max(0.5, ch - 0.5) / fh);
     renderer.setRenderTarget(a);
     this.quad.render(renderer);
-    this.gauss.uniforms.tSrc.value = a.texture;
-    this.gauss.uniforms.uStep.value.set(0, 1 / ch);
+    gu.tSrc.value = a.texture;
+    gu.uStep.value.set(0, 1 / a.height);
+    gu.uUvScale.value.set(cw / a.width, ch / a.height);
+    gu.uUvMin.value.set(0.5 / a.width, 0.5 / a.height);
+    gu.uUvMax.value.set(Math.max(0.5, cw - 0.5) / a.width, Math.max(0.5, ch - 0.5) / a.height);
     renderer.setRenderTarget(b);
     this.quad.render(renderer);
+    this.uvScale.set(cw / b.width, ch / b.height);
+    this.uvMin.set(0.5 / b.width, 0.5 / b.height);
+    this.uvMax.set(Math.max(0.5, cw - 0.5) / b.width, Math.max(0.5, ch - 0.5) / b.height);
     return b.texture;
   }
 
@@ -1357,6 +1508,8 @@ const compositeFragment = /* glsl */ `
   uniform float uZNear, uZFar, uFocus, uAS, uSlab, uMaxR, uInf;
   uniform vec3 uShadeCol;
   uniform vec2 uRes, uHalf;
+  uniform vec2 uBlurUvScale, uBlurUvMin, uBlurUvMax;
+  uniform vec2 uNearUvScale, uNearUvMin, uNearUvMax;
   varying vec2 vUv;
   // This pixel's own circle (half-resolution px), from the full-resolution depth.
   float cocFull(vec2 uv) {
@@ -1366,7 +1519,8 @@ const compositeFragment = /* glsl */ `
     return min(max(abs(1.0 / z - 1.0 / uFocus) - uSlab, 0.0) * uAS, uMaxR);
   }
   vec3 mid(vec2 uv) {
-    vec3 c = mix(texture2D(tDiffuse, uv).rgb, texture2D(tBlur, uv).rgb, uBlurMix);
+    vec2 buv = clamp(uv * uBlurUvScale, uBlurUvMin, uBlurUvMax);
+    vec3 c = mix(texture2D(tDiffuse, uv).rgb, texture2D(tBlur, buv).rgb, uBlurMix);
     // The depth of field (The First Morning): in focus, the full-resolution image; out of it, the
     // gathered blur, brought up from half resolution by the four texels round the pixel weighted by
     // how alike their circles are to the pixel's own (so a sharp bead's edge stays the full image's
@@ -1404,7 +1558,7 @@ const compositeFragment = /* glsl */ `
       col.r = mid(0.5 + (u0 - 0.5) * (1.0 + fr)).r;
       col.g = mid(u0).g;
       col.b = mid(0.5 + (u0 - 0.5) * (1.0 - fr)).b;
-      col = mix(mid(uv), col, uGlass);
+      if (uGlass < 0.999) col = mix(mid(uv), col, uGlass);
     } else col = mid(uv);
     // The child leaning in over the leaf, too close to be anything but shadow: the top of the frame
     // darkens softly toward deep lilac.
@@ -1412,7 +1566,8 @@ const compositeFragment = /* glsl */ `
       float s = smoothstep(0.35, 1.08, uv.y + 0.06 * sin(uv.x * 3.1 + 0.4)) * uShade;
       col *= mix(vec3(1.0), uShadeCol, s);
     }
-    vec4 n = texture2D(tNear, uv) * uNear;
+    vec2 nuv = clamp(uv * uNearUvScale, uNearUvMin, uNearUvMax);
+    vec4 n = texture2D(tNear, nuv) * uNear;
     col = col * (1.0 - n.a) + n.rgb;
     if (uDofDebug > 0.0) col = vec3(texture2D(tDof, uv).a / uDofDebug);
     gl_FragColor = vec4(col * uExpo, 1.0);
@@ -1699,6 +1854,12 @@ export class GardenPass extends Pass {
         uDiscR: { value: 500 },
         uExpo: { value: 1 },
         uRes: { value: new THREE.Vector2(1, 1) },
+        uBlurUvScale: { value: new THREE.Vector2(1, 1) },
+        uBlurUvMin: { value: new THREE.Vector2(0, 0) },
+        uBlurUvMax: { value: new THREE.Vector2(1, 1) },
+        uNearUvScale: { value: new THREE.Vector2(1, 1) },
+        uNearUvMin: { value: new THREE.Vector2(0, 0) },
+        uNearUvMax: { value: new THREE.Vector2(1, 1) },
         tDof: { value: null },
         uDof: { value: 0 },
         uShade: { value: 0 },
@@ -1732,10 +1893,16 @@ export class GardenPass extends Pass {
       const t = g.midLow;
       u.tDiffuse.value = t.texture;
       u.tBlur.value = this.blur.run(renderer, t.texture, t.width, t.height, sigma * (t.height / h));
+      u.uBlurUvScale.value.copy(this.blur.uvScale);
+      u.uBlurUvMin.value.copy(this.blur.uvMin);
+      u.uBlurUvMax.value.copy(this.blur.uvMax);
       u.uBlurMix.value = 1;
     } else {
       u.tDiffuse.value = readBuffer.texture;
       u.tBlur.value = this.blur.run(renderer, readBuffer.texture, w, h, sigma);
+      u.uBlurUvScale.value.copy(this.blur.uvScale);
+      u.uBlurUvMin.value.copy(this.blur.uvMin);
+      u.uBlurUvMax.value.copy(this.blur.uvMax);
       u.uBlurMix.value = sigma > 0.35 ? 1 : 0;
     }
     // The First Morning's depth of field, from the scene pass's own depth.
@@ -1760,6 +1927,9 @@ export class GardenPass extends Pass {
     u.uShade.value = 0; // (the shade lies on the backdrop: see backdropFragment)
     u.tNear.value = g.nearTexture;
     u.uNear.value = g.nearTexture && g.loupeOn ? 1 : 0;
+    u.uNearUvScale.value.copy(g.blurNear.uvScale);
+    u.uNearUvMin.value.copy(g.blurNear.uvMin);
+    u.uNearUvMax.value.copy(g.blurNear.uvMax);
     u.uGlass.value = g.glass.on;
     u.uBarrel.value = g.glass.barrel;
     u.uFringe.value = g.glass.fringe;
@@ -1993,11 +2163,11 @@ export class Garden {
       uTeeth: { value: LEAF.teeth },
       uBend: { value: LEAF.bend },
       uBendPhase: { value: LEAF.phase },
-      uLeafA: { value: c(0x78ad8c) },
-      uLeafB: { value: c(0x9fc99a) },
-      uVein: { value: c(0xd4e8cc) },
-      uLeafEdge: { value: c(0xd0dc9e) },
-      uLeafDeep: { value: c(0x4f8577) },
+      uLeafA: { value: c(0x56876a) },
+      uLeafB: { value: c(0x7aa47a) },
+      uVein: { value: c(0xc5dec0) },
+      uLeafEdge: { value: c(0xb6cb8b) },
+      uLeafDeep: { value: c(0x2c524b) },
     };
   }
 
@@ -2011,10 +2181,10 @@ export class Garden {
       ...blade,
       uBeads: { value: this.beadUniform },
       uNB: { value: 0 },
-      uLilac: { value: new THREE.Color(0.66, 0.6, 0.86) },
+      uLilac: { value: new THREE.Color(0.62, 0.58, 0.86) },
       uCaustic: { value: new THREE.Color(0.55, 0.5, 0.42) },
-      uHair: { value: sceneColor(0xeef0f4) },
-      uSheen: { value: new THREE.Color(0.55, 0.55, 0.6) },
+      uHair: { value: sceneColor(0xf2f4f8) },
+      uSheen: { value: new THREE.Color(0.68, 0.70, 0.76) },
       uFocus: { value: EYE_H },
       uPupil: { value: 0 },
       uPxScale: { value: 1 },
@@ -2244,10 +2414,10 @@ export class Garden {
     const far = this.farScene;
     far.background = sceneColor(0x2a2638);
     const blade = this.bladeUniforms();
-    blade.uLeafA.value = sceneColor(0x5f9274);
-    blade.uLeafB.value = sceneColor(0x86b48a);
-    blade.uVein.value = sceneColor(0xa9cfa9);
-    blade.uLeafDeep.value = sceneColor(0x3f6a64);
+    blade.uLeafA.value = sceneColor(0x447058);
+    blade.uLeafB.value = sceneColor(0x648d68);
+    blade.uVein.value = sceneColor(0x93b992);
+    blade.uLeafDeep.value = sceneColor(0x22413b);
     this.farExpo = { value: 0.62 };
     const mat = new THREE.ShaderMaterial({
       uniforms: {
@@ -2259,7 +2429,7 @@ export class Garden {
         uLilac: { value: new THREE.Color(0.7, 0.66, 0.85) },
         uCaustic: { value: new THREE.Color(0, 0, 0) },
         uHair: { value: sceneColor(0xeef0f4) },
-        uSheen: { value: new THREE.Color(0.5, 0.5, 0.55) },
+        uSheen: { value: new THREE.Color(0.55, 0.56, 0.62) },
         uFocus: { value: EYE_H },
         uPupil: { value: 0 },
         uPxScale: { value: 1 },
@@ -2280,7 +2450,7 @@ export class Garden {
     ].map((L) => {
       const m = mat.clone();
       m.uniforms = { ...mat.uniforms, uR0: { value: L.R0 }, uLobes: { value: L.lobes }, uBend: { value: L.bend }, uBendPhase: { value: L.phase }, uTeeth: { value: L.teeth }, uSinus: { value: L.sinus } };
-      return { L, geo: leafGeometry(L, 64, 160), mat: m };
+      return { L, geo: leafGeometry(L, 56, 136), mat: m };
     });
     this.farVariants = variants;
     const farBeads = [];
@@ -2351,8 +2521,17 @@ export class Garden {
 
     // The backdrop: a plane far below in the mid layer that shows the blurred far layer.
     this.farTarget = null;
+    this._hasFar = false;
     this.backdropMat = new THREE.ShaderMaterial({
-      uniforms: { tFar: { value: null }, uMainVP: { value: new THREE.Matrix4() }, uShade: { value: 0 }, uShadeCol: { value: new THREE.Color(0.12, 0.1, 0.17) } },
+      uniforms: {
+        tFar: { value: null },
+        uMainVP: { value: new THREE.Matrix4() },
+        uShade: { value: 0 },
+        uShadeCol: { value: new THREE.Color(0.12, 0.1, 0.17) },
+        uFarUvScale: { value: new THREE.Vector2(1, 1) },
+        uFarUvMin: { value: new THREE.Vector2(0, 0) },
+        uFarUvMax: { value: new THREE.Vector2(1, 1) },
+      },
       vertexShader: meshVertex,
       fragmentShader: backdropFragment,
       depthWrite: false,
@@ -2389,31 +2568,122 @@ export class Garden {
     if (this.hairCones) this.hairCones.visible = on;
   }
 
-  // Compiles every program the Garden can draw (the leaf, the beads and the merge, the yard, the
-  // loupe, the composite, the depth of field and the blurs) while the screen is still black, so no
-  // first use stalls a beat on a real GPU (the merge first draws at the tear's contact, the yard and
-  // the depth of field at the reveal).
-  warmUp(renderer) {
-    const prev = renderer.getRenderTarget();
-    const rt = this.farTarget ?? new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType });
-    renderer.setRenderTarget(rt);
-    renderer.compile(this.scene, this.camera);
-    renderer.compile(this.farScene, this.camera);
-    renderer.compile(this.nearScene, this.camera);
+  // Returns an array of small warmup thunks so intro.js can time-slice shader compilation
+  // (1 step per frame) without stalling preroll or the hub. Temporarily toggles hidden meshes
+  // (loupe, disc, leaf, shells) visible while compiling so every shader compiles cleanly, and
+  // skips DepthOfField compilation + 8-FBO allocation unless this.morning is true.
+  warmUpSteps(renderer = this.renderer) {
+    const r = renderer ?? this.renderer;
     const p = this.pass;
-    const mats = [p.material, p.dof.prep, p.dof.max, p.dof.gather, p.dof.down, p.dof.post, p.blur.down, p.blur.gauss];
-    const scene = new THREE.Scene();
-    const geo = new THREE.PlaneGeometry(2, 2);
-    for (const m of mats) scene.add(new THREE.Mesh(geo, m));
-    renderer.compile(scene, _ortho);
-    geo.dispose();
-    // The depth of field's passes once into their own targets (allocates them now, not at the reveal).
-    if (this.farTarget) {
-      const { x: w, y: h } = this.size;
-      p.dof.run(renderer, this.farTarget.texture, this.farTarget.texture, w, h, this.camera, { A: 1, focus: 50, slab: 0, maxR1080: 48 });
+    const withTarget = (fn) => {
+      const prev = r.getRenderTarget();
+      const rt = prev ?? this.farTarget ?? new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType });
+      if (rt !== prev) r.setRenderTarget(rt);
+      try {
+        fn();
+      } finally {
+        if (rt !== prev) {
+          if (rt !== this.farTarget) rt.dispose();
+          r.setRenderTarget(prev);
+        }
+      }
+    };
+
+    const steps = [
+      // 1. Mid-layer scene (leaf, hair shells, beads, glass disc, backdrop)
+      () => withTarget(() => {
+        const vis = [
+          [this.leaf, this.leaf.visible],
+          [this.beadMesh, this.beadMesh.visible],
+          [this.backdrop, this.backdrop.visible],
+          [this.disc, this.disc.visible],
+          [this.mergeMesh, this.mergeMesh.visible],
+          [this.backdropSky, this.backdropSky.visible],
+          ...(this.hairCones ? [[this.hairCones, this.hairCones.visible]] : []),
+          ...this.shells.map((m) => [m, m.visible]),
+        ];
+        this.leaf.visible = true;
+        this.beadMesh.visible = true;
+        this.backdrop.visible = true;
+        this.disc.visible = true;
+        for (const m of this.shells) m.visible = true;
+        if (this.morning) {
+          this.mergeMesh.visible = true;
+          this.backdropSky.visible = true;
+          if (this.hairCones) this.hairCones.visible = true;
+        }
+        try {
+          r.compile(this.scene, this.camera);
+        } finally {
+          for (const [obj, v] of vis) obj.visible = v;
+        }
+      }),
+      // 2. Near-layer loupe & fingers (temporarily make loupe visible so brass/skin/nail/plaster compile!)
+      () => withTarget(() => {
+        const wasLoupe = this.loupe.visible;
+        this.loupe.visible = true;
+        try {
+          r.compile(this.nearScene, this.camera);
+        } finally {
+          this.loupe.visible = wasLoupe;
+        }
+      }),
+      // 3. Far-layer leaves, beads, soil & pot rim (and yard only when morning is true)
+      () => withTarget(() => {
+        const wasYard = this.yard.visible;
+        if (this.morning) this.yard.visible = true;
+        try {
+          r.compile(this.farScene, this.camera);
+        } finally {
+          this.yard.visible = wasYard;
+        }
+      }),
+      // 4. Composite & Gaussian blur passes (strip normal attr to match FullScreenQuad's FullscreenTriangleGeometry!)
+      () => withTarget(() => {
+        const mats = [
+          p.material,
+          p.blur.down, p.blur.gauss,
+          this.blurFar.down, this.blurFar.gauss,
+          this.blurNear.down, this.blurNear.gauss,
+          this.blurPortal.down, this.blurPortal.gauss,
+        ];
+        const scene = new THREE.Scene();
+        const geo = new THREE.PlaneGeometry(2, 2);
+        geo.deleteAttribute('normal');
+        for (const m of mats) scene.add(new THREE.Mesh(geo, m));
+        try {
+          r.compile(scene, _ortho);
+        } finally {
+          geo.dispose();
+        }
+      }),
+    ];
+
+    // 5. Depth of field (ONLY used by The First Morning): skip in standard intro to save 8 FBOs & ~800 ms!
+    if (this.morning) {
+      steps.push(() => withTarget(() => {
+        const mats = [p.dof.prep, p.dof.max, p.dof.gather, p.dof.down, p.dof.post];
+        const scene = new THREE.Scene();
+        const geo = new THREE.PlaneGeometry(2, 2);
+        geo.deleteAttribute('normal');
+        for (const m of mats) scene.add(new THREE.Mesh(geo, m));
+        try {
+          r.compile(scene, _ortho);
+        } finally {
+          geo.dispose();
+        }
+        if (this.farTarget) {
+          const { x: w, y: h } = this.size;
+          p.dof.run(r, this.farTarget.texture, this.farTarget.texture, w, h, this.camera, { A: 1, focus: 50, slab: 0, maxR1080: 48 });
+        }
+      }));
     }
-    if (rt !== this.farTarget) rt.dispose();
-    renderer.setRenderTarget(prev);
+    return steps;
+  }
+
+  // Compiles every program the Garden needs synchronously (used by morning.js & non-sliced fallback).
+  warmUp(renderer = this.renderer) {
+    for (const step of this.warmUpSteps(renderer)) step();
   }
 
   // G.'s loupe: a worn brass bezel round a 15 mm glass, a little ring to hang it by, and the child's
@@ -2429,8 +2699,8 @@ export class Garden {
       uRough: { value: rough },
       uGlint: { value: 0 },
       uGlintAng: { value: 0 },
-      uBrass: { value: sceneColor(0xe8d2a0) },
-      uPatina: { value: sceneColor(0x56523c) },
+      uBrass: { value: sceneColor(0xe6cb92) },
+      uPatina: { value: sceneColor(0x3d3626) },
       uGlintCol: { value: new THREE.Color(3.2, 2.6, 1.9) },
     });
     this.engraveTex = engraving();
@@ -2578,6 +2848,12 @@ export class Garden {
         uFringe: { value: 0.012 },
         uVignette: { value: 0.12 },
         uC: { value: new THREE.Vector2() },
+        uPortalUvScale: { value: new THREE.Vector2(1, 1) },
+        uPortalUvMin: { value: new THREE.Vector2(0, 0) },
+        uPortalUvMax: { value: new THREE.Vector2(1, 1) },
+        uPortalBlurUvScale: { value: new THREE.Vector2(1, 1) },
+        uPortalBlurUvMin: { value: new THREE.Vector2(0, 0) },
+        uPortalBlurUvMax: { value: new THREE.Vector2(1, 1) },
       },
       vertexShader: meshVertex,
       fragmentShader: glassFragment,
@@ -2588,19 +2864,32 @@ export class Garden {
   }
 
   setSize(w, h) {
+    w = Math.max(1, Math.floor(w));
+    h = Math.max(1, Math.floor(h));
     this.size.set(w, h);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
-    // The far layer is always blurred: half resolution is plenty. The near layer is sharp only
-    // during the focus pull onto the glass.
+    this._hasFar = false;
+    // Far & half-res dive targets (half res), near target (samples: 0, Gaussian-blurred),
+    // and fixed capped portalTarget (<= 1024x1024, samples: 0) allocated ONCE here so
+    // dive-sink / dive-push / dive-skin perform ZERO runtime FBO reallocations.
     const fw = Math.max(1, Math.ceil(w / 2)), fh = Math.max(1, Math.ceil(h / 2));
+    const pw = Math.max(64, Math.min(w, 1024)), ph = Math.max(64, Math.min(h, 1024));
     if (!this.farTarget) {
-      this.farTarget = new THREE.WebGLRenderTarget(fw, fh, { type: THREE.HalfFloatType });
-      this.nearTarget = new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, samples: 2 });
+      this.farTarget = new THREE.WebGLRenderTarget(fw, fh, { type: THREE.HalfFloatType, samples: 0 });
+      this.nearTarget = new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, samples: 0 });
+      this.portalTarget = new THREE.WebGLRenderTarget(pw, ph, { type: THREE.HalfFloatType, samples: 0 });
+      this.midLow = new THREE.WebGLRenderTarget(fw, fh, { type: THREE.HalfFloatType, samples: 0 });
     } else {
       this.farTarget.setSize(fw, fh);
       this.nearTarget.setSize(w, h);
+      this.portalTarget.setSize(pw, ph);
+      this.midLow.setSize(fw, fh);
     }
+    this.blurFar?.preallocate(fw, fh);
+    this.blurNear?.preallocate(w, h);
+    this.blurPortal?.preallocate(pw, ph);
+    this.pass?.blur?.preallocate(w, h);
   }
 
   // Where the loupe sits and which way it faces: toward the eye, tilted 8 degrees toward the child.
@@ -2735,32 +3024,64 @@ export class Garden {
     const prevTarget = renderer.getRenderTarget();
     const prevAuto = renderer.autoClear;
     renderer.autoClear = true;
-    // Far layer.
-    const farZ = cam.position.y - (-35);
+
+    const o = this.optics;
+    const far2 = Math.max(o.discC.x, w - o.discC.x) ** 2 + Math.max(o.discC.y, h - o.discC.y) ** 2;
+    this.covered = this.loupeOn && o.discR > 1 && far2 < (o.discR * 0.985) ** 2;
+
+    // Camera distance to tear bead centre & surface gap for aggressive dive occlusion skipping.
+    const distToB = cam.position.distanceTo(B);
+    const gap = distToB - BEAD_R;
+    const halfV = Math.tan(THREE.MathUtils.degToRad(cam.fov / 2));
+    const tanDiag = halfV * Math.hypot(1, cam.aspect);
+    const sinDiag = tanDiag / Math.hypot(1, tanDiag);
+    const beadFillsFrame = !this.morning && this.glass.on > 0 && distToB > 0 && (BEAD_R / distToB) > sinDiag * 1.03;
+
+    // Far layer: skip completely once leaf + tear bead occlude 100% of screen (keep last blurred target).
+    const skipFar = this._hasFar && !this.morning && (this.covered || this.glass.on > 0);
     this.backdropSky.position.copy(cam.position);
     if (this.morning) this.yardSky.position.copy(cam.position);
-    renderer.setRenderTarget(this.farTarget);
-    renderer.render(this.farScene, cam);
-    // The backdrop is blurred as by a wider aperture than the eye's, the way a macro lens isolates
-    // its subject: the leaf in front stays the clear one.
-    const farSigma = this.farSigma1080 != null ? (this.farSigma1080 * (h / 1080)) / 2 : (this.coc(farZ) * 2.2 / 2.4 + 1.2 * (h / 1080)) / 2;
-    this.backdropMat.uniforms.tFar.value = this.blurFar.run(renderer, this.farTarget.texture, this.farTarget.width, this.farTarget.height, farSigma);
+    if (!skipFar) {
+      const farZ = cam.position.y - (-35);
+      renderer.setRenderTarget(this.farTarget);
+      renderer.render(this.farScene, cam);
+      // The backdrop is blurred as by a wider aperture than the eye's, the way a macro lens isolates
+      // its subject: the leaf in front stays the clear one.
+      const farSigma = this.farSigma1080 != null ? (this.farSigma1080 * (h / 1080)) / 2 : (this.coc(farZ) * 2.2 / 2.4 + 1.2 * (h / 1080)) / 2;
+      const farTex = this.blurFar.run(renderer, this.farTarget.texture, this.farTarget.width, this.farTarget.height, farSigma);
+      const bu = this.backdropMat.uniforms;
+      bu.tFar.value = farTex;
+      bu.uFarUvScale.value.copy(this.blurFar.uvScale);
+      bu.uFarUvMin.value.copy(this.blurFar.uvMin);
+      bu.uFarUvMax.value.copy(this.blurFar.uvMax);
+      this._hasFar = true;
+    }
     this.backdropMat.uniforms.uMainVP.value.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
     this.backdropMat.uniforms.uShade.value = this.shadeTop;
 
-    // The glass: the mid layer drawn again from the eye, magnified, into a target that covers only
-    // the part of the disc that is on screen (with a margin for the barrel and the fringe).
-    const o = this.optics;
-    this.covered = false;
-    if (this.loupeOn && o.discR > 1) {
+    // Hide lower hair shells [0..4] once camera is within 25 mm of the bead (where shellFragment
+    // discards them anyway), hide top shell [5] during close blurred dive push (gap < 3.2), and
+    // hide leaf & backdrop once the tear bead fills 100% of all four screen corners.
+    const hideLowerShells = !this.morning && distToB < 25;
+    const hideTopShell = !this.morning && this.glass.on > 0 && gap < 3.2;
+    const hideLeaf = beadFillsFrame;
+    this.leaf.visible = !hideLeaf;
+    this.backdrop.visible = !hideLeaf;
+    for (let i = 0; i < this.shells.length; i++) {
+      this.shells[i].visible = i < 5 ? !(hideLowerShells || hideLeaf) : !(hideTopShell || hideLeaf);
+    }
+
+    // The glass: the mid layer drawn again from the eye, magnified, into a dynamic sub-viewport of
+    // the pre-allocated fixed portalTarget (ZERO per-frame FBO reallocations during dive-sink!).
+    if (this.loupeOn && o.discR > 1 && this.portalTarget) {
       const mg = 0.06 * o.discR + 4;
       const x0 = Math.max(o.discC.x - o.discR - mg, 0), x1 = Math.min(o.discC.x + o.discR + mg, w);
       const y0 = Math.max(o.discC.y - o.discR - mg, 0), y1 = Math.min(o.discC.y + o.discR + mg, h);
       const rw = Math.max(x1 - x0, 8), rh = Math.max(y1 - y0, 8);
-      const scale = Math.min(1, 1600 / Math.max(rw, rh));
-      const Sx = Math.max(64, Math.ceil((rw * scale) / 16) * 16), Sy = Math.max(64, Math.ceil((rh * scale) / 16) * 16);
-      if (!this.portalTarget) this.portalTarget = new THREE.WebGLRenderTarget(Sx, Sy, { type: THREE.HalfFloatType, samples: 2 });
-      else if (this.portalTarget.width !== Sx || this.portalTarget.height !== Sy) this.portalTarget.setSize(Sx, Sy);
+      const pw = this.portalTarget.width, ph = this.portalTarget.height;
+      const scale = Math.min(1, pw / rw, ph / rh);
+      const Sx = Math.min(pw, Math.max(64, Math.ceil((rw * scale) / 16) * 16));
+      const Sy = Math.min(ph, Math.max(64, Math.ceil((rh * scale) / 16) * 16));
       const pc = this.portalCam;
       pc.position.copy(cam.position);
       pc.quaternion.copy(cam.quaternion);
@@ -2775,25 +3096,30 @@ export class Garden {
       pc.setViewOffset(w, h, sx - ww / 2, h - sy - wh / 2, ww, wh);
       pc.updateMatrixWorld();
       this.disc.visible = false;
+      this.portalTarget.viewport.set(0, 0, Sx, Sy);
+      this.portalTarget.scissor.set(0, 0, Sx, Sy);
+      this.portalTarget.scissorTest = true;
       renderer.setRenderTarget(this.portalTarget);
       renderer.render(this.scene, pc);
       this.disc.visible = true;
       const gu = this.glassMat.uniforms;
       gu.tPortal.value = this.portalTarget.texture;
-      // The focus blur, in portal pixels.
+      gu.uPortalUvScale.value.set(Sx / pw, Sy / ph);
+      gu.uPortalUvMin.value.set(0.5 / pw, 0.5 / ph);
+      gu.uPortalUvMax.value.set((Sx - 0.5) / pw, (Sy - 0.5) / ph);
+      // The focus blur, in portal pixels (reading only the active [0..Sx, 0..Sy] sub-viewport).
       const blurPx = o.blurPx * (h / 1080);
       const sigma = (blurPx / 2) * (Sx / rw);
-      gu.tPortalBlur.value = this.blurPortal.run(renderer, this.portalTarget.texture, Sx, Sy, sigma);
+      gu.tPortalBlur.value = this.blurPortal.run(renderer, this.portalTarget.texture, Sx, Sy, sigma, pw, ph);
+      gu.uPortalBlurUvScale.value.copy(this.blurPortal.uvScale);
+      gu.uPortalBlurUvMin.value.copy(this.blurPortal.uvMin);
+      gu.uPortalBlurUvMax.value.copy(this.blurPortal.uvMax);
       gu.uBlurMix.value = sigma > 0.35 ? 1 : 0;
       gu.uM.value = o.M;
       gu.uRectC.value.set(rcx, rcy);
       gu.uRectS.value.set(rw, rh);
       gu.uDiscR.value = o.discR;
       gu.uC.value.copy(o.discC);
-      // When the glass fills the whole frame, nothing behind it can be seen: the scene pass draws
-      // only the disc (the leaf, hairs, beads and backdrop are hidden until the next frame).
-      const far2 = Math.max(o.discC.x, w - o.discC.x) ** 2 + Math.max(o.discC.y, h - o.discC.y) ** 2;
-      this.covered = far2 < (o.discR * 0.985) ** 2;
 
       // Near layer: brass and fingers, blurred by their circle of confusion.
       const cc = renderer.getClearColor(_col), ca = renderer.getClearAlpha();
@@ -2807,13 +3133,11 @@ export class Garden {
       const nearSigma = Math.min((this.coc(nz) * 0.5) / 2.4, 60 * (h / 1080));
       this.nearTexture = this.blurNear.run(renderer, this.nearTarget.texture, w, h, nearSigma);
     } else this.nearTexture = null;
-    // The blurred push (the glass giving up): the mid layer is drawn at half resolution here, and
-    // the scene pass draws an empty scene (the director swaps it in); GardenPass blurs from this.
-    this.useMidLow = this.glass.on > 0 && this.midSigma * (h / 1080) > 3;
-    if (this.useMidLow) {
-      const lw = Math.max(1, Math.ceil(w / 2)), lh = Math.max(1, Math.ceil(h / 2));
-      if (!this.midLow) this.midLow = new THREE.WebGLRenderTarget(lw, lh, { type: THREE.HalfFloatType });
-      else if (this.midLow.width !== lw || this.midLow.height !== lh) this.midLow.setSize(lw, lh);
+
+    // The blurred push (the glass giving up): start half-res midLow earlier (> 1.2 px sigma) and
+    // reuse the pre-allocated midLow target (zero mid-dive FBO allocations).
+    this.useMidLow = this.glass.on > 0 && this.midSigma * (h / 1080) > 1.2;
+    if (this.useMidLow && this.midLow) {
       renderer.setRenderTarget(this.midLow);
       renderer.render(this.scene, cam);
     }
@@ -2824,7 +3148,6 @@ export class Garden {
 
   // Shows or hides everything of the mid layer but the glass's disc.
   setMidVisible(on) {
-    if (this.midHidden === !on) return;
     this.midHidden = !on;
     this.leaf.visible = on;
     for (const m of this.shells) m.visible = on;

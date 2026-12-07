@@ -25,7 +25,7 @@ export class Player {
     this.bundle = 0.6;
     this.motorPower = 1; // 0..1, from the metabolism's proton motive force
     this.requested = 0; // thrust asked of the motors this frame, before motorPower
-    this.maxSpeed = 7; // µm/s: about a quarter of a free E. coli's 20-30 µm/s (staging, so it can be steered)
+    this.maxSpeed = 3.8; // µm/s: calm wet-mount low-Reynolds cruise (~1.9 body lengths/s; burst ~5.4 µm/s)
     this.tumble = 0;
     this.tumbleCooldown = 0;
     this.tumbleAxis = new THREE.Vector3(1, 0, 0);
@@ -101,7 +101,7 @@ export class Player {
   startTumble(evoStats = this._lastEvoStats) {
     if (this.tumble > 0 || this.tumbleCooldown > 0) return;
     const cdMul = Math.max(0.35, evoStats?.tumbleCooldownMul ?? 1);
-    const dur = 0.7 * (0.65 + 0.35 * Math.min(cdMul, 1.3));
+    const dur = 0.95 * (0.65 + 0.35 * Math.min(cdMul, 1.3));
     this.tumble = dur;
     this.tumbleCooldown = 0.25 * cdMul;
     const fwd = _a.copy(Z).applyQuaternion(this.cell.group.quaternion);
@@ -109,7 +109,7 @@ export class Player {
     if (this.tumbleAxis.lengthSq() < 1e-6) this.tumbleAxis.set(1, 0, 0);
     else this.tumbleAxis.normalize();
     // Reverse-and-flick (tumbleCooldownMul < 0.85) snaps closer to a crisp ~90° flick.
-    const turns = cdMul < 0.85 ? 0.55 + Math.random() * 0.25 : 0.8 + Math.random() * 0.6;
+    const turns = cdMul < 0.85 ? 0.45 + Math.random() * 0.2 : 0.65 + Math.random() * 0.45;
     this.spinRate = (Math.PI * turns) / dur;
   }
 
@@ -138,14 +138,14 @@ export class Player {
     if (this.paused) {
       this.bursting = false;
       this.requested = 0;
-      const stopK = 1 - Math.exp(-dt / 0.06);
+      const stopK = 1 - Math.exp(-dt / 0.095);
       this.thrust += (0 - this.thrust) * stopK;
-      this.bundle += (0.55 - this.bundle) * (1 - Math.exp(-dt / 0.18));
+      this.bundle += (0.55 - this.bundle) * (1 - Math.exp(-dt / 0.2));
       this.speed = 0;
       return {
         thrust: Math.min(this.thrust, 1.35),
         bundle: this.bundle,
-        omega: 6 + this.thrust * 26,
+        omega: 4.5 + this.thrust * 15,
       };
     }
 
@@ -163,7 +163,7 @@ export class Player {
     const proteomePenalty = Math.min(Math.max(evoStats?.proteomePenalty ?? 0, 0), 0.65);
     const rawSpeedMul = evoStats?.speedMul ?? (1 - proteomePenalty * 0.45);
     const speedFactor = rawSpeedMul / Math.sqrt(dragMul);
-    const turnRate = 2.4 * Math.max(0.5, evoStats?.turnMul ?? 1) * (1 - proteomePenalty * 0.25);
+    const turnRate = 1.65 * Math.max(0.5, evoStats?.turnMul ?? 1) * (1 - proteomePenalty * 0.25);
     const buoyancy = Math.max(0, evoStats?.buoyancy ?? 0);
 
     // Aim at a point a little above the cell, so the camera rides above and behind it
@@ -211,8 +211,8 @@ export class Player {
       const align = THREE.MathUtils.smoothstep(fwd.dot(_m), -0.1, 0.85);
       if (wantBurst) {
         const burstAlign = Math.max(align, 0.45);
-        requested = 1.9 * burstAlign;
-        thrustTarget = 1.65 * burstAlign;
+        requested = 1.7 * burstAlign;
+        thrustTarget = 1.42 * burstAlign;
       } else {
         requested = align;
         thrustTarget = align;
@@ -223,11 +223,11 @@ export class Player {
     this.requested = requested;
     thrustTarget *= this.motorPower;
 
-    // True low-Reynolds-number viscous damping: stops dead on release (faster with higher dragMul).
-    const baseTau = thrustTarget < this.thrust ? 0.065 : 0.12;
-    const tau = Math.max(0.035, baseTau / dragMul);
+    // True low-Reynolds-number viscous damping: unhurried ramp-up, settles cleanly on release.
+    const baseTau = thrustTarget < this.thrust ? 0.095 : 0.22;
+    const tau = Math.max(0.045, baseTau / dragMul);
     this.thrust += (thrustTarget - this.thrust) * (1 - Math.exp(-dt / tau));
-    this.bundle += (bundleTarget - this.bundle) * (1 - Math.exp(-dt / 0.18));
+    this.bundle += (bundleTarget - this.bundle) * (1 - Math.exp(-dt / 0.22));
 
     const effectiveMaxSpeed = this.maxSpeed * speedFactor;
     this.speed = effectiveMaxSpeed * this.thrust;
@@ -235,15 +235,15 @@ export class Player {
 
     // Gas Vesicles vertical buoyancy glide (low-cost gentle vertical control).
     if (buoyancy > 0 && kUp !== 0) {
-      const buoySpeed = 2.4 * buoyancy * (1 - proteomePenalty * 0.25);
+      const buoySpeed = 1.45 * buoyancy * (1 - proteomePenalty * 0.25);
       g.position.y += kUp * buoySpeed * dt;
     }
 
     // Thermal jostling: tiny random 3D Brownian drift and rotation all the time.
-    g.position.x += (Math.random() - 0.5) * 0.06 * dt;
-    g.position.y += (Math.random() - 0.5) * 0.06 * dt;
-    g.position.z += (Math.random() - 0.5) * 0.06 * dt;
-    g.quaternion.premultiply(_q.setFromAxisAngle(_v.randomDirection(), (Math.random() - 0.5) * 0.06 * dt));
+    g.position.x += (Math.random() - 0.5) * 0.065 * dt;
+    g.position.y += (Math.random() - 0.5) * 0.065 * dt;
+    g.position.z += (Math.random() - 0.5) * 0.065 * dt;
+    g.quaternion.premultiply(_q.setFromAxisAngle(_v.randomDirection(), (Math.random() - 0.5) * 0.055 * dt));
 
     // Smoothly glide around dew-drop micro-structures (trichomes, diatoms, filaments, air bubbles).
     if (dewWorld?.resolveCollision) {
@@ -256,7 +256,7 @@ export class Player {
     // Roll: the player's Q/E, plus the body's counter-rotation against the motors. On a run the
     // filaments turn counterclockwise seen from behind, so torque balance turns the body clockwise
     // (a positive angle about +Z).
-    const roll = kRoll * 1.8 + this.thrust * 0.9;
+    const roll = kRoll * 1.25 + this.thrust * 0.55;
     g.quaternion.multiply(_q.setFromAxisAngle(Z, roll * dt));
     g.quaternion.normalize();
 
@@ -265,7 +265,7 @@ export class Player {
     return {
       thrust: Math.min(this.thrust, 1.35),
       bundle: this.bundle,
-      omega: 6 + this.thrust * 26 + (this.bursting ? 18 : 0) + (this.tumble > 0 ? -18 : 0),
+      omega: 4.5 + this.thrust * 15 + (this.bursting ? 10 : 0) + (this.tumble > 0 ? -11 : 0),
     };
   }
 
@@ -281,9 +281,9 @@ export class Player {
     _r.crossVectors(_f, UP).normalize();
     _u.crossVectors(_r, _f).normalize();
     const away = THREE.MathUtils.smoothstep(_a.copy(Z).applyQuaternion(g.quaternion).dot(_f), 0.86, 0.96);
-    this.rise += (away - this.rise) * (1 - Math.exp(-dt / 0.6));
+    this.rise += (away - this.rise) * (1 - Math.exp(-dt / 0.75));
     const lift = this.rise * CHASE_RISE * this.camera.position.distanceTo(target);
-    _v.copy(g.position).addScaledVector(_u, lift).sub(target).multiplyScalar(1 - Math.exp(-dt / 0.15));
+    _v.copy(g.position).addScaledVector(_u, lift).sub(target).multiplyScalar(1 - Math.exp(-dt / 0.24));
     target.add(_v);
     this.camera.position.add(_v);
   }

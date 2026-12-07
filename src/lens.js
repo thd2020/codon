@@ -13,15 +13,17 @@ import { envUniforms } from './env-state.js';
 
 const TONE = { AgX: THREE.AgXToneMapping, ACES: THREE.ACESFilmicToneMapping, Neutral: THREE.NeutralToneMapping };
 
-// Display colours of the morning drop (sRGB hex).
+// Display colours of the morning wet-mount drop (sRGB hex): luminous sea-foam meniscus overhead,
+// rich glacial-teal mid-water (~36-46% luma) so translucent membranes & backlit SSS pop naturally,
+// and deep shadowed forest-teal below hinting at the leaf cuticle.
 const DROP = {
-  meniscus: 0xd8ebe7, // the underside of the surface overhead; caustic threads and the sun's window brighten it toward white
-  sky: 0xdbefec, // the drop's upper body
-  horizon: 0xcfe6e3, // looking level: also the fog colour, so distance fades into the water itself
-  haze: 0xe2def2, // a faint luminous lilac band just below level
-  deep: 0xa2d0d4, // gentle teal below
-  abyss: 0xb0b0dc, // and lilac at the very bottom
-  sun: 0xfff5e6,
+  meniscus: 0xaed4cb, // luminous sunlit underside of the meniscus overhead
+  sky: 0x679d9c, // the drop's upper translucent optical body
+  horizon: 0x3d6e73, // looking level: also the fog colour, so distance melts into rich teal depth
+  haze: 0x4b777d, // subtle oblique scattered mist band just below level
+  deep: 0x1a3e46, // deep botanical teal below
+  abyss: 0x0c2129, // dark shadowed leaf floor far below
+  sun: 0xfff0d4,
 };
 
 const START = 0.76; // the Neutral curve's shoulder (0.8 - 0.04)
@@ -59,27 +61,27 @@ export function sceneColor(hex, gain = 1, out = null) {
 export const LOOK = {
   toneMapping: 'Neutral',
   exposure: 1,
-  // Only true highlights bloom (the sun, glints at their flash, and nocturnal bioluminescence).
-  bloom: { strength: 0.32, radius: 0.18, threshold: 3.2 },
-  // The lens grade (display space, fused right after Neutral tone mapping + sRGB OETF).
+  // Optical halation on sunlit caustics, backlit rims, micro-glints, and nocturnal bioluminescence.
+  bloom: { strength: 0.24, radius: 0.34, threshold: 1.45 },
+  // The microscope lens grade (display space, fused right after Neutral tone mapping + sRGB OETF).
   lens: {
-    lift: [0.5, 0.46, 0.62], // pastel lilac the deepest shadows are lifted toward by day
-    liftAmount: 0.07,
-    warmth: 0.015, // warm highlights
-    contrast: 0.1, // gentle S-curve on mid-tones
-    saturation: 0.1, // extra purity for strong colours only
-    clarity: 0.5, // local contrast on luma (4 diagonal px), skipped below quality 0.55
-    vignette: 0.045, // corners lighten gently toward pearl by day, deepen softly at night
-    dispersion: 1.1, // px of colour separation at the corners only
-    grain: 0.009,
+    lift: [0.05, 0.13, 0.16], // deep velvety glacial-teal floor (never washed-out pastel)
+    liftAmount: 0.018,
+    warmth: 0.022, // subtle sunlit highlight warmth
+    contrast: 0.14, // filmic S-curve on mid-tones for wet-mount clarity
+    saturation: 0.08, // gentle natural saturation on living pigments
+    clarity: 0.55, // local micro-contrast on luma (4 diagonal px), skipped below quality 0.55
+    vignette: 0.17, // dark microscope optical-barrel framing by day, deeper at night
+    dispersion: 1.55, // subtle optical chromatic aberration at lens periphery only
+    grain: 0.011, // fine organic sensor micro-grain
   },
   drop: DROP,
   sunDir: new THREE.Vector3(0.35, 1, 0.45).normalize(),
   cellEnvironment: null, // filled below, once sceneColor can run
 };
 
-// What the films mirror overhead in the morning: the meniscus with its light.
-const FILM_SKY = 0xf5f9f5;
+// What the films mirror overhead in the morning: the luminous meniscus window.
+const FILM_SKY = 0xd2ece4;
 DROP.film = FILM_SKY;
 DROP.light = 0.96;
 DROP.night = 0.0;
@@ -87,42 +89,41 @@ DROP.emit = 0.18;
 DROP.uv = 0.42;
 
 // ---------------------------------------------------------------------------------------------
-// Six rich optical Day/Night drop palettes (display sRGB) for true 1:1 real-time lighting.
+// Six rich Wet-Mount Oblique / Dark-Field Day/Night optical palettes (display sRGB).
 // ---------------------------------------------------------------------------------------------
 export const MIDNIGHT = {
-  meniscus: 0x163445,
-  sky: 0x102939,
-  horizon: 0x0c2130,
-  haze: 0x162544,
-  deep: 0x071624,
-  abyss: 0x0a1126,
-  sun: 0x9cd6f5,
-  film: 0x2c5c74,
+  meniscus: 0x0e2433,
+  sky: 0x091926,
+  horizon: 0x06131f,
+  haze: 0x0c1a2e,
+  deep: 0x030a12,
+  abyss: 0x02060c,
+  sun: 0x8cc2e8,
+  film: 0x224b64,
   sunDir: [-0.25, 0.72, -0.35],
   light: 0.14,
   night: 1.0,
   emit: 1.15,
   uv: 0.0,
-  lens: { lift: [0.06, 0.13, 0.2], liftAmount: 0.025, warmth: -0.02 },
+  lens: { lift: [0.03, 0.08, 0.13], liftAmount: 0.015, warmth: -0.02 },
 };
 
-// The first light of the first morning (display sRGB), before the sun is properly up: blue-lilac
-// drop, low sun (~12° up). Reused by both the opening and the 24-hour cycle.
+// First light of morning (display sRGB): cool slate-indigo water warming along the eastern glow.
 export const DAWN = {
-  meniscus: 0xd3d9ec,
-  sky: 0xd6deee,
-  horizon: 0xcad3e6,
-  haze: 0xe0d6ef,
-  deep: 0x9fb8d2,
-  abyss: 0xaca6d6,
-  sun: 0xffd9bd,
-  film: 0xe9ecf6,
+  meniscus: 0x8ca9b8,
+  sky: 0x5c7c92,
+  horizon: 0x3b586e,
+  haze: 0x585d7a,
+  deep: 0x1b3042,
+  abyss: 0x101c2d,
+  sun: 0xffcfa3,
+  film: 0xb8cddb,
   sunDir: [0.35, 0.12, 0.45],
   light: 0.72,
   night: 0.18,
   emit: 0.38,
   uv: 0.12,
-  lens: { lift: [0.5, 0.47, 0.66], liftAmount: 0.08, warmth: 0.0 },
+  lens: { lift: [0.08, 0.11, 0.17], liftAmount: 0.022, warmth: 0.012 },
 };
 
 export const MORNING = {
@@ -136,54 +137,54 @@ export const MORNING = {
 };
 
 export const NOON = {
-  meniscus: 0xe4f7f5,
-  sky: 0xe2f6f3,
-  horizon: 0xd5efed,
-  haze: 0xe4eaf7,
-  deep: 0x99d2dc,
-  abyss: 0xa5bce2,
-  sun: 0xfffaf0,
-  film: 0xfafdfa,
+  meniscus: 0xc2e3db,
+  sky: 0x72aba9,
+  horizon: 0x437a80,
+  haze: 0x51838a,
+  deep: 0x1e4a54,
+  abyss: 0x0f2a34,
+  sun: 0xfff8e8,
+  film: 0xe2f5ef,
   sunDir: [0.12, 0.99, 0.14],
   light: 1.0,
   night: 0.0,
   emit: 0.14,
   uv: 1.0,
-  lens: { lift: [0.46, 0.5, 0.62], liftAmount: 0.055, warmth: 0.02 },
+  lens: { lift: [0.05, 0.14, 0.18], liftAmount: 0.014, warmth: 0.018 },
 };
 
 export const GOLDEN = {
-  meniscus: 0xefe0ce,
-  sky: 0xe8ded2,
-  horizon: 0xdfd3cd,
-  haze: 0xebd4dd,
-  deep: 0x8db9c4,
-  abyss: 0x9c9ac8,
-  sun: 0xffc68a,
-  film: 0xf8efe0,
+  meniscus: 0xd4bea0,
+  sky: 0x7c8c85,
+  horizon: 0x4b6366,
+  haze: 0x6b676e,
+  deep: 0x20383e,
+  abyss: 0x112029,
+  sun: 0xffbe7a,
+  film: 0xe8d9c2,
   sunDir: [-0.62, 0.34, 0.42],
   light: 0.84,
   night: 0.08,
   emit: 0.3,
   uv: 0.25,
-  lens: { lift: [0.52, 0.42, 0.56], liftAmount: 0.075, warmth: 0.045 },
+  lens: { lift: [0.10, 0.11, 0.13], liftAmount: 0.02, warmth: 0.042 },
 };
 
 export const DUSK = {
-  meniscus: 0x4b5c82,
-  sky: 0x3b4d70,
-  horizon: 0x2f4362,
-  haze: 0x4c4472,
-  deep: 0x1d344c,
-  abyss: 0x23244b,
-  sun: 0xf59f7a,
-  film: 0x6c7fa0,
+  meniscus: 0x2c425e,
+  sky: 0x1e324a,
+  horizon: 0x152538,
+  haze: 0x272a4a,
+  deep: 0x0b1624,
+  abyss: 0x070d1a,
+  sun: 0xf0936a,
+  film: 0x47617f,
   sunDir: [-0.72, 0.1, 0.28],
   light: 0.36,
   night: 0.68,
   emit: 0.78,
   uv: 0.02,
-  lens: { lift: [0.22, 0.24, 0.4], liftAmount: 0.05, warmth: 0.01 },
+  lens: { lift: [0.05, 0.08, 0.14], liftAmount: 0.018, warmth: 0.01 },
 };
 
 export const DAY_PALETTES = { MIDNIGHT, DAWN, MORNING, NOON, GOLDEN, DUSK };
@@ -302,8 +303,8 @@ LOOK.cellEnvironment = {
   deep: sceneColor(DROP.deep),
   fogColor: sceneColor(DROP.horizon),
   fogDensity: 0.02,
-  window: { cosIn: 0.9865, cosOut: 0.9845, gain: 0.55 },
-  sun: { power: 4000, gain: 12, glowPower: 24, glowGain: 0.18 },
+  window: { cosIn: 0.9865, cosOut: 0.9845, gain: 0.52 },
+  sun: { power: 3200, gain: 6.5, glowPower: 22, glowGain: 0.24 },
 };
 
 // Applies LOOK to the renderer and, when given, the passes that read it.
@@ -315,7 +316,7 @@ export function applyLook(renderer, { cellPass, bloom, lens } = {}) {
     bloom.strength = LOOK.bloom.strength;
     bloom.radius = LOOK.bloom.radius;
     bloom.threshold = LOOK.bloom.threshold;
-    if (bloom.bloomTintColors) bloom.bloomTintColors.forEach((c) => c.set(1.0, 0.93, 0.84));
+    if (bloom.bloomTintColors) bloom.bloomTintColors.forEach((c) => c.set(1.0, 0.95, 0.88));
   }
   if (lens) {
     const u = lens.uniforms;
@@ -595,15 +596,15 @@ export const LensShader = {
       float satBoost = uSaturation + uNight * 0.1;
       col = mix(vec3(l), col, 1.0 + satBoost * smoothstep(0.14, 0.42, chroma));
 
-      // Lifted pastel shadows by day, dampened at night so dark water stays crisp & deep.
-      float effLift = uLiftAmount * mix(1.0, 0.25, uNight);
+      // Subtle shadow floor lift, dampened further at night so dark-field abyss stays velvety.
+      float effLift = uLiftAmount * mix(1.0, 0.45, uNight);
       col = mix(col, uLift, effLift * pow(1.0 - clamp(l, 0.0, 1.0), 2.5));
-      col *= 1.0 + uWarmth * (1.0 - uNight) * smoothstep(0.93, 1.0, l) * vec3(1.0, 0.2, -0.8);
+      col *= 1.0 + uWarmth * (1.0 - uNight) * smoothstep(0.76, 1.0, l) * vec3(1.0, 0.25, -0.75);
 
-      // Day corners lighten subtly toward pearl; night corners frame gently in deep ocean-teal.
-      vec3 vigTarget = mix(vec3(0.985, 0.98, 0.965), vec3(0.03, 0.08, 0.13), uNight);
-      float vigAmt = mix(uVignette, uVignette * 2.4, uNight);
-      col = mix(col, vigTarget, vigAmt * smoothstep(0.55, 1.15, r));
+      // Dark optical microscope-barrel vignette: frames the specimen softly by day and deepens at night.
+      vec3 vigTarget = mix(vec3(0.04, 0.11, 0.14), vec3(0.01, 0.04, 0.07), uNight);
+      float vigAmt = mix(uVignette, uVignette * 1.65, uNight);
+      col = mix(col, vigTarget, vigAmt * smoothstep(0.42, 1.18, r));
 
       // Subtle tactile combat impact vignette pulse (viscous, zero camera shake).
       if (uHitPulse > 0.005) {
@@ -706,8 +707,8 @@ export function composeLook(composer, renderer, { scene, camera, cellPass = null
     setNight(night) {
       const n = THREE.MathUtils.clamp(night, 0, 1);
       envUniforms.uNight.value = n;
-      // Lower bloom threshold gently at night so bioluminescence gains a soft cyan/gold halo.
-      bloom.threshold = LOOK.bloom.threshold * (1 - 0.58 * n);
+      // Lower bloom threshold smoothly at night (1.45 -> ~0.70) so bioluminescence gains velvety halation.
+      bloom.threshold = LOOK.bloom.threshold * (1 - 0.52 * n);
     },
   };
   return look;

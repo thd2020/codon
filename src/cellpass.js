@@ -264,6 +264,7 @@ const fragmentShader = /* glsl */ `
 
   uniform vec3 uSunDir;
   uniform vec3 uSunColor;
+  uniform vec3 uShearDir;  // Nomarski DIC optical shear axis (envUniforms.uShearDir)
   uniform float uLight;    // live Day/Night brightness (envUniforms.uLight)
   uniform float uNight;    // live Night factor 0..1 (envUniforms.uNight)
   uniform float uEmit;     // base CellPass self-glow multiplier
@@ -282,9 +283,10 @@ const fragmentShader = /* glsl */ `
   varying vec2 vUv;
 
   // Per-cell, per-step state shared by the field functions.
-  vec3 gUp, gSun, gView;
+  vec3 gUp, gSun, gView, gShear;
   float gFp, gSig, gDensK, gEdge, gT;
   float gR, gH, gOff;
+  float gSeed, gThrust, gMetaAct;
   int gKind;
   float gFd[NF];
   vec4 gX;
@@ -354,32 +356,39 @@ const fragmentShader = /* glsl */ `
     return p;
   }
 
-  // ---------------------------------------------------------------- light
+  // ---------------------------------------------------------------- light (wet-mount oblique optics)
   vec3 envSky(vec3 d) {
     return mix(uDeep, uSky, smoothstep(-0.6, 0.8, dot(d, gUp)));
   }
   vec3 envRef(vec3 d) {
     float s = dot(d, gSun);
     float dayL = max(uLight, 0.18 * uNight);
-    vec3 c = envSky(d) + uSky * uWindow.z * smoothstep(uWindow.y, uWindow.x, s) * mix(1.0, 0.38, uNight);
-    c += uSunColor * pow(max(s, 0.0), uSunLook.x) * uSunLook.y * mix(1.0, 0.35, uNight);
+    vec3 c = envSky(d) + uSky * (uWindow.z * 0.65) * smoothstep(uWindow.y, uWindow.x, s) * mix(1.0, 0.35, uNight);
+    c += uSunColor * pow(max(s, 0.0), uSunLook.x) * (uSunLook.y * 0.45) * mix(1.0, 0.30, uNight);
     return c * dayL;
   }
+  // Layered wet-mount organelle shading: hemisphere fill, soft solar wrap, warm backlit SSS,
+  // and Nomarski DIC phase-contrast relief — zero plastic Phong glare.
   vec3 shade(vec3 alb, vec3 n) {
     float wrap = dot(n, gSun) * 0.5 + 0.5;
     float facing = abs(dot(n, gView));
-    float dayL = max(uLight, 0.24 * uNight);
-    vec3 base = alb * (0.42 + 0.58 * wrap * wrap + 0.35 * pow(1.0 - facing, 1.6)) * dayL;
-    // Gentle nocturnal internal luminescence so organelles stay vivid and ethereal at night.
+    float rim = 1.0 - facing;
+    float dayL = max(uLight, 0.22 * uNight);
+    vec3 hemi = mix(uDeep, uSky, smoothstep(-0.6, 0.75, dot(n, gUp)));
+    vec3 amb = mix(hemi * 0.68 + vec3(0.18), vec3(0.12, 0.22, 0.30), uNight);
+    vec3 sunDiff = mix(vec3(1.0), clamp(uSunColor, 0.0, 1.5), 0.5) * (0.60 * wrap * wrap);
+    vec3 base = alb * (amb + sunDiff) * dayL;
+    float backSun = pow(max(dot(-gView, gSun), 0.0), 2.5);
+    vec3 sssCol = mix(alb, alb * vec3(1.16, 1.03, 0.82) + vec3(0.05, 0.035, 0.015), 0.48);
+    base += sssCol * (backSun * (0.35 + 0.65 * pow(rim, 1.4)) + pow(rim, 1.9) * 0.40) * (0.44 * dayL + 0.18 * uNight);
+    float dic = dot(n, gShear) * (0.18 * (0.35 + 0.65 * rim));
+    base *= clamp(1.0 + dic, 0.78, 1.28);
     base += alb * (0.28 * uNight * (0.65 + 0.35 * uEnvEmit));
     return base;
   }
   vec3 shadeFine(vec3 alb) {
     float dayL = max(uLight, 0.22 * uNight);
-    return alb * (mix(uDeep, uSky, 0.7) * 0.55 + uSunColor * 0.42) * dayL + alb * 0.22 * uNight;
-  }
-  vec3 glint(vec3 n, float pw) {
-    return uSunColor * pow(max(dot(reflect(-gView, n), gSun), 0.0), pw) * max(uLight, 0.25 * uNight);
+    return alb * (mix(uDeep, uSky, 0.65) * 0.58 + uSunColor * 0.38) * dayL + alb * 0.22 * uNight;
   }
 
   // ---------------------------------------------------------------- thin-film interference
@@ -459,6 +468,7 @@ const fragmentShader = /* glsl */ `
     }
     return min(w, vec2(1.0));
   }
+
   bool nearDent(vec3 p) {
     for (int k = 0; k < MAXD; k++) {
       float nw = uDentN[k].w;
@@ -483,9 +493,90 @@ const fragmentShader = /* glsl */ `
     return mix(capsuleSdH(p, R, H), d, smoothstep(0.0, 0.3, pinch));
   }
 
-  float bodySd(bool hero, vec3 p, float R, float H, float wob, inout float slope) {
+  // Cortical membrane flexibility modulated by peptidoglycan wallAmt (flex = 1.0 - 0.85 * wallAmt).
+  float cellFlex(int i, bool hero) {
+    float wallA = hero ? max(gX.x, uHeroCoat.x) : gX.x;
+    float wobScale = clamp(uTurnW[i].z / 0.006, 0.0, 2.2);
+    float kindK = gKind == 2 ? 0.22 : 1.0;
+    return (1.0 - 0.85 * wallA) * wobScale * kindK;
+  }
+
+  // 3-tier Helfrich cortical fluctuation field:
+  //   1. Macro organic asymmetry (~0.15 Hz slow seeded shape irregularity, amp 0.016 µm)
+  //   2. Meso traveling cortical peristaltic lipid waves (0.7–1.6 Hz, k ~ 4.5–7.5, amp 0.011 µm)
+  //   3. Micro thermal Brownian cortical tremble (k ~ 15–26, 4.8–9.5 Hz, amp 0.0042 µm, LOD-faded)
+  // Never bumps raymarch slope so field() stays 1-tap/step; perturbed normals run only in filmLook().
+  float helfrichDisp(bool hero, vec3 p, float flex) {
+    if (flex <= 1e-4) return 0.0;
+    float s = gSeed;
+    float t = gT;
+    float act = hero ? (1.0 + 0.25 * gMetaAct + 0.22 * gThrust) : (1.0 + 0.15 * gThrust);
+    float macro = (
+      sin(p.z * 2.3 + s * 1.7 + t * 0.94) * cos(p.y * 2.1 - s * 1.1 - t * 0.72) * 0.55 +
+      sin(p.x * 2.7 - p.z * 1.6 + s * 2.9 - t * 0.86) * 0.45
+    ) * 0.016;
+    float meso = (
+      sin(p.z * 5.2 - t * 5.1 + p.x * 2.1 + s) * 0.46 +
+      sin(p.x * 6.4 + p.y * 5.1 + t * 7.4 - s * 1.9) * 0.32 +
+      cos(p.y * 7.3 - p.z * 4.6 - t * 9.2 + s * 0.7) * 0.22
+    ) * 0.011 * act;
+    float micro = 0.0;
+    float microLod = hero ? smoothstep(0.024, 0.0055, gFp) : smoothstep(0.014, 0.0045, gFp) * 0.55;
+    if (microLod > 0.001) {
+      float m1 = sin(p.z * 16.4 + p.x * 9.3 - t * 30.8 + s * 3.1) * cos(p.y * 15.2 + t * 24.2);
+      float m2 = sin(p.x * 21.6 - p.y * 14.8 + t * 43.4 + p.z * 8.6);
+      float m3 = cos(p.y * 24.8 + p.z * 18.4 - t * 56.2 - p.x * 11.2);
+      micro = (m1 * 0.42 + m2 * 0.34 + m3 * 0.24) * 0.0042 * act * microLod;
+    }
+    return (macro + meso + micro) * flex;
+  }
+
+  // Exact analytical spatial gradient of helfrichDisp() evaluated ONLY at membrane film crossings
+  // in filmLook() (zero 4-tap finite-difference overhead on normal swimming/inspect frames).
+  vec3 helfrichGrad(bool hero, vec3 p, float flex) {
+    if (flex <= 1e-4) return vec3(0.0);
+    float s = gSeed;
+    float t = gT;
+    float act = hero ? (1.0 + 0.25 * gMetaAct + 0.22 * gThrust) : (1.0 + 0.15 * gThrust);
+    // Tier 1 macro gradient
+    float a1 = p.z * 2.3 + s * 1.7 + t * 0.94;
+    float b1 = p.y * 2.1 - s * 1.1 - t * 0.72;
+    float c2m = cos(p.x * 2.7 - p.z * 1.6 + s * 2.9 - t * 0.86) * 0.45;
+    vec3 gMacro = vec3(
+      c2m * 2.7,
+      -sin(a1) * sin(b1) * (2.1 * 0.55),
+      cos(a1) * cos(b1) * (2.3 * 0.55) - c2m * 1.6
+    ) * 0.016;
+    // Tier 2 meso peristaltic gradient
+    float mc1 = cos(p.z * 5.2 - t * 5.1 + p.x * 2.1 + s) * 0.46;
+    float mc2 = cos(p.x * 6.4 + p.y * 5.1 + t * 7.4 - s * 1.9) * 0.32;
+    float ms3 = -sin(p.y * 7.3 - p.z * 4.6 - t * 9.2 + s * 0.7) * 0.22;
+    vec3 gMeso = vec3(
+      mc1 * 2.1 + mc2 * 6.4,
+      mc2 * 5.1 + ms3 * 7.3,
+      mc1 * 5.2 - ms3 * 4.6
+    ) * (0.0145 * act);
+    // Tier 3 micro Brownian thermal ripple gradient
+    vec3 gMicro = vec3(0.0);
+    float microLod = hero ? smoothstep(0.024, 0.0055, gFp) : smoothstep(0.014, 0.0045, gFp) * 0.55;
+    if (microLod > 0.001) {
+      float u1 = p.z * 16.4 + p.x * 9.3 - t * 30.8 + s * 3.1;
+      float v1 = p.y * 15.2 + t * 24.2;
+      float cu1cv1 = cos(u1) * cos(v1) * 0.42;
+      float su1sv1 = -sin(u1) * sin(v1) * 0.42;
+      float tc2 = cos(p.x * 21.6 - p.y * 14.8 + t * 43.4 + p.z * 8.6) * 0.34;
+      float ts3 = -sin(p.y * 24.8 + p.z * 18.4 - t * 56.2 - p.x * 11.2) * 0.24;
+      gMicro = vec3(
+        cu1cv1 * 9.3 + tc2 * 21.6 - ts3 * 11.2,
+        su1sv1 * 15.2 - tc2 * 14.8 + ts3 * 24.8,
+        cu1cv1 * 16.4 + tc2 * 8.6 + ts3 * 18.4
+      ) * (0.0054 * act * microLod);
+    }
+    return (gMacro + gMeso + gMicro) * flex;
+  }
+
+  float bodySd(bool hero, vec3 p, float R, float H, float flex, inout float slope) {
     float sd = gX.y > 0.0 ? divideSd(p, R, H, gX.y) : capsuleSdH(p, R, H);
-    sd += (sin(p.z * 4.1 + gT * 2.3) * 0.5 + sin(p.x * 6.3 - gT * 1.7 + p.y * 5.2) * 0.35 + sin(p.y * 7.7 + gT * 2.9) * 0.25) * wob;
     if (hero) {
       sd += dents(p, slope);
       // Cheap Gaussian combat impact dent (viscous deformation, zero knockback).
@@ -509,14 +600,20 @@ const fragmentShader = /* glsl */ `
         }
       }
     }
+    // Evaluate 3-tier Helfrich waves only inside the membrane/periplasm/capsule shell band
+    // (-0.18..+0.16 µm), skipping 11 trig calls/step deep inside cytoplasm and outer water.
+    if (flex > 1e-4 && sd > -0.18 && sd < 0.16) {
+      float shellBand = smoothstep(-0.18, -0.13, sd) * (1.0 - smoothstep(0.11, 0.16, sd));
+      sd += helfrichDisp(hero, p, flex) * shellBand;
+    }
     return sd;
   }
-  vec3 bodyGrad(bool hero, vec3 p, float R, float H, float wob) {
-    const float e = 0.004;
+  vec3 bodyGrad(bool hero, vec3 p, float R, float H, float flex) {
+    const float e = 0.0032;
     const vec2 k = vec2(1.0, -1.0);
     float sl = 1.0;
-    vec3 g = k.xyy * bodySd(hero, p + k.xyy * e, R, H, wob, sl) + k.yyx * bodySd(hero, p + k.yyx * e, R, H, wob, sl)
-           + k.yxy * bodySd(hero, p + k.yxy * e, R, H, wob, sl) + k.xxx * bodySd(hero, p + k.xxx * e, R, H, wob, sl);
+    vec3 g = k.xyy * bodySd(hero, p + k.xyy * e, R, H, flex, sl) + k.yyx * bodySd(hero, p + k.yyx * e, R, H, flex, sl)
+           + k.yxy * bodySd(hero, p + k.yxy * e, R, H, flex, sl) + k.xxx * bodySd(hero, p + k.xxx * e, R, H, flex, sl);
     g /= (4.0 * e);
     if (hero && gHeroDeformed) g /= max(uHeroForm.xyz, vec3(0.35));
     return g;
@@ -564,53 +661,75 @@ const fragmentShader = /* glsl */ `
     vec3 tint;
     float wallAmt = hero ? max(gX.x, uHeroCoat.x) : gX.x;
     if (f < 2) {
+      float flex = cellFlex(i, hero);
       bool nearWaist = uHeroX.y > 0.0 && abs(dot(p, uSqueezeN) - uHeroX.z) < 3.0 * uHeroX.w;
       bool nearHit = hero && uHeroHit.w > 0.005;
-      if ((hero && (nearDent(p) || nearWaist || nearHit || gHeroDeformed)) || gX.y > 0.0) {
-        n = normalize(bodyGrad(hero, p, gR, gH, uTurnW[i].z));
+      // Fast exact analytical gradient for Helfrich ripples (zero 4-tap cost on normal frames);
+      // 4-tap bodyGrad runs only when dividing or actively near a pocket/squeeze/impact dent.
+      if (gX.y > 0.0 || (hero && (nearDent(p) || nearWaist || nearHit))) {
+        n = normalize(bodyGrad(hero, p, gR, gH, flex));
       } else {
-        n = normalize(vec3(p.xy, p.z - clamp(p.z, -gH, gH)) + vec3(1e-5, 0.0, 0.0));
+        vec3 gN = normalize(vec3(p.xy, p.z - clamp(p.z, -gH, gH)) + vec3(1e-5, 0.0, 0.0));
+        if (hero || (flex > 0.03 && gFp < 0.022)) {
+          gN += helfrichGrad(hero, p, flex);
+        }
+        if (hero && gHeroDeformed) gN /= max(uHeroForm.xyz, vec3(0.35));
+        n = normalize(gN);
       }
-      vec3 sp = p * 3.4 + vec3(0.0, gT * 0.11, gT * 0.07) + 0.7 * sin(p.yzx * 4.0 + gT * 0.23);
+      // Subtle fragment-level thermal Brownian normal micro-flicker (±0.05 rad) on hero membranes.
+      if (hero && flex > 0.02) {
+        float flickLod = smoothstep(0.022, 0.0045, gFp) * clamp(flex, 0.0, 1.35);
+        if (flickLod > 0.001) {
+          vec3 pf = p * 34.0 + vec3(gSeed * 2.1);
+          vec3 gFlick = vec3(
+            cos(pf.x + pf.z * 0.72 + gT * 36.0) * sin(pf.y * 0.92 - gT * 28.0),
+            sin(pf.y * 1.08 - pf.x * 0.64 - gT * 44.0) * cos(pf.z * 0.84 + gT * 32.0),
+            cos(pf.z * 1.15 + pf.y * 0.68 + gT * 52.0) * sin(pf.x * 0.78 - gT * 38.0)
+          );
+          gFlick -= n * dot(gFlick, n);
+          n = normalize(n + gFlick * (0.056 * flickLod));
+        }
+      }
+      vec3 sp = p * 3.4 + vec3(0.0, gT * 0.11, gT * 0.07) + 0.6 * sin(p.yzx * 4.0 + gT * 0.23);
       float sw = uQuality < 0.55 ? vnoise(sp) : (vnoise(sp) * 0.68 + vnoise(sp * 2.7 + 5.1) * 0.32);
-      thick = mix(230.0, 700.0, sw);
+      thick = mix(220.0, 560.0, sw);
       if (gKind == 2) {
         if (f == 0) {
-          body = 2.2; shine = 0.35; tint = uTint[i]; tintMix = 1.0;
+          body = 2.2; shine = 0.32; tint = uTint[i]; tintMix = 1.0;
         } else {
-          body = uFilm.y; shine = uFilmShine.y; tint = uInnerTint; tintMix = 0.18; thick += 60.0;
+          body = uFilm.y; shine = uFilmShine.y; tint = uInnerTint; tintMix = 0.24; thick += 50.0;
         }
       } else if (f == 0 && gX.z > 0.5) {
         float wv = smoothstep(0.82, 1.0, abs(sin(atan(p.y, p.x) * 18.0))) * smoothstep(0.7, 1.0, abs(sin(p.z * 22.0)));
         wv *= smoothstep(0.03, 0.012, gFp);
         float lip;
         float keep = gX.x * (1.0 - huskCut(p, lip));
-        body = uFilm.x * 1.1 * (1.0 + 0.8 * wv + 1.6 * lip) * keep; shine = uFilmShine.x * 1.15 * (1.0 + 2.0 * lip) * keep; tint = uTint[i]; tintMix = 0.42 * (1.0 - 0.6 * lip);
-        thick = mix(thick, 480.0, 0.6) + 140.0 * wv + 260.0 * lip;
+        body = uFilm.x * 1.1 * (1.0 + 0.8 * wv + 1.6 * lip) * keep; shine = uFilmShine.x * 1.15 * (1.0 + 2.0 * lip) * keep; tint = uTint[i]; tintMix = 0.45 * (1.0 - 0.55 * lip);
+        thick = mix(thick, 460.0, 0.6) + 120.0 * wv + 220.0 * lip;
       } else if (f == 0) {
-        body = uFilm.x; shine = uFilmShine.x; tint = uTint[i]; tintMix = 0.36;
-        // Peptidoglycan wall: calm satin band instead of a swirling soap film.
+        body = uFilm.x; shine = uFilmShine.x; tint = uTint[i]; tintMix = 0.44;
+        // Peptidoglycan wall: calm satin band instead of a fluid lipid bilayer.
         body *= 1.0 + 0.8 * wallAmt;
-        shine *= mix(1.0, 0.55, wallAmt);
-        thick = mix(thick, 520.0, 0.5 * wallAmt);
-        tintMix = mix(tintMix, 0.6, 0.5 * wallAmt);
+        shine *= mix(1.0, 0.58, wallAmt);
+        thick = mix(thick, 490.0, 0.55 * wallAmt);
+        tintMix = mix(tintMix, 0.68, 0.55 * wallAmt);
         satin = wallAmt;
         // Evolution pigments: proteorhodopsin purple (< 0) or carotenoid amber (> 0).
         if (hero && abs(uHeroCoat.w) > 0.01) {
           vec3 pigCol = uHeroCoat.w < 0.0 ? vec3(0.68, 0.30, 0.94) : vec3(1.0, 0.68, 0.22);
           float pa = abs(uHeroCoat.w);
           tint = mix(tint, pigCol, 0.65 * pa);
-          tintMix = mix(tintMix, 0.62, 0.55 * pa);
+          tintMix = mix(tintMix, 0.66, 0.55 * pa);
           body *= 1.0 + 0.22 * pa;
         }
         // Binary fission furrow collar.
         if (gX.y > 0.0) {
           float collar = gX.y * exp(-p.z * p.z / (0.04 * gR * gR));
-          shine *= 1.0 + 2.0 * collar;
-          thick += 240.0 * collar;
+          shine *= 1.0 + 1.6 * collar;
+          thick += 180.0 * collar;
         }
       } else {
-        body = uFilm.y; shine = uFilmShine.y; tint = uInnerTint; tintMix = 0.18; thick += 60.0;
+        body = uFilm.y; shine = uFilmShine.y; tint = uInnerTint; tintMix = 0.28; thick += 50.0;
         if (hero) {
           float rw = 0.0;
           for (int r = 0; r < MAXR; r++) {
@@ -621,23 +740,23 @@ const fragmentShader = /* glsl */ `
             rw += smoothstep(uRaft[r].w, uRaft[r].w * 0.55, lat) * smoothstep(0.16, 0.06, abs(al));
           }
           rw = min(rw, 1.0);
-          body *= 1.0 + 3.0 * rw;
-          shine *= 1.0 + 0.6 * rw;
-          thick += 170.0 * rw;
+          body *= 1.0 + 2.6 * rw;
+          shine *= 1.0 + 0.5 * rw;
+          thick += 140.0 * rw;
           tintMix += 0.22 * rw;
         }
       }
       if (hero) {
         vec2 dw = dentLook(p);
         body *= 1.0 + 1.5 * dw.x;
-        shine *= 1.0 + 1.5 * dw.x + 2.0 * dw.y;
-        thick += 240.0 * dw.y;
+        shine *= 1.0 + 1.3 * dw.x + 1.6 * dw.y;
+        thick += 180.0 * dw.y;
         // Combat impact flare right on the dented impact site.
         if (uHeroHit.w > 0.005) {
           vec3 hp = uHeroHit.xyz * (gR + gH * 0.42);
           float hFlare = exp(-dot(p - hp, p - hp) * 11.0) * uHeroHit.w;
-          shine *= 1.0 + 3.5 * hFlare;
-          thick += 320.0 * hFlare;
+          shine *= 1.0 + 2.8 * hFlare;
+          thick += 240.0 * hFlare;
           tint = mix(tint, vec3(1.0, 0.34, 0.52), clamp(hFlare * 2.5, 0.0, 0.85));
         }
       }
@@ -645,26 +764,47 @@ const fragmentShader = /* glsl */ `
       int k = f < 4 ? 0 : 1;
       vec3 qv = p - uVesicle[k].xyz;
       n = normalize(qv + vec3(1e-6, 0.0, 0.0));
-      thick = mix(260.0, 640.0, vnoise(qv * 9.0 + vec3(0.0, gT * 0.15, gT * 0.1)));
+      thick = mix(240.0, 520.0, vnoise(qv * 9.0 + vec3(0.0, gT * 0.15, gT * 0.1)));
       float pres = uVesicleState[k].y;
-      if (f == 2 || f == 4) { body = uFilm.y * 4.0 * pres; shine = uFilmShine.y * 1.3; tint = uInnerTint; tintMix = 0.28; }
-      else { body = uFilm.x * 4.0 * pres; shine = uFilmShine.x * 1.3; tint = vec3(1.0); tintMix = 0.22; }
+      if (f == 2 || f == 4) { body = uFilm.y * 3.8 * pres; shine = uFilmShine.y * 1.25; tint = uInnerTint; tintMix = 0.34; }
+      else { body = uFilm.x * 3.8 * pres; shine = uFilmShine.x * 1.25; tint = vec3(0.92, 0.97, 0.96); tintMix = 0.28; }
     }
     float c = dot(n, gView);
     float ac = abs(c);
+    float rim = 1.0 - ac;
     vec3 nn = c < 0.0 ? -n : n;
     vec3 rdir = reflect(-gView, nn);
-    vec3 hue = mix(thinFilm(ac, thick), tint, tintMix);
-    hue = mix(hue, vec3(dot(hue, vec3(0.3333))) * 0.35 + tint * 0.65, 0.7 * satin);
-    float dayL = max(uLight, 0.2 * uNight);
-    rad = hue * (envSky(rdir) * 0.82 + uSunColor * 0.18 * max(dot(nn, gSun), 0.0)) * dayL;
-    float fres = 0.04 + 0.96 * pow(1.0 - ac, 5.0);
-    float side = c > 0.0 ? 1.0 : 0.3;
+
+    // De-rainbowed phospholipid bilayer: subtle pearlescent opalescence (24% chroma) rising softly at grazing rim.
+    vec3 irid = mix(vec3(1.0), thinFilm(ac, thick), 0.24);
+    irid = mix(vec3(1.0), irid, 0.55 + 0.45 * pow(rim, 1.5));
+    vec3 hue = mix(irid, tint, tintMix);
+    hue = mix(hue, vec3(dot(hue, vec3(0.3333))) * 0.35 + tint * 0.65, 0.72 * satin);
+
+    float dayL = max(uLight, 0.20 * uNight);
+    float side = c > 0.0 ? 1.0 : 0.32;
+    // Nomarski DIC optical phase relief: asymmetric bright/shadow contrast across every surface ripple.
+    float dic = dot(nn, gShear) * (0.24 * (0.35 + 0.65 * pow(rim, 1.2)));
+    // Warm directional backlit membrane SSS + soft translucent grazing contour glow.
+    float backSun = pow(max(dot(-gView, gSun), 0.0), 2.8);
+    float edgeSss = 0.35 + 0.65 * pow(rim, 1.8);
+    vec3 sssWarm = mix(vec3(0.95, 0.86, 0.68), tint * 1.15, 0.22);
+
+    rad = hue * (envSky(rdir) * 0.74 + uSunColor * 0.26 * (0.35 + 0.65 * max(dot(nn, gSun) * 0.5 + 0.5, 0.0))) * dayL;
+    rad *= clamp(1.0 + dic * 1.15, 0.72, 1.38);
+    rad += sssWarm * (backSun * edgeSss * 0.68 * dayL);
+    // Double-contour crispness: inner plasma membrane (f == 1) carries a delicate phase-bright grazing rim.
+    float innerRimBoost = (f == 1 && gKind != 2) ? (1.0 + 0.65 * pow(rim, 2.6)) : 1.0;
+    rad += mix(tint, vec3(0.88, 0.96, 0.92), 0.42) * pow(rim, 2.5) * (0.20 * innerRimBoost * dayL);
+
+    // Physical water-to-lipid dielectric Fresnel: optically transparent face-on, pearlescent grazing sheen.
+    float fres = 0.022 + 0.978 * pow(rim, 4.2);
     refl = envRef(rdir) * hue * (fres * shine * side);
+    refl += mix(hue, vec3(0.94, 0.98, 0.96), 0.35) * (max(dic, 0.0) * (0.18 + 0.34 * rim) * innerRimBoost * dayL * side);
 
     // Nocturnal subtle moonlit edge sheen + vivid cyan-mint quorum lux bioluminescence coat.
     if (uNight > 0.02 || (hero && uHeroCoat.z > 0.01)) {
-      float rimGlow = pow(1.0 - ac, 2.2);
+      float rimGlow = pow(rim, 2.2);
       if (uNight > 0.02) {
         refl += vec3(0.14, 0.48, 0.62) * (0.24 * rimGlow * uNight * side);
       }
@@ -732,7 +872,44 @@ const fragmentShader = /* glsl */ `
     float t = gT;
     float nightGlow = 1.0 + uNight * (1.25 + 0.7 * uEnvEmit);
 
-    // Nucleoid: 3D-textured tangled golden chromosome strands.
+    // Slowly streaming colloidal cytosolic gel + suspended refractile lipid micro-droplets
+    // evaluated from a single hardware-filtered tDna 3D fetch (zero procedural 3D noise loops).
+    if (sdi < 0.0) {
+      float wallFade = smoothstep(0.0, -0.055, sdi);
+      vec3 streamP = p * vec3(0.42, 0.42, 0.34) + vec3(
+        sin(p.z * 2.2 + t * 0.24) * 0.055,
+        cos(p.z * 1.9 - t * 0.21) * 0.055,
+        -t * 0.042
+      );
+      vec4 gelTex = texture(tDna, streamP);
+      float gda = gelTex.r * 2.0 - 1.0;
+      float gdb = gelTex.g * 2.0 - 1.0;
+      float gelTurb = clamp(0.46 + 0.28 * gda + 0.24 * gdb + 0.24 * (1.0 - gelTex.a), 0.14, 1.0);
+      float gelSigma = mix(0.28, 0.62, gelTurb) * wallFade;
+      float dayL = max(uLight, 0.22 * uNight);
+      float backLit = pow(max(dot(-gView, gSun), 0.0), 2.3);
+      vec3 gelBase = mix(uDeep, uInnerTint, 0.44) * 0.56 + uSky * 0.24;
+      vec3 gelCol = gelBase * (0.76 + 0.36 * gelTurb) * dayL
+        + vec3(0.95, 0.88, 0.72) * (0.28 * backLit * gelTurb * dayL)
+        + mix(uInnerTint, vec3(0.20, 0.78, 0.82), 0.5) * (0.14 * uNight * (0.6 + 0.4 * uEnvEmit));
+      // Sparse suspended refractile lipid micro-droplets derived from the same 3D texture sample.
+      float dropLod = smoothstep(0.018, 0.0045, gFp);
+      if (dropLod > 0.01) {
+        float gdc = sin((p.z + p.x * 0.65 - t * 0.055) * 14.5 + gelTex.b * 4.7);
+        float dropD2 = gda * gda + gdb * gdb + gdc * gdc * 0.085;
+        float microDrop = smoothstep(0.020, 0.005, dropD2) * dropLod;
+        if (microDrop > 0.01) {
+          vec3 dropCol = mix(vec3(0.94, 0.92, 0.80), uSky, 0.28) * (0.88 + 0.36 * backLit) * dayL
+            + vec3(0.45, 0.68, 0.72) * (0.24 * uNight);
+          gelCol = mix(gelCol, dropCol, microDrop * 0.78);
+          gelSigma += microDrop * 5.2 * wallFade;
+        }
+      }
+      vec3 gelEmit = mix(uInnerTint, vec3(0.24, 0.82, 0.78), 0.5) * (0.042 * gelTurb * uNight * (0.7 + 0.3 * uEnvEmit) * wallFade);
+      addD(s, gelSigma, gelCol, gelEmit);
+    }
+
+    // Nucleoid: 3D-textured tangled chromatin strands with fibrous depth-layered translucency.
     vec3 qn0 = p - uNucleoid.xyz;
     vec3 qn = qn0 / (vec3(0.2, 0.2, 0.45) * uNucleoid.w);
     float e = dot(qn, qn);
@@ -744,16 +921,21 @@ const fragmentShader = /* glsl */ `
       float cov = thread(w, F, rT * smoothstep(1.4, 0.95, e), 0.88, r, n);
       if (cov > 0.0) {
         float facing = abs(dot(n, gView));
-        vec3 col = shade(uDnaColor, n) * 0.92 + uDnaColor * (0.14 + 0.22 * uNight) + vec3(1.0, 0.88, 0.6) * pow(facing, 4.0) * 0.45 * max(uLight, 0.35 * uNight);
-        vec3 dnaEmit = uDnaColor * cov * uNight * 1.4;
-        addD(s, 1200.0 * cov, col, dnaEmit);
+        float depthLayer = clamp(1.0 - e * 0.42, 0.38, 1.0);
+        float coreFrac = clamp(1.0 - r / max(rT, 1e-4), 0.0, 1.0);
+        vec3 chromAlb = mix(uDnaColor * 0.85, uDnaColor * vec3(1.12, 1.04, 0.88), coreFrac * depthLayer);
+        vec3 col = shade(chromAlb, n) * (0.86 + 0.20 * depthLayer)
+          + uDnaColor * (0.10 + 0.18 * uNight)
+          + vec3(0.98, 0.86, 0.62) * pow(1.0 - facing, 2.0) * 0.26 * max(uLight, 0.30 * uNight);
+        vec3 dnaEmit = uDnaColor * cov * uNight * 1.35;
+        addD(s, (580.0 + 420.0 * coreFrac) * cov * depthLayer, col, dnaEmit);
       }
       s.hint = min(s.hint, max(r - rT, 0.0) * 0.45);
     } else {
       s.hint = min(s.hint, (sqrt(e) - 1.18) * 0.22);
     }
 
-    // Plasmid: small supercoiled ring, two twisted strands.
+    // Plasmid: small supercoiled ring, two twisted strands with soft wet-mount depth separation.
     vec3 qp = p - uPlasmid.xyz;
     float rp = uPlasmid.w;
     float bp = length(qp) - rp - 0.03;
@@ -779,13 +961,13 @@ const fragmentShader = /* glsl */ `
         vec3 n = normalize(er * o.x + A * o.y + vec3(1e-6));
         vec2 cs = first ? c1 : -c1;
         float back = 0.5 - 0.5 * dot(normalize(er * cs.x + A * cs.y), gView);
-        vec3 col = mix(shade(uPlasmidColor, n) + uPlasmidColor * 0.12, shadeFine(vec3(1.0)), 0.25 * back);
-        addD(s, 900.0 * cov, col, uPlasmidColor * cov * uNight * 2.2);
+        vec3 col = mix(shade(uPlasmidColor, n) + uPlasmidColor * 0.08, shadeFine(vec3(0.95, 0.88, 0.92)), 0.22 * back);
+        addD(s, 720.0 * cov, col, uPlasmidColor * cov * uNight * 2.1);
       }
       s.hint = min(s.hint, max(d - rs, 0.0) * 0.65);
     } else s.hint = min(s.hint, bp);
 
-    // Storage granules (signed w: >0 glycogen rosette, <0 polyphosphate pearl).
+    // Storage granules (signed w: >0 stippled glycogen rosette, <0 pearlescent polyphosphate).
     for (int k = 0; k < MAXG; k++) {
       if (k >= uGranuleCount) break;
       vec3 qg = p - uGranule[k].xyz;
@@ -794,22 +976,30 @@ const fragmentShader = /* glsl */ `
       float dg = length(qg);
       if (dg > rg * 1.32) { s.hint = min(s.hint, dg - rg * 1.25); continue; }
       vec3 n;
-      float dsurf;
-      vec3 col;
-      if (rawR < 0.0) {
-        dsurf = blob(qg, rg, 3.7 + float(k), 0.07, n);
-        vec3 alb = mix(uPolyPColor, vec3(1.0), 0.3);
-        col = shade(alb, n) + alb * 0.12 + glint(n, 60.0) * 0.5;
-      } else {
-        dsurf = blob(qg, rg * 0.96, 1.9 + float(k) * 2.3, 0.18, n);
-        col = shade(uGlycogenColor, n) + uGlycogenColor * 0.1 + glint(n, 30.0) * 0.5;
-      }
+      float dsurf = rawR < 0.0
+        ? blob(qg, rg, 3.7 + float(k), 0.07, n)
+        : blob(qg, rg * 0.96, 1.9 + float(k) * 2.3, 0.18, n);
       float covG = smoothstep(gEdge, -gEdge, dsurf);
-      addD(s, covG * 260.0, col, col * covG * uNight * 0.6);
+      if (covG > 0.001) {
+        float facingG = abs(dot(n, gView));
+        float rimG = 1.0 - facingG;
+        float depthG = smoothstep(rg * 1.05, rg * 0.15, dg);
+        if (rawR < 0.0) {
+          vec3 pearlIrid = mix(vec3(1.0), thinFilm(facingG, 350.0 + float(k) * 40.0), 0.24);
+          vec3 alb = mix(uPolyPColor, vec3(0.88, 0.86, 0.98), 0.22 + 0.22 * rimG) * pearlIrid;
+          vec3 col = shade(alb, n) + pearlIrid * pow(rimG, 2.2) * (0.34 * max(uLight, 0.28 * uNight));
+          addD(s, covG * mix(95.0, 165.0, depthG), col, col * covG * uNight * 0.55);
+        } else {
+          float stipple = 0.5 + 0.5 * sin(qg.x * 125.0 + float(k) * 2.1) * sin(qg.y * 125.0 - float(k) * 1.7) * sin(qg.z * 125.0 + 1.3);
+          vec3 alb = uGlycogenColor * mix(0.86, 1.12, stipple) * mix(0.92, 1.08, depthG);
+          vec3 col = shade(alb, n) + vec3(0.98, 0.90, 0.68) * pow(rimG, 2.0) * (0.24 * max(uLight, 0.25 * uNight));
+          addD(s, covG * mix(105.0, 185.0, stipple * 0.5 + depthG * 0.5), col, col * covG * uNight * 0.55);
+        }
+      }
       s.hint = min(s.hint, max(dsurf, 0.0) * 0.85);
     }
 
-    // Streamlined TCA cycle: analytical glowing ring ribbon + 6 compact enzyme cluster lobes + uTcaStream beads.
+    // Streamlined TCA cycle: analytical glowing ring ribbon + 6 translucent enzyme cluster lobes + uTcaStream beads.
     vec3 qt = p - uTca.xyz;
     vec3 Ax = uTcaAxis.xyz;
     float ax = dot(qt, Ax);
@@ -832,15 +1022,17 @@ const fragmentShader = /* glsl */ `
           if (d < dm) { dm = d; nb = n; kb = float(j); }
         }
       }
-      vec3 alb = uTcaColor * (0.92 + 0.12 * sin(kb * 2.3));
       float solidT = smoothstep(gEdge, -gEdge, dm);
-      addD(s, solidT * 260.0, shade(alb, nb) + alb * 0.12 + glint(nb, 40.0) * 0.3, alb * solidT * (0.4 + act * 1.8) * uNight);
+      if (solidT > 0.001) {
+        vec3 alb = uTcaColor * (0.92 + 0.12 * sin(kb * 2.3));
+        addD(s, solidT * 175.0, shade(alb, nb) + alb * 0.08, alb * solidT * (0.35 + act * 1.7) * uNight);
+      }
       // Soft analytical glowing ring ribbon connecting the enzymes.
       float ribR = max(0.0022, 0.45 * gFp);
       float ribCov = clamp((ribR - ringT) / gFp + 0.5, 0.0, 1.0);
       if (ribCov > 0.0) {
         vec3 rc = mix(uTcaColor, vec3(1.0, 0.82, 0.92), 0.35);
-        addD(s, 75.0 * ribCov, rc * max(uLight, 0.4), rc * ribCov * (0.8 + 2.6 * act) * nightGlow);
+        addD(s, 70.0 * ribCov, rc * max(uLight, 0.4), rc * ribCov * (0.8 + 2.5 * act) * nightGlow);
       }
       float dsp = 1e3;
       if (uTcaStream > 0.0) {
@@ -855,12 +1047,14 @@ const fragmentShader = /* glsl */ `
         dsp = length(qt - sc) - rb;
         vec3 beadCol = mix(uTcaColor, vec3(1.0, 0.9, 0.95), 0.5);
         float bead = smoothstep(gEdge, -gEdge, dsp) * (0.35 + 0.65 * act) * uTcaStream;
-        addD(s, 260.0 * bead, shade(beadCol, normalize(qt - sc)) * 1.1, beadCol * bead * (4.0 + 10.0 * act) * nightGlow);
+        if (bead > 0.001) {
+          addD(s, 210.0 * bead, shade(beadCol, normalize(qt - sc)) * 1.06, beadCol * bead * (3.8 + 9.5 * act) * nightGlow);
+        }
       }
       s.hint = min(s.hint, max(min(dm, min(dsp, ringT - ribR)), 0.0) * 0.85);
     } else s.hint = min(s.hint, ringT - 0.05);
 
-    // Streamlined Glycolysis: 8 compact enzyme lobes + glowing analytical spline ribbon through them.
+    // Streamlined Glycolysis: 8 translucent enzyme lobes + glowing analytical spline ribbon through them.
     vec3 qgl = p - uGlyco.xyz;
     float dgl = length(qgl);
     if (dgl < uGlycoBound) {
@@ -888,17 +1082,19 @@ const fragmentShader = /* glsl */ `
           if (d < dth) { dth = d; uth = (float(k) + hh) / float(NGLY_L - 1); }
         }
       }
-      float ue = kb / float(NGLY_L - 1);
-      vec3 alb = mix(uGlycoColor, uGlycoColor * vec3(1.0, 0.62, 0.42), ue);
-      float waveE = act * pow(0.5 + 0.5 * sin(ue * 12.0 - t * 3.0), 6.0);
       float solid = smoothstep(gEdge, -gEdge, dm);
-      addD(s, solid * 260.0, (shade(alb, nb) + alb * 0.12) * (1.0 + 0.5 * waveE) + glint(nb, 40.0) * 0.3, alb * solid * (waveE * 3.0 + uNight * 0.8) * nightGlow);
+      if (solid > 0.001) {
+        float ue = kb / float(NGLY_L - 1);
+        vec3 alb = mix(uGlycoColor, uGlycoColor * vec3(1.0, 0.62, 0.42), ue);
+        float waveE = act * pow(0.5 + 0.5 * sin(ue * 12.0 - t * 3.0), 6.0);
+        addD(s, solid * 175.0, (shade(alb, nb) + alb * 0.08) * (1.0 + 0.45 * waveE), alb * solid * (waveE * 2.8 + uNight * 0.75) * nightGlow);
+      }
       float rth = max(0.0018, 0.45 * gFp);
       float cov = clamp((rth - dth) / gFp + 0.5, 0.0, 1.0) * smoothstep(0.011, 0.0045, gFp);
       if (cov > 0.0) {
         float wave = act * pow(0.5 + 0.5 * sin(uth * 12.0 - t * 3.0), 6.0);
         vec3 tc = mix(vec3(1.0, 0.84, 0.42), vec3(1.0, 0.6, 0.32), uth);
-        addD(s, (90.0 + 400.0 * wave) * cov, tc * (0.8 + wave) * max(uLight, 0.45), tc * cov * (1.5 + 10.0 * wave) * nightGlow);
+        addD(s, (85.0 + 360.0 * wave) * cov, tc * (0.8 + wave) * max(uLight, 0.45), tc * cov * (1.5 + 9.5 * wave) * nightGlow);
       }
       s.hint = min(s.hint, max(min(dm, dth - rth), 0.0) * 0.85);
     } else s.hint = min(s.hint, dgl - uGlycoBound + 0.005);
@@ -934,16 +1130,16 @@ const fragmentShader = /* glsl */ `
         float bead = clamp((rad - d3) / gFp + 0.5, 0.0, 1.0) * keep;
         float lp = smoothstep(3.0, 5.0, a * cosV / gFp);
         float sheet = 0.33 * smoothstep(pr, pr - 0.09, rho) * clamp((0.01 - abs(layer)) / gFp + 0.5, 0.0, 1.0);
-        float dens = mix(20.0 * sheet, 500.0 * bead, lp);
+        float dens = mix(20.0 * sheet, 420.0 * bead, lp);
         float glowW = mix(sheet, bead, lp);
         vec3 nr = normalize(Ue * o2.x + Ve * o2.y + dir * layer + vec3(1e-6));
         float ripple = 0.5 + 0.5 * sin(rho * 55.0 - t * 4.0);
-        addD(s, dens, shade(uReceptorColor, nr) + uReceptorColor * 0.12, uReceptorColor * glowW * (0.6 + 6.0 * uReceptor.w * ripple) * nightGlow);
+        addD(s, dens, shade(uReceptorColor, nr) + uReceptorColor * 0.10, uReceptorColor * glowW * (0.55 + 5.5 * uReceptor.w * ripple) * nightGlow);
         s.hint = min(s.hint, max(abs(layer) - 0.012, 0.0) * 0.85);
       } else s.hint = min(s.hint, max(max(rho - pr - 0.02, abs(layer) - 0.03) * 0.75, 0.0));
     }
 
-    // Digesting vesicles glow from inside.
+    // Digesting vesicles glow softly from inside.
     for (int k = 0; k < MAXV; k++) {
       float rv = uVesicle[k].w;
       if (rv <= 0.0 || uVesicleState[k].x < 0.01) continue;
@@ -969,7 +1165,7 @@ const fragmentShader = /* glsl */ `
       float cov = thread(w, F, rT * smoothstep(1.3, 1.1, e), 0.94, r, n);
       if (cov > 0.0) {
         vec3 alb = mix(uDnaColor, uTint[i], 0.2 + 0.35 * gX.x);
-        addD(s, 1200.0 * cov * (1.0 - far) * (1.0 - 0.45 * gX.x), shade(alb, n) + alb * 0.12, alb * cov * uNight * 0.7);
+        addD(s, 920.0 * cov * (1.0 - far) * (1.0 - 0.45 * gX.x), shade(alb, n) + alb * 0.10, alb * cov * uNight * 0.7);
       }
       s.hint = min(s.hint, max(r - rT, 0.0) * 0.45);
     } else s.hint = min(s.hint, (sqrt(e) - 1.14) * 0.22);
@@ -977,13 +1173,12 @@ const fragmentShader = /* glsl */ `
 
   S field(int i, bool hero, vec3 p) {
     S s; s.sigma = 0.0; s.rad = vec3(0.0); s.emit = vec3(0.0); s.hint = 1e3;
-    float wallA = hero ? max(gX.x, uHeroCoat.x) : gX.x;
-    float wob = uTurnW[i].z * (1.0 - 0.85 * wallA);
+    float flex = cellFlex(i, hero);
     float slope = gFormSpeed;
-    float sd0 = bodySd(hero, p, gR, gH, wob, slope);
+    float sd0 = bodySd(hero, p, gR, gH, flex, slope);
     float sd = sd0 / slope, sdi = (sd0 + gOff) / slope;
     if (slope > 1.0005 && min(abs(sd), abs(sdi)) < gSig + gFp + 0.025) {
-      float gl = clamp(length(bodyGrad(hero, p, gR, gH, wob)), 0.3, 6.0);
+      float gl = clamp(length(bodyGrad(hero, p, gR, gH, flex)), 0.3, 6.0);
       sd = sd0 / gl; sdi = (sd0 + gOff) / gl;
     }
     gFd[0] = gKind == 2 ? sd + WALL_H : sd;
@@ -1000,20 +1195,25 @@ const fragmentShader = /* glsl */ `
 
     // Translucent outer Polysaccharide Capsule Cloak (when evolved on hero).
     if (hero && uHeroCoat.y > 0.01 && sd > -0.01 && sd < 0.095) {
-      float capW = 0.085 * uHeroCoat.y;
-      float cap = smoothstep(capW, 0.008, sd) * smoothstep(-0.01, 0.012, sd) * uHeroCoat.y;
+      float capW = max(0.085 * uHeroCoat.y, 0.014);
+      float cap = (1.0 - smoothstep(0.008, capW, sd)) * smoothstep(-0.01, 0.012, sd) * uHeroCoat.y;
       vec3 capCol = mix(vec3(0.74, 0.96, 0.92), vec3(0.28, 0.85, 0.92), uNight);
       addD(s, 3.2 * cap, shadeFine(capCol), capCol * cap * (0.22 + 0.9 * uNight));
     }
 
     gInK = pow(1.0 - gX.w, 2.5);
-    // Periplasm: proton gradient glow across the inner membrane (amplified gently at night & with lux).
+    // Periplasm: double-contour optical refraction band hugging both bilayers + proton gradient glow.
     if (gKind != 2 && sd < 0.0 && sdi > 0.0) {
       float peri = smoothstep(0.0, -gSig, sd) * smoothstep(0.0, gSig, sdi);
+      float uPeri = clamp(-sd / max(gOff, 1e-4), 0.0, 1.0);
+      float bandOut = exp(-pow((uPeri - 0.22) / 0.16, 2.0));
+      float bandIn = exp(-pow((uPeri - 0.78) / 0.16, 2.0));
+      float doubleBand = bandOut + 0.85 * bandIn;
       float luxP = hero ? uHeroCoat.z : 0.0;
       float nightP = 1.0 + uNight * (1.5 + 0.8 * uEnvEmit) + luxP * (0.9 + 2.2 * uNight);
       vec3 pCol = mix(uProtonColor, vec3(0.2, 0.98, 0.88), luxP * 0.65);
-      addD(s, uFilm.w * peri, shadeFine(pCol), pCol * peri * uTurnW[i].w * 0.24 * nightP);
+      vec3 refractCol = mix(pCol, mix(uInnerTint, vec3(0.84, 0.96, 0.93), 0.5), 0.42);
+      addD(s, uFilm.w * peri * (0.65 + 0.95 * doubleBand), shadeFine(refractCol) * (0.85 + 0.42 * doubleBand), pCol * peri * uTurnW[i].w * (0.20 + 0.12 * doubleBand) * nightP);
     }
 
     if (sdi < 0.02) {
@@ -1148,9 +1348,9 @@ const fragmentShader = /* glsl */ `
       gHeroDeformed = hero && (abs(uHeroForm.x - 1.0) + abs(uHeroForm.y - 1.0) + abs(uHeroForm.z - 1.0) + uHeroForm.w > 0.002);
       gFormSpeed = gHeroDeformed ? (length(dirB / max(uHeroForm.xyz, vec3(0.35))) + 0.45 * uHeroForm.w) : 1.0;
 
-      // Bounding capsule expanded for flow, capsule cloak, and evolutionary form deformation.
+      // Bounding capsule expanded for flow, Helfrich cortical waves, capsule cloak, and form deformation.
       float L = g.x + g.y;
-      float pad = fl.x + 0.35 * max(abs(turn.x), abs(turn.y)) * L * L + 0.1 * fl.w * L + 0.05;
+      float pad = fl.x + 0.35 * max(abs(turn.x), abs(turn.y)) * L * L + 0.1 * fl.w * L + 0.075;
       float capH = g.y * (1.0 + 0.1 * fl.w);
       float capR = g.x + pad;
       if (hero) {
@@ -1166,6 +1366,10 @@ const fragmentShader = /* glsl */ `
       gView = -dirB;
       gUp = normalize(mat3(inv) * vec3(0.0, 1.0, 0.0));
       gSun = normalize(mat3(inv) * uSunDir);
+      gShear = normalize(mat3(inv) * uShearDir);
+      gSeed = fl.z;
+      gThrust = fl.w;
+      gMetaAct = hero ? clamp(0.5 * (uTcaAxis.w + uGlyco.w), 0.0, 1.5) : 0.35;
 
       vec3 cellAccum = vec3(0.0);
       float cellTrans = 1.0;
@@ -1387,6 +1591,7 @@ function projectSphereBounds(cam, center, radius, tanHalfX, tanHalfY, bounds) {
   if (maxV > bounds[3]) bounds[3] = maxV;
 }
 
+const DEFAULT_SHEAR = new THREE.Vector3(0.68, 0.56, 0.47).normalize();
 let warnedSun = false;
 
 export class CellPass extends Pass {
@@ -1453,29 +1658,30 @@ export class CellPass extends Pass {
       uVesicle: { value: v4(MAX_VESICLES) },
       uVesicleState: { value: v4(MAX_VESICLES) },
       uSunDir: { value: new THREE.Vector3(0.35, 1, 0.45).normalize() },
-      uSunColor: { value: C(0xfff3dc) },
+      uSunColor: { value: C(0xfff0d4) },
+      uShearDir: envUniforms.uShearDir ?? { value: DEFAULT_SHEAR },
       uLight: envUniforms.uLight,
       uNight: envUniforms.uNight,
       uEmit: { value: 1.0 },
       uEnvEmit: envUniforms.uEmit,
-      uSky: { value: C(0xf4fbfa) },
-      uDeep: { value: C(0x9cc6cf) },
-      uFogColor: { value: C(0xd8eeec) },
+      uSky: { value: C(0xd2ece4) },
+      uDeep: { value: C(0x1a3e46) },
+      uFogColor: { value: C(0x3d6e73) },
       uFogDensity: { value: 0.03 },
       uWindow: { value: new THREE.Vector4(0.9865, 0.9845, 0, 0) },
-      uSunLook: { value: new THREE.Vector2(1400, 4) },
-      uFilm: { value: new THREE.Vector4(2.6, 2.0, 0.0065, 0.35) },
-      uFilmShine: { value: new THREE.Vector2(1.4, 0.9) },
-      uInnerTint: { value: C(0x5cc9b5) },
-      uDnaColor: { value: C(0xf0a51e) },
-      uPlasmidColor: { value: C(0xf2668b) },
-      uGlycogenColor: { value: C(0xf5d77a) },
-      uPolyPColor: { value: C(0x6a3fd0) },
-      uTcaColor: { value: C(0xd8327a) },
-      uGlycoColor: { value: C(0xf0a92a) },
-      uReceptorColor: { value: C(0x22b8d6) },
-      uProtonColor: { value: C(0x14b8d8) },
-      uVesicleColor: { value: C(0xf59ac4) },
+      uSunLook: { value: new THREE.Vector2(900, 1.8) },
+      uFilm: { value: new THREE.Vector4(2.35, 1.85, 0.0065, 0.42) },
+      uFilmShine: { value: new THREE.Vector2(0.75, 0.45) },
+      uInnerTint: { value: C(0x4ba89b) },
+      uDnaColor: { value: C(0xd99b38) },
+      uPlasmidColor: { value: C(0xd96882) },
+      uGlycogenColor: { value: C(0xe6c873) },
+      uPolyPColor: { value: C(0x7a62bd) },
+      uTcaColor: { value: C(0xc93c78) },
+      uGlycoColor: { value: C(0xe3a234) },
+      uReceptorColor: { value: C(0x32a8c2) },
+      uProtonColor: { value: C(0x24b4cf) },
+      uVesicleColor: { value: C(0xde8eb2) },
     };
     this.quad = new FullScreenQuad(new THREE.ShaderMaterial({ uniforms: this.uniforms, vertexShader, fragmentShader, defines: { CELL_DEBUG: 0 }, depthTest: false, depthWrite: false }));
     const compUniforms = THREE.UniformsUtils.clone(compositeShader.uniforms);

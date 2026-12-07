@@ -1,14 +1,15 @@
 import * as THREE from 'three';
 import { clock, mulberry32 } from './materials.js';
 import { sceneColor } from './lens.js';
+import { envUniforms } from './env-state.js';
 
 // The far crowd: the resident bacteria of a leaf (10^6-10^7 per cm²), too far away for CellPass,
 // drawn as camera-facing impostors. Each is a tiny rod (or now and then a coccus) seen through
 // water: a clear body a shade lighter than the water, densest in its middle and fading to nothing
 // at its edge (never a rim, which would read as an outline), its sun side catching faint
-// thin-film colours, a hint of gold where its nucleoid is. They swim lazy runs to and fro and turn
-// slowly. With distance they thin away (aerial falloff: `aerial`, 1/µm), so a crowd seen from
-// above sinks into the depth instead of greying toward the fog colour. An impostor only shows
+// thin-film colours, a hint of ochre where its nucleoid is. They drift on dreamy low-Reynolds runs
+// and turn slowly. With distance they thin away (aerial falloff: `aerial`, 1/µm), so a crowd seen
+// from above sinks into the depth instead of greying toward the fog colour. An impostor only shows
 // beyond `near` µm from the camera (closer than that, real cells take over).
 //
 // new Crowd({ clusters: [{ center, radius, count, flat? }], seed }) ; scene.add(crowd.mesh)
@@ -33,10 +34,15 @@ const vertexShader = /* glsl */ `
     float coccus = aSeed.w;
     float R = (coccus > 0.5 ? 0.42 : 0.5) * size;
     float H = (coccus > 0.5 ? 0.0 : 0.5) * size;
-    // a lazy run along its axis and back, and a slow turn
-    float t = uTime * 0.21 + aSeed.z * 6.2831853;
-    vec3 ax = normalize(aAxis + 0.35 * vec3(sin(t * 0.7 + aSeed.y * 9.0), cos(t * 0.53 + aSeed.z * 7.0), sin(t * 0.61 + 2.0)));
-    vec3 p = aPos + ax * sin(t) * 4.0 * (1.0 - coccus);
+    // Dreamy low-Reynolds drift along its axis and back, plus delicate Brownian jostle
+    float t = uTime * 0.085 + aSeed.z * 6.2831853;
+    vec3 ax = normalize(aAxis + 0.32 * vec3(sin(t * 0.7 + aSeed.y * 9.0), cos(t * 0.53 + aSeed.z * 7.0), sin(t * 0.61 + 2.0)));
+    vec3 brownian = vec3(
+      sin(uTime * 1.85 + aSeed.y * 17.0),
+      cos(uTime * 2.15 + aSeed.z * 13.0),
+      sin(uTime * 1.65 + aSeed.x * 11.0)
+    ) * 0.055;
+    vec3 p = aPos + ax * sin(t) * 2.2 * (1.0 - coccus) + brownian;
     vec4 mv = viewMatrix * vec4(p, 1.0);
     float dist = max(-mv.z, 1e-3);
     vec3 axv = mat3(viewMatrix) * ax;
@@ -69,31 +75,32 @@ const fragmentShader = /* glsl */ `
   #include <common>
   #include <fog_pars_fragment>
   uniform vec3 uBody, uRim, uGold;
-  uniform float uOpacity;
+  uniform float uOpacity, uLight, uNight;
   varying vec2 vLocal, vShape, vSun;
   varying float vPx, vAlpha, vFilm, vCoccus;
 
   void main() {
     float d = length(vec2(max(abs(vLocal.x) - vShape.x, 0.0), vLocal.y)) - vShape.y;
     if (d > 1.5 * vPx) discard;
-    // A clear jelly bean: a soft-edged body a shade off the water, its sun side catching light in
-    // faint film colours (a crescent, never a ring), a hint of gold inside. Under a few pixels it
-    // is only a faint fleck.
+    // Wet-mount translucent micro-body: soft hyaline cytoplasm catching oblique light on its
+    // sunward flank with muted pearlescent sheen and a warm ochre nucleoid core.
     float big = smoothstep(1.5, 5.0, vShape.y / vPx);
     float edge = max(vPx, 0.15 * vShape.y);
     float inside = smoothstep(edge, -edge, d);
     float r = max(length(vLocal), 1e-4);
-    float lit = max(dot(vLocal / r, vSun), 0.0) * smoothstep(-0.6 * vShape.y, -0.05 * vShape.y, d) * inside;
-    // faint film colour, varying across the body only slowly (a ring of it would read as a contour)
-    vec3 film = 0.85 + 0.15 * cos(6.2831853 * (vFilm + vLocal.x * 0.15 + vec3(0.0, 0.33, 0.67)));
+    float lit = max(dot(vLocal / r, vSun), 0.0) * smoothstep(-0.62 * vShape.y, -0.05 * vShape.y, d) * inside;
+    // Muted pearlescent wet-mount iridescence (never candy rainbow)
+    vec3 film = 0.90 + 0.10 * cos(6.2831853 * (vFilm + vLocal.x * 0.14 + vec3(0.0, 0.33, 0.67)));
     vec2 q = vLocal / max(vec2(vShape.x + 0.7 * vShape.y, 0.55 * vShape.y), vec2(1e-4));
-    float nuc = exp(-dot(q, q));
-    // pale like the near cells: a clear film body catching the light, a warm nucleoid inside.
-    // Densest in the middle, fading to nothing at the edge.
-    float core = exp(-dot(q, q) * 1.6);
-    vec3 col = mix(uBody, uRim * film, 0.3 + 0.4 * lit);
-    col = mix(col, uGold, 0.7 * core);
-    float a = inside * (0.1 + 0.4 * core) * smoothstep(0.0, -0.4 * vShape.y, d) + lit * big * 0.12 * inside;
+    float core = exp(-dot(q, q) * 1.65);
+    vec3 col = mix(uBody, uRim * film, 0.28 + 0.45 * lit);
+    col = mix(col, uGold, 0.62 * core);
+    // Adapt seamlessly from sunlit oblique wet-mount into dark-field night depth
+    float dayScale = mix(0.28, 1.0, clamp(uLight, 0.0, 1.0));
+    col *= dayScale;
+    col += uRim * lit * big * 0.16 * (0.35 + 0.65 * uLight);
+    float a = inside * (0.09 + 0.36 * core) * smoothstep(0.0, -0.4 * vShape.y, d) + lit * big * 0.14 * inside;
+    a *= mix(1.0, 0.65, uNight);
     gl_FragColor = vec4(col, a * uOpacity * vAlpha);
   }
 `;
@@ -137,9 +144,9 @@ export class Crowd {
       THREE.UniformsLib.fog,
       {
         uPixelAngle: { value: 0.0014 },
-        uBody: { value: sceneColor(0xf2f6f4) },
-        uRim: { value: sceneColor(0xf6f8f4, 1.08) },
-        uGold: { value: sceneColor(0xe0a85a) },
+        uBody: { value: sceneColor(0x9ecbc4) },
+        uRim: { value: sceneColor(0xd2ece4, 1.04) },
+        uGold: { value: sceneColor(0xd49c44) },
         uNear: { value: new THREE.Vector2(...near) },
         uOpacity: { value: 1 },
         uAerial: { value: 0 },
@@ -147,6 +154,8 @@ export class Crowd {
       },
     ]);
     this.uniforms.uTime = clock.uTime;
+    this.uniforms.uLight = envUniforms.uLight;
+    this.uniforms.uNight = envUniforms.uNight;
     if (sunDir) this.uniforms.uSunDir.value = sunDir; // shared, so it follows the sun
     const material = new THREE.ShaderMaterial({
       uniforms: this.uniforms,

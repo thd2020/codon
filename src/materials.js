@@ -278,9 +278,11 @@ function bindShape(uniforms, shape) {
 }
 
 // ---------------------------------------------------------------------------------------------
-// organicMaterial: opaque, softly lit, glowing from within. Linked by reference to envUniforms
-// (uSunDir, uSunColor, uLight, uNight, uEmit) so all organelles and structures respond
-// automatically to 1:1 Day/Night lighting and glow gently at night.
+// organicMaterial: wet-mount translucent biological material linked by reference to envUniforms
+// (uSunDir, uSunColor, uSky, uDeep, uLight, uNight, uEmit, uShearDir). Combines continuous
+// Brownian surface micro-tremble, cheap 3D micro-bump normal perturbation, hemisphere dome fill,
+// directional backlit subsurface scattering, Nomarski DIC optical relief, and soft dielectric
+// water-dome Fresnel — zero plastic Phong glare.
 // Near-camera dithered discard is opt-in (nearFade: true) so hardware Early-Z stays enabled on
 // opaque geometry by default.
 // ---------------------------------------------------------------------------------------------
@@ -289,6 +291,7 @@ const organicVertex = /* glsl */ `
   #include <fog_pars_vertex>
   uniform float uTime;
   uniform float uJitter;
+  uniform float uTremble;
   uniform vec3 uColor;
   #ifdef FLOW
     ${FLOW_GLSL}
@@ -301,6 +304,7 @@ const organicVertex = /* glsl */ `
   varying vec3 vN;
   varying vec3 vV;
   varying vec3 vColor;
+  varying vec3 vLocal;
   #ifdef NEAR_FADE
     varying float vDepth;
   #endif
@@ -310,8 +314,38 @@ const organicVertex = /* glsl */ `
   void main() {
     vec3 p = position;
     vec3 n = normal;
+    float id = 0.0;
     #ifdef USE_INSTANCING
-      float id = float(gl_InstanceID);
+      id = float(gl_InstanceID);
+    #endif
+
+    // Continuous high-frequency Brownian cortical/molecular micro-tremble.
+    if (uTremble > 0.00005) {
+      float ph = id * 3.71;
+      #ifdef BEND
+        // Flagellar filaments: delicate lateral Brownian whip flutter along the distal strand,
+        // avoiding radial normal inflation on thin (~9 nm scaled) tubes.
+        float distMask = smoothstep(0.0, 1.4, max(p.z, 0.0));
+        float flAmp = min(uTremble * 0.45, 0.012) * distMask;
+        p.x += (sin(p.z * 7.5 - uTime * 7.8 + ph) * 0.6 + sin(p.z * 16.0 - uTime * 13.5 + ph * 1.7) * 0.4) * flAmp;
+        p.y += (cos(p.z * 6.8 - uTime * 6.9 + ph * 1.3) * 0.6 + cos(p.z * 14.5 - uTime * 12.2 + ph) * 0.4) * flAmp;
+      #else
+        float rLen = length(p);
+        vec3 pn = rLen > 1e-5 ? p / rLen : n;
+        float w1 = sin(pn.x * 7.3 + pn.y * 5.9 + uTime * 5.8 + ph);
+        float w2 = cos(pn.y * 11.7 - pn.z * 8.9 - uTime * 7.6 + ph * 1.37);
+        float w3 = sin(pn.z * 15.1 + pn.x * 12.3 + uTime * 9.4 - ph * 0.83);
+        float disp = (w1 * 0.48 + w2 * 0.34 + w3 * 0.18) * uTremble * clamp(rLen, 0.003, 1.0);
+        p += n * disp;
+      #endif
+    }
+
+    // Normalized micro-texture coordinate so procedural bump reads cleanly on both 0.015 µm
+    // complexes and unit-radius food clumps.
+    float localScale = max(length(position), 0.015);
+    vLocal = position / localScale + vec3(id * 0.37, id * 0.19, id * 0.53);
+
+    #ifdef USE_INSTANCING
       vec3 jitter = vec3(
         sin(uTime * 3.1 + hash1(id) * 40.0),
         sin(uTime * 2.7 + hash1(id + 1.7) * 40.0),
@@ -346,13 +380,22 @@ const organicVertex = /* glsl */ `
 const organicFragment = /* glsl */ `
   #include <common>
   #include <fog_pars_fragment>
+  uniform float uTime;
   uniform vec3 uSunDir;
   uniform vec3 uSunColor;
+  uniform vec3 uSky;
+  uniform vec3 uDeep;
+  uniform vec3 uShearDir;
   uniform float uLight;
   uniform float uNight;
   uniform float uEmit;
   uniform float uGlow;
   uniform float uTranslucency;
+  uniform float uSssStrength;
+  uniform vec3 uSssColor;
+  uniform float uUseSssColor;
+  uniform float uDicStrength;
+  uniform float uBumpScale;
   uniform float uPulse;
   uniform float uOpacity;
   #ifdef NEAR_FADE
@@ -362,6 +405,22 @@ const organicFragment = /* glsl */ `
   varying vec3 vN;
   varying vec3 vV;
   varying vec3 vColor;
+  varying vec3 vLocal;
+
+  float hash13(vec3 p) {
+    p = fract(p * 0.1031);
+    p += dot(p, p.zyx + 31.32);
+    return fract((p.x + p.y) * p.z);
+  }
+  float vnoise3(vec3 p) {
+    vec3 i = floor(p), f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    float a = mix(mix(hash13(i), hash13(i + vec3(1.0, 0.0, 0.0)), f.x),
+                  mix(hash13(i + vec3(0.0, 1.0, 0.0)), hash13(i + vec3(1.0, 1.0, 0.0)), f.x), f.y);
+    float b = mix(mix(hash13(i + vec3(0.0, 0.0, 1.0)), hash13(i + vec3(1.0, 0.0, 1.0)), f.x),
+                  mix(hash13(i + vec3(0.0, 1.0, 1.0)), hash13(i + vec3(1.0, 1.0, 1.0)), f.x), f.y);
+    return mix(a, b, f.z);
+  }
 
   void main() {
     #ifdef NEAR_FADE
@@ -377,16 +436,55 @@ const organicFragment = /* glsl */ `
     vec3 n = normalize(vN);
     vec3 v = normalize(vV);
     if (!gl_FrontFacing) n = -n;
+
+    // Cheap 3D micro-bump perturbation for organic wet-surface granularity & living micro-flicker.
+    float grain = 0.5;
+    if (uBumpScale > 0.005) {
+      vec3 bp = vLocal * 6.5 + vec3(0.0, uTime * 0.28, -uTime * 0.21);
+      float b0 = vnoise3(bp);
+      vec3 bg = vec3(
+        vnoise3(bp + vec3(0.18, 0.0, 0.0)) - b0,
+        vnoise3(bp + vec3(0.0, 0.18, 0.0)) - b0,
+        vnoise3(bp + vec3(0.0, 0.0, 0.18)) - b0
+      );
+      bg -= n * dot(bg, n);
+      n = normalize(n - bg * (uBumpScale * 2.2));
+      grain = b0;
+    }
+
+    float facing = clamp(abs(dot(n, v)), 0.0, 1.0);
+    float rim = 1.0 - facing;
     float wrap = dot(n, uSunDir) * 0.5 + 0.5;
-    float facing = abs(dot(n, v));
-    vec3 sunTint = mix(vec3(1.0), clamp(uSunColor, 0.0, 1.5), 0.38);
-    float lightScale = clamp(uLight, 0.0, 1.25);
-    vec3 ambient = mix(vec3(0.42), vec3(0.14, 0.25, 0.34), uNight);
-    vec3 c = vColor * (ambient + sunTint * (0.58 * wrap * wrap * lightScale));
-    // Light bleeding through thin edges: soft sunlight by day, gentle translucent sheen at night.
-    c += vColor * pow(1.0 - facing, 1.6) * uTranslucency * (0.6 * lightScale + 0.3 * uNight);
-    // Organelles shimmer softly from within at night.
-    c += vColor * (uGlow * (1.0 + uNight * (0.85 + 1.35 * uEmit)));
+    float lightScale = clamp(uLight, 0.06, 1.25);
+
+    // Wet-mount hemisphere dome fill + soft directional solar wrap (no flat ambient wash).
+    vec3 hemi = mix(uDeep, uSky, clamp(n.y * 0.5 + 0.5, 0.0, 1.0));
+    vec3 sunTint = mix(vec3(1.0), clamp(uSunColor, 0.0, 1.5), 0.55);
+    vec3 amb = mix(hemi * 0.72 + vec3(0.16), vec3(0.10, 0.20, 0.28), uNight);
+    vec3 diff = sunTint * (0.64 * wrap * wrap * lightScale);
+    vec3 alb = vColor * (0.92 + 0.16 * grain);
+    vec3 c = alb * (amb + diff);
+
+    // Directional backlit Subsurface Scattering + translucent edge transmission.
+    float backScatter = pow(clamp(dot(-v, uSunDir), 0.0, 1.0), 2.5);
+    vec3 sssTint = uUseSssColor > 0.5
+      ? uSssColor
+      : mix(vColor, vColor * vec3(1.18, 1.03, 0.80) + vec3(0.06, 0.04, 0.015), 0.5);
+    float sssFactor = (backScatter * (0.38 + 0.62 * pow(rim, 1.25)) + pow(rim, 1.85) * 0.44);
+    c += sssTint * sssFactor * uSssStrength * uTranslucency * (0.30 + 0.85 * lightScale + 0.28 * uNight);
+
+    // Nomarski DIC optical relief: asymmetric phase-sheared micro-contrast without outlines.
+    float dic = dot(n, normalize(uShearDir));
+    c *= 1.0 + dic * uDicStrength * (0.35 + 0.65 * rim) * (0.45 + 0.55 * lightScale);
+
+    // Soft dielectric water-dome Fresnel sheen (zero plastic Phong hot-spot).
+    float fres = 0.025 + 0.975 * pow(rim, 3.8);
+    vec3 rdir = reflect(-v, n);
+    vec3 reflDome = mix(uDeep, uSky, clamp(rdir.y * 0.5 + 0.5, 0.0, 1.0));
+    c += reflDome * fres * (0.32 * lightScale + 0.24 * uNight) * (0.42 + 0.58 * uTranslucency);
+
+    // Subtle biochemical self-luminosity, heightened gently at night.
+    c += vColor * (uGlow * (0.85 + uNight * (0.95 + 1.45 * uEmit)));
     c *= uPulse;
     gl_FragColor = vec4(c, 1.0);
     #include <tonemapping_fragment>
@@ -404,16 +502,38 @@ function shapeUniforms(shape) {
 
 // nearFade: false (default) keeps near-camera discard off on opaque geometry. Pass nearFade: true
 // (or nearFadeRange: [start, end]) when near-camera dithered dissolve is wanted (e.g. food blobs).
-export function organicMaterial({ color = 0xffffff, glow = 0.15, jitter = 0, bend = false, shape = null, translucency = 0.6, opacity = 1, nearFade = false, nearFadeRange = null } = {}) {
+export function organicMaterial({
+  color = 0xffffff,
+  glow = 0.15,
+  jitter = 0,
+  bend = false,
+  shape = null,
+  translucency = 0.6,
+  opacity = 1,
+  nearFade = false,
+  nearFadeRange = null,
+  tremble = 0.012,
+  sssColor = null,
+  sssStrength = 0.48,
+  dicStrength = 0.22,
+  bumpScale = 0.16,
+} = {}) {
   const useNearFade = nearFade === true || Array.isArray(nearFade) || Array.isArray(nearFadeRange);
   const nf = Array.isArray(nearFadeRange) ? nearFadeRange : Array.isArray(nearFade) ? nearFade : [0.5, 1.6];
+  const hasSssColor = sssColor !== null && sssColor !== undefined;
   const uniforms = THREE.UniformsUtils.merge([
     THREE.UniformsLib.fog,
     {
       uJitter: { value: jitter },
+      uTremble: { value: tremble },
       uColor: { value: new THREE.Color(color) },
       uGlow: { value: glow },
       uTranslucency: { value: translucency },
+      uSssStrength: { value: sssStrength },
+      uSssColor: { value: new THREE.Color(hasSssColor ? sssColor : 0xffffff) },
+      uUseSssColor: { value: hasSssColor ? 1 : 0 },
+      uDicStrength: { value: dicStrength },
+      uBumpScale: { value: bumpScale },
       uPulse: { value: 1 },
       uOpacity: { value: opacity },
       uBend: { value: new THREE.Vector3() },
@@ -422,10 +542,13 @@ export function organicMaterial({ color = 0xffffff, glow = 0.15, jitter = 0, ben
     },
   ]);
   uniforms.uTime = clock.uTime;
-  // Shared live Day/Night environment uniforms linked by reference.
+  // Shared live Day/Night wet-mount environment uniforms linked by reference.
   uniforms.uSunDir = envUniforms.uSunDir;
   uniforms.uLightDir = envUniforms.uSunDir;
   uniforms.uSunColor = envUniforms.uSunColor;
+  uniforms.uSky = envUniforms.uSky;
+  uniforms.uDeep = envUniforms.uDeep;
+  uniforms.uShearDir = envUniforms.uShearDir;
   uniforms.uLight = envUniforms.uLight;
   uniforms.uNight = envUniforms.uNight;
   uniforms.uEmit = envUniforms.uEmit;
@@ -439,14 +562,16 @@ export function organicMaterial({ color = 0xffffff, glow = 0.15, jitter = 0, ben
 
 // ---------------------------------------------------------------------------------------------
 // tokenMaterial: for InstancedMesh of small spheres that are metabolites, ions and sparks.
-// Unlit and opaque (so they are refracted by the jelly): a saturated bead with a brighter core and
-// softer edge. Give each instance its colour with setColorAt (values above 1 brighten the core).
-// Hide an instance by giving it zero scale. Pass the cell's shape so beads flow with the cell.
+// Soft refractive micro-bead falloff with subtle Brownian micro-quiver, glowing core, and delicate
+// phase-bright rim so beads read as suspended translucent molecules rather than solid candy balls.
 // ---------------------------------------------------------------------------------------------
 export function tokenMaterial({ shape = null } = {}) {
   const uniforms = THREE.UniformsUtils.merge([THREE.UniformsLib.fog, {}]);
   uniforms.uTime = clock.uTime;
   uniforms.uNight = envUniforms.uNight;
+  uniforms.uLight = envUniforms.uLight;
+  uniforms.uSunDir = envUniforms.uSunDir;
+  uniforms.uSky = envUniforms.uSky;
   Object.assign(uniforms, shapeUniforms(shape));
   return new THREE.ShaderMaterial({
     uniforms,
@@ -460,8 +585,18 @@ export function tokenMaterial({ shape = null } = {}) {
         ${BODY_WARP_GLSL}
       #endif
       varying vec3 vN; varying vec3 vV; varying vec3 vColor;
+      float hash1(float n) { return fract(sin(n) * 43758.5453); }
       void main() {
         vec4 wp = modelMatrix * instanceMatrix * vec4(position, 1.0);
+        #ifdef USE_INSTANCING
+          float id = float(gl_InstanceID);
+          vec3 qv = vec3(
+            sin(uTime * 6.7 + hash1(id) * 41.0),
+            cos(uTime * 5.9 + hash1(id + 2.3) * 41.0),
+            sin(uTime * 7.3 + hash1(id + 5.1) * 41.0)
+          ) * 0.0011;
+          wp.xyz += qv;
+        #endif
         #ifdef FLOW
           wp = bodyWarp(wp);
         #endif
@@ -480,11 +615,21 @@ export function tokenMaterial({ shape = null } = {}) {
       #include <common>
       #include <fog_pars_fragment>
       uniform float uNight;
+      uniform float uLight;
+      uniform vec3 uSunDir;
+      uniform vec3 uSky;
       varying vec3 vN; varying vec3 vV; varying vec3 vColor;
       void main() {
-        float facing = abs(dot(normalize(vN), normalize(vV)));
+        vec3 n = normalize(vN);
+        vec3 v = normalize(vV);
+        float facing = clamp(abs(dot(n, v)), 0.0, 1.0);
+        float rim = 1.0 - facing;
+        float sunSide = 0.5 + 0.5 * dot(n, uSunDir);
         vec3 c = vColor * (0.55 + 0.75 * pow(facing, 1.2));
-        c *= 1.0 + uNight * 0.3;
+        // Translucent refractive bead modulation: gentle directional light + delicate phase-bright edge.
+        c *= 0.84 + 0.18 * sunSide;
+        c += mix(vColor, uSky + vec3(0.18), 0.45) * pow(rim, 2.7) * (0.28 + 0.22 * uLight);
+        c *= 1.0 + uNight * 0.36;
         gl_FragColor = vec4(c, 1.0);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>

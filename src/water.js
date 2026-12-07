@@ -175,15 +175,18 @@ const domeFragment = /* glsl */ `
     float shade = uShade.w * smoothstep(uShadeR.y, uShadeR.x, dot(d, uShade.xyz));
     float dayMask = 1.0 - 0.78 * uNight;
 
-    // Caustics on the meniscus: threads well above the water by day, softening into delicate
+    // Caustics on the meniscus: bright chromatic-dispersed threads by day, softening into delicate
     // moon-glint ripples at night.
     if (y > 0.06) {
       vec2 uv = d.xz / y * 0.8 * uScale + vec2(uTime * 0.006, uTime * 0.004);
       vec2 ca = uQuality < 0.55 ? causticFast(uv, uTime * 0.35) : caustic(uv, uTime * 0.35);
-      float m = smoothstep(0.1, 0.45, y) * (1.0 - 0.6 * win) * (1.0 - 0.8 * shade) * uCaustic;
+      float m = smoothstep(0.1, 0.45, y) * (1.0 - 0.55 * win) * (1.0 - 0.8 * shade) * uCaustic;
       vec3 causCol = mix(uSun, vec3(0.32, 0.72, 0.9), uNight);
-      col *= 1.0 - 0.09 * m * dayMask * (1.0 - min(ca.y, 1.0));
-      col += causCol * (ca.x * 1.6 * uCausThread * (1.0 - smoothstep(1.2, 2.0, uScale)) + ca.y * 0.3) * m * mix(1.0, 0.16, uNight);
+      // Subtle refractive RGB dispersion along curved meniscus caustic ridges (zero extra Voronoi loops).
+      float dispWave = sin(uv.x * 11.0 + uv.y * 7.5 + ca.y * 5.2 + uTime * 0.45);
+      vec3 prism = mix(vec3(1.0), vec3(1.0 + 0.19 * dispWave, 1.0, 1.0 - 0.21 * dispWave), (1.0 - uNight) * clamp(ca.x + ca.y * 0.5, 0.0, 1.0));
+      col *= 1.0 - 0.14 * m * dayMask * (1.0 - min(ca.y, 1.0));
+      col += causCol * prism * (ca.x * 1.55 * uCausThread * (1.0 - smoothstep(1.2, 2.0, uScale)) + ca.y * 0.36) * m * mix(1.0, 0.18, uNight);
 
       // Serene nocturnal starlight & moon-glint ripples refracted through the dark meniscus overhead.
       if (uNight > 0.1) {
@@ -203,6 +206,8 @@ const domeFragment = /* glsl */ `
     col += uWindow * uWin.z * win * mix(1.0, 0.32, uNight);
     col += uSun * (pow(s, uSunShape.x) * uSunShape.y * mix(1.0, 0.2, uNight) + pow(s, uSunShape.z) * uSunShape.w * mix(1.0, 0.35, uNight));
     col *= 1.0 - 0.22 * shade;
+    // Subtle dark botanical leaf-floor depth attenuation far below the horizon.
+    col *= 1.0 - 0.18 * smoothstep(-0.35, -0.95, y) * (1.0 - 0.5 * uNight);
     // The salt front: brighter, faintly warm water, layered like heat haze.
     if (uFrontP.w > 0.0) {
       vec2 sf = saltFront(d);
@@ -425,8 +430,8 @@ const particleCommon = /* glsl */ `
   vec2 discCoord() { return vec2(gl_PointCoord.x * 2.0 - 1.0, 1.0 - gl_PointCoord.y * 2.0); }
 `;
 
-// Motes: small tinted specks. Above ~4 px one reads as a tiny translucent body: clearer inside,
-// a little denser toward its edge, and lighter on the side the sun comes from. Never a flat fill.
+// Motes: suspended organic colloids, mineral specks, and humic particulates. Above ~4 px one
+// reads as a translucent refractive micro-body with a phase-bright sunlit crescent.
 const moteFragment = /* glsl */ `
   ${particleCommon}
   void main() {
@@ -434,20 +439,22 @@ const moteFragment = /* glsl */ `
     float r = length(c);
     float disc = 1.0 - smoothstep(1.0 - min(3.0 / vDiam, 0.9), 1.0, r);
     if (disc <= 0.0) discard;
-    float body = smoothstep(3.5, 6.0, vDiam) * vSharp;
-    float rim = smoothstep(0.45, 0.95, r);
-    float lit = rim * max(dot(c / max(r, 1e-3), vSun), 0.0);
-    vec3 col = mix(vColor, vColor * 1.6 + 0.12, body * lit * 0.8);
-    col = mix(col, col * vec3(0.45, 0.78, 0.92), uNight * 0.72);
-    float a = disc * mix(0.85, 0.42 + 0.43 * rim, body) * mix(1.0, 0.6, uNight);
+    float body = smoothstep(3.2, 6.2, vDiam) * vSharp;
+    float rim = smoothstep(0.42, 0.94, r);
+    float sunCos = dot(c / max(r, 1e-3), vSun);
+    float lit = rim * max(sunCos, 0.0);
+    float shade = rim * max(-sunCos, 0.0);
+    // Subtle DIC bright/dark phase edge on larger suspended colloids.
+    vec3 col = vColor * (0.86 - 0.22 * body * shade);
+    col = mix(col, col * 1.48 + vec3(0.08, 0.10, 0.09), body * lit * 0.85);
+    col = mix(col, col * vec3(0.48, 0.82, 0.94), uNight * 0.68);
+    float a = disc * mix(0.76, 0.30 + 0.52 * rim, body) * mix(1.0, 0.64, uNight);
     gl_FragColor = vec4(col, a * vAlpha * occlusion());
   }
 `;
 
 // Outer-membrane vesicles: Gram-negative bacteria shed bubbles of outer membrane (20-250 nm),
-// a single bilayer (~8 nm) round each. Large enough on screen, one is a clear body with a thin
-// bright film (thin-film colours of the sky it mirrors, lighter than the water, never a dark ring)
-// and a pin-point of sun; under ~12 px the film is too thin to draw, so it is a soft pastel mote.
+// rendered as delicate pearlescent bilayer micro-bubbles (subtle opalescence, not thick rainbow).
 const vesicleFragment = /* glsl */ `
   ${particleCommon}
   uniform vec3 uFilmLight, uSunColor;
@@ -462,56 +469,58 @@ const vesicleFragment = /* glsl */ `
     float disc = 1.0 - smoothstep(1.0 - min(3.0 / vDiam, 0.9), 1.0, r);
     if (disc <= 0.0) discard;
     float big = smoothstep(13.0, 19.0, vDiam) * smoothstep(0.6, 0.85, vSharp);
-    // Path length through a shell of inner radius 0.88, normalised to its maximum.
     float r2 = min(r * r, 0.999);
     float L = (sqrt(1.0 - r2) - sqrt(max(0.7744 - r2, 0.0))) / 0.475;
-    vec3 film = thinFilm(sqrt(1.0 - r2), mix(280.0, 560.0, vSeed));
+    vec3 film = mix(vec3(1.0), thinFilm(sqrt(1.0 - r2), mix(280.0, 520.0, vSeed)), 0.32);
     float lit = max(dot(c / max(r, 1e-3), vSun), 0.0);
-    // The film mirrors the bright sky, so it is always lighter than the water; it catches most light
-    // on the sun's side (a crescent, not an even ring).
-    vec3 filmCol = uFilmLight * (0.8 + 0.5 * film) * (0.9 + 0.3 * lit);
+    vec3 filmCol = uFilmLight * (0.85 + 0.35 * film) * (0.82 + 0.38 * lit);
     vec2 h = c - vHl * 0.85;
-    float hl = exp(-dot(h, h) * vDiam * vDiam / 9.0);
-    vec3 bubble = mix(vColor, filmCol, smoothstep(0.15, 0.6, L)) + uSunColor * hl * 2.0;
-    float bubbleA = disc * (max(0.045, L * 0.62 * (0.3 + 0.7 * lit)) + hl * 0.8);
+    float hl = exp(-dot(h, h) * vDiam * vDiam / 10.0);
+    vec3 bubble = mix(vColor * 0.85, filmCol, smoothstep(0.18, 0.65, L)) + uSunColor * hl * 1.35;
+    float bubbleA = disc * (max(0.05, L * 0.58 * (0.32 + 0.68 * lit)) + hl * 0.65);
     float soft = 1.0 - smoothstep(0.25, 1.0, r);
-    vec3 col = mix(vColor, bubble, big) * mix(vec3(1.0), vec3(0.32, 0.58, 0.72), uNight);
-    float a = mix(soft * 0.6, bubbleA, big) * mix(1.0, 0.65, uNight);
+    vec3 col = mix(vColor, bubble, big) * mix(vec3(1.0), vec3(0.38, 0.66, 0.80), uNight);
+    float a = mix(soft * 0.55, bubbleA, big) * mix(1.0, 0.68, uNight);
     gl_FragColor = vec4(col, min(a, 1.0) * vAlpha * occlusion());
   }
 `;
 
-// Glints (additive): a crisp core, and at a flash a faint prismatic halo whose hue drifts (a hue
-// shift, not a ring); bloom adds the halation.
+// Glints (additive): a crisp refractive core, and at a flash a delicate prismatic halo whose hue
+// drifts slightly; calibrated bloom adds soft optical halation.
 const glintFragment = /* glsl */ `
   ${particleCommon}
   void main() {
     vec2 c = discCoord();
     float rp = length(c) * vDiam * 0.5;
-    float core = exp(-rp * rp / 0.8);
-    vec3 hue = 0.55 + 0.45 * cos(6.2831853 * (vSeed + rp * 0.07 + vec3(0.0, 0.33, 0.67)));
-    // At rest a small tinted spark; at a flash a white core with a coloured halo.
-    vec3 col = vColor * (core * mix(hue * 1.3, vec3(1.0), vFlash) + hue * exp(-rp * rp / 9.0) * (0.04 + 0.12 * vFlash));
-    col *= mix(vec3(1.0), vec3(0.16, 0.42, 0.52), uNight);
+    float core = exp(-rp * rp / 0.85);
+    vec3 hue = 0.72 + 0.28 * cos(6.2831853 * (vSeed + rp * 0.06 + vec3(0.0, 0.33, 0.67)));
+    vec3 col = vColor * (core * mix(hue * 1.15, vec3(1.0), vFlash) + hue * exp(-rp * rp / 9.0) * (0.04 + 0.11 * vFlash));
+    col *= mix(vec3(1.0), vec3(0.22, 0.52, 0.64), uNight);
     float k = vAlpha * occlusion();
     if (k * max(col.r, col.g) < 0.004) discard;
     gl_FragColor = vec4(col * k, 1.0);
   }
 `;
 
-// Specks right in front of the lens, wide open: soft round discs with a defined edge, a clear
-// pastel body and a slightly brighter rim on the sun's side.
+// Authentic microscope optical bokeh: out-of-focus specks near the objective form translucent
+// Airy/Fresnel diffraction rings (soft misty body + luminous outer ring + faint inner ripple +
+// subtle radial warm/cool chromatic dispersion).
 const bokehFragment = /* glsl */ `
   ${particleCommon}
   void main() {
     vec2 c = discCoord();
     float r = length(c);
-    float disc = 1.0 - smoothstep(1.0 - min(3.0 / vDiam, 0.5), 1.0, r);
+    float disc = 1.0 - smoothstep(1.0 - min(3.2 / vDiam, 0.45), 1.0, r);
     if (disc <= 0.0) discard;
-    float rim = smoothstep(0.62, 0.96, r);
-    float lit = 0.35 + 0.65 * max(dot(c / max(r, 1e-3), vSun), 0.0);
-    vec3 col = vColor * (1.0 + 0.35 * rim * lit) * mix(vec3(1.0), vec3(0.28, 0.52, 0.65), uNight);
-    float a = disc * (0.45 + 0.55 * rim * lit) * mix(1.0, 0.45, uNight);
+    float outerRing = exp(-pow((r - 0.84) / 0.105, 2.0));
+    float innerRing = exp(-pow((r - 0.46) / 0.13, 2.0)) * 0.22;
+    float centerFill = (1.0 - smoothstep(0.0, 0.92, r)) * 0.24;
+    float lit = 0.42 + 0.58 * max(dot(c / max(r, 1e-3), vSun), 0.0);
+    // Delicate longitudinal chromatic aberration across the diffraction ring.
+    vec3 chroma = mix(vec3(1.05, 1.0, 0.94), vec3(0.90, 1.02, 1.10), smoothstep(0.68, 0.96, r));
+    float profile = centerFill + innerRing + outerRing * (0.68 + 0.52 * lit);
+    vec3 col = vColor * chroma * (0.85 + 0.45 * outerRing * lit) * mix(vec3(1.0), vec3(0.30, 0.58, 0.72), uNight);
+    float a = disc * clamp(profile, 0.0, 1.0) * mix(0.75, 0.42, uNight);
     gl_FragColor = vec4(col, a * vAlpha * occlusion());
   }
 `;
@@ -620,10 +629,9 @@ class FrontPass extends Pass {
 }
 
 // ------------------------------------------------------------------------------------------------
-// Light rays: a few narrow, clean-edged rays slanting down from the surface, all parallel to the
-// refracted sunlight, with the water between them a touch darker (two-sided contrast instead of an
-// additive veil). Curtains sit on a world lattice and are drawn only in a ring 6-21 µm beyond the
-// subject, so they show in any framing, stay behind the hero and keep their parallax.
+// Volumetric Tyndall light shafts: soft layered Gaussian sunbeams slanting down from the refracted
+// meniscus with animated caustic interference shimmer and gentle warm-core to aqua-edge scatter.
+// Curtains sit on a world lattice in a ring beyond the subject for natural parallax.
 // ------------------------------------------------------------------------------------------------
 const shaftVertex = /* glsl */ `
   varying vec2 vUv;
@@ -643,23 +651,40 @@ const shaftFragment = /* glsl */ `
   varying vec3 vWorld;
   void main() {
     float dist = distance(vWorld, cameraPosition);
-    // Strongest high up, gone by the time they reach the level of the camera.
-    float elev = (vWorld.y - cameraPosition.y) / dist;
+    // Strongest near the upper meniscus, dissolving softly into deeper water below eye level.
+    float elev = (vWorld.y - cameraPosition.y) / max(dist, 0.01);
     float f = uFog * dist;
-    float fade = uFade * smoothstep(-0.2, 0.15, elev) * exp(-f * f) * smoothstep(0.0, 0.3, vUv.y);
+    float vertFade = smoothstep(0.0, 0.42, vUv.y) * (1.0 - smoothstep(0.88, 1.0, vUv.y));
+    float fade = uFade * smoothstep(-0.28, 0.22, elev) * exp(-f * f) * vertFade;
+    if (fade < 0.001) discard;
+
     float x = vUv.x * uWidth;
-    float aa = fwidth(x);
-    float ray = 0.0;
+    float coreSum = 0.0;
+    float scatterSum = 0.0;
     for (int k = 0; k < 3; k++) {
-      float xc = uRayX[k] * uWidth + sin(uTime * 0.11 + uSeed * 3.0 + float(k) * 2.1 + vUv.y * 1.7) * 0.1;
-      float hw = uRayW[k] * 0.5;
-      float along = 0.65 + 0.35 * sin(vUv.y * 11.0 + uTime * 0.2 + uSeed + float(k) * 1.3);
-      ray = max(ray, (1.0 - smoothstep(hw - aa, hw + aa, abs(x - xc))) * along);
+      float fk = float(k);
+      float drift = sin(uTime * 0.14 + uSeed * 3.1 + fk * 2.1 + vUv.y * 1.8) * 0.18
+                  + cos(uTime * 0.09 - uSeed * 1.7 + fk * 1.4 - vUv.y * 3.1) * 0.08;
+      float xc = uRayX[k] * uWidth + drift;
+      float hw = max(uRayW[k] * 0.62, 0.08);
+      float dx = x - xc;
+      // Soft Gaussian core + broader misty Tyndall scatter halo (zero hard stripe edges).
+      float gCore = exp(-(dx * dx) / (2.0 * hw * hw * 0.36));
+      float gHalo = exp(-(dx * dx) / (2.0 * hw * hw * 2.15));
+      float shimmer = (0.68 + 0.32 * sin(vUv.y * 7.5 - uTime * 0.36 + uSeed + fk * 1.7))
+                    * (0.80 + 0.20 * cos(x * 2.3 + uTime * 0.24 - fk * 2.5));
+      coreSum += gCore * shimmer;
+      scatterSum += gHalo * (0.75 + 0.25 * shimmer);
     }
-    float env = sin(3.14159 * vUv.x);
-    float gap = env * env * (1.0 - ray);
-    // Premultiplied: rays add light, the water between them is multiplied down a little.
-    gl_FragColor = vec4(uColor * ray * fade * 0.45, 0.045 * gap * fade);
+    float env = sin(3.14159265 * vUv.x);
+    env *= env;
+    float beam = clamp(coreSum * 0.52 + scatterSum * 0.26, 0.0, 1.2) * env;
+    float coreRatio = clamp(coreSum / max(coreSum + scatterSum * 0.6, 1e-4), 0.0, 1.0);
+    // Subtle warm sunlit core transitioning into cool aqua Tyndall scatter at beam flanks.
+    vec3 beamCol = mix(vec3(0.68, 0.94, 0.96), uColor * vec3(1.06, 0.98, 0.86), coreRatio);
+    float gap = env * max(1.0 - beam * 1.25, 0.0);
+    // Premultiplied: soft sunlit beams illuminate water, shaded troughs deepen gently for volume.
+    gl_FragColor = vec4(beamCol * beam * fade * 0.34, 0.055 * gap * fade);
   }
 `;
 
@@ -687,17 +712,18 @@ export class Water {
     this.dome.frustumCulled = false;
     scene.add(this.dome);
 
-    // Fine motes around the subject: clear pastel teal, lilac, amber and mint (halved counts for lean overdraw).
+    // Suspended wet-mount Brownian colloids: translucent organic specks, amber humic flecks,
+    // pale mineral dust, and olive-teal organic wisps.
     const motes = {
-      count: 350, box: 16, size: [0.025, 0.075], seed: 7,
-      colors: [[0x5fb4b8, 5], [0x9d8ed8, 1.6], [0xd9a258, 1.1], [0x62c29e, 1.4]],
+      count: 350, box: 16, size: [0.024, 0.072], seed: 7,
+      colors: [[0xb4d8d4, 5], [0xc9a368, 1.8], [0xdceef2, 1.6], [0x7db3a8, 1.4]],
     };
-    // Outer-membrane vesicles: fewer, larger, clear.
-    const vesicles = { count: 45, box: 24, size: [0.06, 0.2], seed: 11, colors: [[0x9cd8dc, 3], [0xc4b8ec, 1.2], [0xe6cf9c, 0.7]] };
-    // Specks right in front of the lens (front only): wide-open bokeh, pale and luminous.
-    const near = { count: 40, box: 7, size: [0.006, 0.018], seed: 31, colors: [[0xe3f7f2, 3], [0xece4ff, 1.5], [0xfff2e0, 1]] };
-    // Glints are pure light: their colour sits far above the water's, so bloom gives them halation.
-    const glints = { count: 225, box: 12, size: [0.02, 0.04], seed: 23, gain: 5, colors: [[0xffffff, 3], [0xfff0d8, 1], [0xe8f6ff, 1]] };
+    // Outer-membrane vesicles: sparse, ghostly translucent lipid micro-bubbles.
+    const vesicles = { count: 45, box: 24, size: [0.06, 0.19], seed: 11, colors: [[0xa8d6d8, 3], [0xc8cde6, 1.2], [0xe0cfa0, 0.9]] };
+    // Near-objective diffraction bokeh: sparse luminous Fresnel rings framing the view.
+    const near = { count: 38, box: 7, size: [0.006, 0.017], seed: 31, colors: [[0xcfeae4, 3], [0xf2dfc2, 1.4], [0x9bd6e0, 1.2]] };
+    // Refractive micro-sparkles catching oblique sunlight (calibrated for 1.45 bloom threshold).
+    const glints = { count: 225, box: 12, size: [0.019, 0.038], seed: 23, gain: 2.8, colors: [[0xfff8eb, 3], [0xffe4b8, 1.2], [0xd6f4ff, 1.0]] };
     this.layers = [];
     // the warm gold motes take in tear water (scene-linear)
     this.saltCol = { value: new THREE.Color(1.0, 0.78, 0.48) };
@@ -717,10 +743,10 @@ export class Water {
         this.layers.push(pts);
       }
     };
-    layer(motes, KIND.mote, 0.9);
-    layer(vesicles, KIND.vesicle, 1.0);
-    layer(near, KIND.bokeh, 0.26, { sides: [true], ahead: 0.3 });
-    layer(glints, KIND.glint, 1.0);
+    layer(motes, KIND.mote, 0.85);
+    layer(vesicles, KIND.vesicle, 0.95);
+    layer(near, KIND.bokeh, 0.24, { sides: [true], ahead: 0.3 });
+    layer(glints, KIND.glint, 0.95);
     // One sun direction for the dome and every particle, so setSun() moves them together.
     this.sunDir = this.dome.material.uniforms.uSunDir.value;
     for (const p of this.layers) p.material.uniforms.uSunDir.value = this.sunDir;

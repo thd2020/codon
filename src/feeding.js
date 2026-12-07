@@ -118,13 +118,12 @@ const FIRST_SIGMA = 1.2;
 // match, so where the metabolism's own bead takes over nothing changes size.
 const C_BEAD = { glucose: [0.0095, 2.2, 1.1], aminoAcid: [0.0085, 2.8, 1.4] };
 
-// Protein food is coral, turned off METABOLITE.protein's pink so it never merges with the pinks of
-// the plasmid and the vesicle's lumen.
-const PROTEIN_FOOD = (() => {
-  const c = new THREE.Color(METABOLITE.protein);
-  const hsl = c.getHSL({}, THREE.SRGBColorSpace);
-  return c.setHSL((hsl.h + 0.11) % 1, hsl.s, hsl.l - 0.03, THREE.SRGBColorSpace);
-})();
+// Naturalistic wet-mount food pigments: muted translucent rosy-amber peptide floc (kept off
+// plasmid rose and vesicle blush without turning harsh orange) and luminous honey-ivory glycogen.
+const PROTEIN_FOOD = new THREE.Color(0xd68c78);
+const GLYCOGEN_FOOD = new THREE.Color(0xe8d59a);
+const PROTEIN_SSS = new THREE.Color(0xf4bfa2);
+const GLYCOGEN_SSS = new THREE.Color(0xfff1c4);
 
 const POCKET_TITLE = 'Endocytic pocket';
 const POCKET_SUB = 'the membrane folds in round the particle · its neck will close and pinch off a vesicle';
@@ -176,67 +175,98 @@ function wander(seed, t, amp, out) {
 }
 
 // ------------------------------------------------------------------------------------- geometry
-// Fast sculpted low-poly organic blobs (~320 tris, <0.5 ms per mesh vs ~400 ms MarchingCubes).
-// Starts from a deduplicated IcosahedronGeometry(1, 2) and displaces vertices radially along
-// seeded smooth lobes + organic surface lumpiness, normalized to bounding radius 1.
-function sculptBlob(lobes, { sharp = 4.0, lump = 0.05, freq = 7.5, shave = false }) {
-  const base = new THREE.IcosahedronGeometry(1, 2);
-  base.deleteAttribute('uv');
-  const g = mergeVertices(base, 1e-4);
-  base.dispose();
+// Sculpted wet-mount organic food clumps (320 tris per mesh, <1 ms boot, 1,920 total unique tris).
+// Caches one deduplicated unit IcosahedronGeometry(1, 3) so all 6 food variants clone cleanly without
+// repeating mergeVertices() during boot.
+let _unitIco3 = null;
+function getUnitIco3() {
+  if (!_unitIco3) {
+    const base = new THREE.IcosahedronGeometry(1, 3);
+    base.deleteAttribute('uv');
+    base.deleteAttribute('normal');
+    _unitIco3 = mergeVertices(base, 1e-4);
+    base.dispose();
+  }
+  return _unitIco3.clone();
+}
+
+function sculptBlob(lobes, { sharp = 4.0, lump = 0.05, freq = 7.5, fold = 0, seed = 0, aspect = null, shave = false }) {
+  const g = getUnitIco3();
   const pos = g.attributes.position;
   const n = pos.count;
   const nl = lobes.length;
+  const ax = aspect ? aspect[0] : 1;
+  const ay = aspect ? aspect[1] : 1;
+  const az = aspect ? aspect[2] : 1;
   let rMax = 0;
   for (let i = 0; i < n; i++) {
     const ux = pos.getX(i), uy = pos.getY(i), uz = pos.getZ(i);
-    let r = 0.54;
+    let r = 0.48;
+    let lobePeak = 0;
     for (let q = 0; q < nl; q++) {
       const b = lobes[q];
       const dot = ux * b.x + uy * b.y + uz * b.z;
-      if (dot > 0) r += b.h * Math.pow(dot, sharp);
+      if (dot > 0) {
+        const add = b.h * Math.pow(dot, sharp);
+        r += add;
+        if (add > lobePeak) lobePeak = add;
+      }
     }
-    r += lump * Math.sin(ux * freq + 1.3) * Math.sin(uy * freq * 1.17 + 0.4) * Math.sin(uz * freq * 0.89 + 2.2);
+    if (fold > 0) {
+      // Soft folded gelatinous creases between denatured peptide domains
+      const crease = Math.abs(Math.sin(ux * 3.9 + uy * 2.7 + seed) * Math.cos(uz * 4.2 - ux * 2.4 + seed * 1.6));
+      r -= fold * (1 - crease) * (0.65 + 0.35 * Math.sin(uy * 6.1 - uz * 5.3 + seed * 0.9));
+    }
     if (shave) {
-      const cut = uy * 0.6 + ux * 0.8;
-      if (cut > 0.55) r -= (cut - 0.55) * 0.42;
+      // Accentuate clefts between glycogen beta-particle beads plus one gently cleaved fracture plane
+      r -= 0.05 * Math.max(0, 0.14 - lobePeak);
+      const cut = uy * 0.62 + ux * 0.78;
+      if (cut > 0.54) r -= (cut - 0.54) * 0.44;
     }
-    r = Math.max(0.32, r);
-    pos.setXYZ(i, ux * r, uy * r, uz * r);
-    if (r > rMax) rMax = r;
+    r += lump * (
+      Math.sin(ux * freq + 1.3 + seed) * Math.sin(uy * freq * 1.17 + 0.4) * Math.sin(uz * freq * 0.89 + 2.2) +
+      0.45 * Math.cos(ux * freq * 1.6 - uz * freq * 1.3 + seed * 2.1)
+    );
+    r = Math.max(0.28, r);
+    const px = ux * r * ax, py = uy * r * ay, pz = uz * r * az;
+    pos.setXYZ(i, px, py, pz);
+    const rad = Math.hypot(px, py, pz);
+    if (rad > rMax) rMax = rad;
   }
-  const inv = 1 / Math.max(rMax, 1e-4);
+  // Normalize cleanly to 0.975 so sculpted lobes nest comfortably inside an endocytic vesicle's double film.
+  const inv = 0.975 / Math.max(rMax, 1e-4);
   for (let i = 0; i < n; i++) pos.setXYZ(i, pos.getX(i) * inv, pos.getY(i) * inv, pos.getZ(i) * inv);
   g.computeVertexNormals();
   g.computeBoundingSphere();
   return g;
 }
 
-// A clump of denatured protein: soft melted globules with gentle organic lumps.
+// An organic folded gelatinous protein floc: asymmetric denatured peptide domains with ruffled creases.
 function proteinGeo(seed) {
   const rng = mulberry32(seed);
   const lobes = [];
-  const count = 9 + Math.floor(rng() * 4);
+  const count = 11 + Math.floor(rng() * 4);
   for (let i = 0; i < count; i++) {
     _v.set(rng() - 0.5, rng() - 0.5, rng() - 0.5).normalize();
-    lobes.push({ x: _v.x, y: _v.y, z: _v.z, h: 0.24 + rng() * 0.2 });
+    lobes.push({ x: _v.x, y: _v.y, z: _v.z, h: 0.22 + rng() * 0.24 });
   }
-  return sculptBlob(lobes, { sharp: 3.4, lump: 0.055, freq: 7.5, shave: false });
+  const aspect = [1.06 + rng() * 0.20, 0.78 + rng() * 0.18, 0.86 + rng() * 0.18];
+  return sculptBlob(lobes, { sharp: 3.1, lump: 0.052, freq: 8.2, fold: 0.145, seed: seed * 0.37, aspect, shave: false });
 }
 
-// A glycogen fragment: a rosette of distinct golden beta-particle beads with one shaved side.
+// A luminous glycogen alpha-particle rosette: distinct mulberry-clustered beta-particle granules with a cleaved side.
 function glycogenGeo(seed) {
   const rng = mulberry32(seed);
   const lobes = [];
-  const outer = 16 + Math.floor(rng() * 5);
+  const outer = 20 + Math.floor(rng() * 5);
   const golden = Math.PI * (3 - Math.sqrt(5));
   for (let i = 0; i < outer; i++) {
     const y = 1 - (2 * (i + 0.5)) / outer;
     const rr = Math.sqrt(1 - y * y);
-    const a = i * golden + rng() * 0.45;
-    lobes.push({ x: Math.cos(a) * rr, y: y * 0.94, z: Math.sin(a) * rr, h: 0.22 + rng() * 0.1 });
+    const a = i * golden + rng() * 0.38;
+    lobes.push({ x: Math.cos(a) * rr, y: y * 0.94, z: Math.sin(a) * rr, h: 0.23 + rng() * 0.11 });
   }
-  return sculptBlob(lobes, { sharp: 7.0, lump: 0.03, freq: 11.5, shave: true });
+  return sculptBlob(lobes, { sharp: 8.4, lump: 0.028, freq: 12.0, fold: 0, seed: seed * 0.53, shave: true });
 }
 
 // ------------------------------------------------------------------------------------- the cell's surface
@@ -798,6 +828,22 @@ export class Feeding {
   }
 
   // ----------------------------------------------------------------------------------- food
+  _foodMaterial(kind, isBurst = false) {
+    const isProt = kind === 'protein';
+    return organicMaterial({
+      color: 0xffffff,
+      glow: isBurst ? 0.20 : isProt ? 0.14 : 0.18,
+      translucency: isProt ? 0.84 : 0.80,
+      sssColor: isProt ? PROTEIN_SSS : GLYCOGEN_SSS,
+      sssStrength: isProt ? 0.74 : 0.72,
+      dicStrength: isProt ? 0.28 : 0.30,
+      bumpScale: isProt ? 0.30 : 0.26,
+      tremble: isProt ? 0.020 : 0.016,
+      shape: this.hero.shape,
+      nearFade: true,
+    });
+  }
+
   buildFood() {
     this.foodGeos = {
       protein: [proteinGeo(11), proteinGeo(23), proteinGeo(37)],
@@ -807,7 +853,7 @@ export class Feeding {
     this._burstCursor = 0;
     for (let k = 0; k < FOOD; k++) {
       const kind = k % 2 ? 'glycogen' : 'protein';
-      const mat = organicMaterial({ color: 0xffffff, glow: kind === 'protein' ? 0.16 : 0.2, translucency: 0.6, shape: this.hero.shape, nearFade: true });
+      const mat = this._foodMaterial(kind, false);
       const mesh = new THREE.Mesh(this.foodGeos[kind][Math.floor(k / 2) % 3], mat);
       mesh.frustumCulled = false;
       this.group.add(mesh);
@@ -819,7 +865,7 @@ export class Feeding {
     this.burstPool = [];
     for (let k = 0; k < BURST_FOOD; k++) {
       const kind = k % 2 ? 'glycogen' : 'protein';
-      const mat = organicMaterial({ color: 0xffffff, glow: 0.22, translucency: 0.6, shape: this.hero.shape, nearFade: true });
+      const mat = this._foodMaterial(kind, true);
       const mesh = new THREE.Mesh(this.foodGeos[kind][k % 3], mat);
       mesh.frustumCulled = false;
       mesh.visible = false;
@@ -875,12 +921,17 @@ export class Feeding {
   }
 
   respawnFood(f, at, now = false) {
-    const kind = f.kind;
+    const isProt = f.kind === 'protein';
     f.radius = 0.1 + this.rng() * 0.028;
-    f.c0.copy(kind === 'protein' ? PROTEIN_FOOD : _c.set(METABOLITE.glycogenFood)).offsetHSL((this.rng() - 0.5) * 0.02, 0, (this.rng() - 0.5) * 0.05);
-    f.mat.uniforms.uColor.value.copy(f.c0);
-    f.mat.uniforms.uNearFade.value.set(0.5, 1.6);
-    f.mat.uniforms.uPulse.value = 1;
+    f.c0.copy(isProt ? PROTEIN_FOOD : GLYCOGEN_FOOD).offsetHSL((this.rng() - 0.5) * 0.02, 0, (this.rng() - 0.5) * 0.05);
+    const u = f.mat.uniforms;
+    u.uColor.value.copy(f.c0);
+    if (u.uSssColor) u.uSssColor.value.copy(isProt ? PROTEIN_SSS : GLYCOGEN_SSS);
+    if (u.uTranslucency) u.uTranslucency.value = isProt ? 0.84 : 0.80;
+    if (u.uBumpScale) u.uBumpScale.value = isProt ? 0.30 : 0.26;
+    if (u.uTremble) u.uTremble.value = isProt ? 0.020 : 0.016;
+    u.uNearFade.value.set(0.5, 1.6);
+    u.uPulse.value = 1;
     f.base.copy(at);
     f.mesh.position.copy(at);
     f.mesh.quaternion.setFromEuler(new THREE.Euler(this.rng() * 6, this.rng() * 6, this.rng() * 6));

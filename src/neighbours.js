@@ -22,31 +22,31 @@ const _pv = new THREE.Matrix4();
 const _sphere = new THREE.Sphere();
 const _drive = { thrust: 0, bundle: 1, omega: 0 };
 
-// One rod's run and tumble: runs of 1-4 s in a straight line, tumbles of 0.4-0.8 s that turn it to
-// a new heading. pace scales how hard it swims (0 stops it). Returns a shared drive object for
-// Bacterium.update (zero per-frame allocation).
+// One rod's calm low-Reynolds run and tumble: runs of 2.2-6.7 s in a straight line, gentle tumbles
+// of 0.65-1.2 s that reorient it slowly. pace scales how hard it swims (0 stops it). Returns a
+// shared drive object for Bacterium.update (zero per-frame allocation).
 export function runTumble(b, dt, pace = 1) {
-  const s = (b.state ??= { run: Math.random() * 3, tumble: 0, axis: new THREE.Vector3(), thrust: 0, bundle: 1 });
+  const s = (b.state ??= { run: 1.5 + Math.random() * 4.5, tumble: 0, axis: new THREE.Vector3(), thrust: 0, bundle: 1 });
   if (s.tumble > 0) {
     s.tumble -= dt;
-    b.group.quaternion.premultiply(spin.setFromAxisAngle(s.axis, 4 * pace * dt));
-    s.thrust += (0 - s.thrust) * (1 - Math.exp(-dt / 0.1));
-    s.bundle += (0 - s.bundle) * (1 - Math.exp(-dt / 0.15));
-    if (s.tumble <= 0) s.run = 1 + Math.random() * 3;
+    b.group.quaternion.premultiply(spin.setFromAxisAngle(s.axis, 1.8 * pace * dt));
+    s.thrust += (0 - s.thrust) * (1 - Math.exp(-dt / 0.16));
+    s.bundle += (0 - s.bundle) * (1 - Math.exp(-dt / 0.22));
+    if (s.tumble <= 0) s.run = 2.2 + Math.random() * 4.5;
   } else {
     s.run -= dt;
-    s.thrust += (pace - s.thrust) * (1 - Math.exp(-dt / 0.12));
-    s.bundle += (Math.min(pace * 2, 1) - s.bundle) * (1 - Math.exp(-dt / 0.2));
+    s.thrust += (pace - s.thrust) * (1 - Math.exp(-dt / 0.2));
+    s.bundle += (Math.min(pace * 2, 1) - s.bundle) * (1 - Math.exp(-dt / 0.26));
     if (s.run <= 0) {
-      s.tumble = 0.4 + Math.random() * 0.4;
+      s.tumble = 0.65 + Math.random() * 0.55;
       s.axis.randomDirection();
     }
   }
   fwd.set(0, 0, 1).applyQuaternion(b.group.quaternion);
-  b.group.position.addScaledVector(fwd, s.thrust * 4.5 * dt);
+  b.group.position.addScaledVector(fwd, s.thrust * 1.65 * dt);
   _drive.thrust = s.thrust;
   _drive.bundle = s.bundle;
-  _drive.omega = (8 + s.thrust * 22) * Math.min(pace * 3, 1);
+  _drive.omega = (5 + s.thrust * 12) * Math.min(pace * 3, 1);
   return _drive;
 }
 
@@ -78,7 +78,7 @@ export class Neighbours {
 
     for (let i = 0; i < rods; i++) {
       const b = new Bacterium({ seed: 100 + i, tint: TINTS[i % TINTS.length], scale: 0.85 + (i % 3) * 0.15, detail: 'low' });
-      b.state = { run: Math.random() * 3, tumble: 0, axis: new THREE.Vector3(), thrust: 0, bundle: 1 };
+      b.state = { run: 1.5 + Math.random() * 4.5, tumble: 0, axis: new THREE.Vector3(), thrust: 0, bundle: 1 };
       this.place(b.group, 7, 22);
       b.group.quaternion.random();
       scene.add(b.group);
@@ -94,7 +94,7 @@ export class Neighbours {
           this.place(c.group, 8, 22);
           if (away.copy(c.group.position).sub(camera.position).normalize().dot(_p) < Math.cos(0.9)) break;
         }
-        c.spin = new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(0.2);
+        c.spin = new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(0.1);
         scene.add(c.group);
         for (const d of c.cells) cellPass.add(d);
         this.cocci.push(c);
@@ -174,7 +174,7 @@ export class Neighbours {
       const b = this.rods[i];
       put(b.group, 3);
       b.group.quaternion.random();
-      b.state = { run: Math.random() * 3, tumble: 0, axis: new THREE.Vector3(), thrust: 0, bundle: 1 };
+      b.state = { run: 1.5 + Math.random() * 4.5, tumble: 0, axis: new THREE.Vector3(), thrust: 0, bundle: 1 };
       b.ghost = 0;
     }
     for (let i = 0; i < this.cocci.length; i++) put(this.cocci[i].group, 2);
@@ -204,10 +204,10 @@ export class Neighbours {
       // Personal space around hero and camera without allocating an array per rod
       away.copy(b.group.position).sub(heroPos);
       let d = away.length();
-      if (d < 4 && d > 1e-5) b.group.position.addScaledVector(away, ((4 - d) * 1.5 * dt) / d);
+      if (d < 4 && d > 1e-5) b.group.position.addScaledVector(away, ((4 - d) * 0.9 * dt) / d);
       away.copy(b.group.position).sub(camPos);
       d = away.length();
-      if (d < 4 && d > 1e-5) b.group.position.addScaledVector(away, ((4 - d) * 1.5 * dt) / d);
+      if (d < 4 && d > 1e-5) b.group.position.addScaledVector(away, ((4 - d) * 0.9 * dt) / d);
 
       b.update(dt, drive);
       if (b.group.position.distanceTo(heroPos) > 30) this.place(b.group, 14, 24);
@@ -218,7 +218,7 @@ export class Neighbours {
       if (!c.group.visible) continue;
       c.group.rotation.x += c.spin.x * dt;
       c.group.rotation.y += c.spin.y * dt;
-      c.group.position.y -= 0.03 * dt;
+      c.group.position.y -= 0.018 * dt;
       c.update(dt);
       if (c.group.position.distanceTo(heroPos) > 30) this.place(c.group, 14, 24);
     }

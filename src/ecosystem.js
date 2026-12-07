@@ -16,6 +16,7 @@ import { envUniforms, envState } from './env-state.js';
 //     cyanobacterial daytime O2 production, and radiant nocturnal quorum bioluminescence.
 
 const TAU = Math.PI * 2;
+const DEFAULT_SHEAR = { value: new THREE.Vector3(0.68, 0.56, 0.47).normalize() };
 
 const hexCss = (n) => '#' + n.toString(16).padStart(6, '0');
 
@@ -28,7 +29,7 @@ export const SPECIES_CATALOG = [
     category: 'organism',
     role: 'Forager',
     sizeUm: 2.0,
-    speed: 3.8,
+    speed: 1.55,
     maxIntegrity: 55,
     threat: 0,
     honesty: 'Established',
@@ -43,11 +44,11 @@ export const SPECIES_CATALOG = [
     edible: true,
     symbiontEligible: false,
     bodyArchetype: 'rod',
-    tintHex: 0x7edec4,
-    glowHex: 0xc2fae8,
-    accentHex: 0x2a9d84,
-    iconColor: hexCss(0x7edec4),
-    accentColor: hexCss(0x2a9d84),
+    tintHex: 0x8ad4c0,
+    glowHex: 0xc2f0e2,
+    accentHex: 0x35967f,
+    iconColor: hexCss(0x8ad4c0),
+    accentColor: hexCss(0x35967f),
     knowledgeUnlocks: ['colicin_cloud', 'motor_array', 'porin_enrichment', 'rebuild_wall'],
   },
   {
@@ -57,7 +58,7 @@ export const SPECIES_CATALOG = [
     category: 'organism',
     role: 'Drifter',
     sizeUm: 1.1,
-    speed: 1.1,
+    speed: 0.42,
     maxIntegrity: 45,
     threat: 0,
     honesty: 'Established',
@@ -72,11 +73,11 @@ export const SPECIES_CATALOG = [
     edible: true,
     symbiontEligible: false,
     bodyArchetype: 'coccus',
-    tintHex: 0xf2d99a,
-    glowHex: 0xfff0c4,
-    accentHex: 0xd9a843,
-    iconColor: hexCss(0xf2d99a),
-    accentColor: hexCss(0xd9a843),
+    tintHex: 0xe6ce92,
+    glowHex: 0xf7e7b8,
+    accentHex: 0xc99c42,
+    iconColor: hexCss(0xe6ce92),
+    accentColor: hexCss(0xc99c42),
     knowledgeUnlocks: ['shape_program', 'storage_granules', 'capsule_cloak'],
   },
   {
@@ -86,7 +87,7 @@ export const SPECIES_CATALOG = [
     category: 'organism',
     role: 'Mutualist',
     sizeUm: 1.9,
-    speed: 3.1,
+    speed: 1.25,
     maxIntegrity: 50,
     threat: 0,
     honesty: 'Established',
@@ -101,11 +102,11 @@ export const SPECIES_CATALOG = [
     edible: true,
     symbiontEligible: false,
     bodyArchetype: 'rod',
-    tintHex: 0xf29cb8,
-    glowHex: 0xffcce0,
-    accentHex: 0xd95f89,
-    iconColor: hexCss(0xf29cb8),
-    accentColor: hexCss(0xd95f89),
+    tintHex: 0xe096ae,
+    glowHex: 0xf5c8d8,
+    accentHex: 0xc45e82,
+    iconColor: hexCss(0xe096ae),
+    accentColor: hexCss(0xc45e82),
     knowledgeUnlocks: ['nutrient_noses', 'carotenoid_shield', 'secreted_hydrolase'],
   },
   {
@@ -115,7 +116,7 @@ export const SPECIES_CATALOG = [
     category: 'organism',
     role: 'Agile Swimmer',
     sizeUm: 2.4,
-    speed: 6.4,
+    speed: 2.45,
     maxIntegrity: 60,
     threat: 0.15,
     honesty: 'Established',
@@ -130,11 +131,11 @@ export const SPECIES_CATALOG = [
     edible: true,
     symbiontEligible: false,
     bodyArchetype: 'spiral',
-    tintHex: 0x72c8f0,
-    glowHex: 0xb8eeff,
-    accentHex: 0x2f8ad9,
-    iconColor: hexCss(0x72c8f0),
-    accentColor: hexCss(0x2f8ad9),
+    tintHex: 0x7dc2de,
+    glowHex: 0xbee4f5,
+    accentHex: 0x3b84bf,
+    iconColor: hexCss(0x7dc2de),
+    accentColor: hexCss(0x3b84bf),
     knowledgeUnlocks: ['kink_swimming', 'reverse_flick', 'pili_grapple'],
   },
   {
@@ -144,7 +145,7 @@ export const SPECIES_CATALOG = [
     category: 'organism',
     role: 'Phototroph',
     sizeUm: 2.2,
-    speed: 1.6,
+    speed: 0.58,
     maxIntegrity: 65,
     threat: 0,
     honesty: 'Established',
@@ -159,11 +160,11 @@ export const SPECIES_CATALOG = [
     edible: true,
     symbiontEligible: true,
     bodyArchetype: 'filament',
-    tintHex: 0x4cd69c,
-    glowHex: 0x7effc6,
-    accentHex: 0x1ea36e,
-    iconColor: hexCss(0x4cd69c),
-    accentColor: hexCss(0x1ea36e),
+    tintHex: 0x52c490,
+    glowHex: 0x86ebba,
+    accentHex: 0x269164,
+    iconColor: hexCss(0x52c490),
+    accentColor: hexCss(0x269164),
     knowledgeUnlocks: ['thylakoid_centre', 'carboxysome', 'keep_symbiont', 'photolyase'],
   },
   {
@@ -173,7 +174,7 @@ export const SPECIES_CATALOG = [
     category: 'organism',
     role: 'Predator',
     sizeUm: 1.3,
-    speed: 7.4,
+    speed: 2.95,
     maxIntegrity: 60,
     threat: 0.85,
     honesty: 'Established',
@@ -188,11 +189,11 @@ export const SPECIES_CATALOG = [
     edible: true,
     symbiontEligible: false,
     bodyArchetype: 'comma',
-    tintHex: 0xe86b4a,
-    glowHex: 0xffaa7a,
-    accentHex: 0xc93b2b,
-    iconColor: hexCss(0xe86b4a),
-    accentColor: hexCss(0xc93b2b),
+    tintHex: 0xd96e4e,
+    glowHex: 0xf5a87a,
+    accentHex: 0xb83f2e,
+    iconColor: hexCss(0xd96e4e),
+    accentColor: hexCss(0xb83f2e),
     knowledgeUnlocks: ['t6ss_spear', 'o_antigen_remodel', 'tailocin_dart', 'flagellar_harpoon'],
   },
   {
@@ -202,7 +203,7 @@ export const SPECIES_CATALOG = [
     category: 'organism',
     role: 'Apex Grazer',
     sizeUm: 2.3,
-    speed: 4.2,
+    speed: 1.75,
     maxIntegrity: 135,
     threat: 0.95,
     honesty: 'Codon staging',
@@ -217,11 +218,11 @@ export const SPECIES_CATALOG = [
     edible: true,
     symbiontEligible: false,
     bodyArchetype: 'ciliate',
-    tintHex: 0xb59ef2,
-    glowHex: 0x9be9f5,
-    accentHex: 0x7c5fd9,
-    iconColor: hexCss(0xb59ef2),
-    accentColor: hexCss(0x7c5fd9),
+    tintHex: 0xa999dc,
+    glowHex: 0xa2e0eb,
+    accentHex: 0x765ec2,
+    iconColor: hexCss(0xa999dc),
+    accentColor: hexCss(0x765ec2),
     knowledgeUnlocks: ['capsule_cloak', 'whole_cell_swallow', 'ros_burst', 'vesicle_decoys'],
   },
   {
@@ -231,7 +232,7 @@ export const SPECIES_CATALOG = [
     category: 'organism',
     role: 'Engulfer',
     sizeUm: 2.1,
-    speed: 2.0,
+    speed: 0.68,
     maxIntegrity: 120,
     threat: 0.75,
     honesty: 'Codon staging',
@@ -246,11 +247,11 @@ export const SPECIES_CATALOG = [
     edible: true,
     symbiontEligible: false,
     bodyArchetype: 'amoeba',
-    tintHex: 0xc6cf7a,
-    glowHex: 0xeaf2a6,
-    accentHex: 0x8c9e3e,
-    iconColor: hexCss(0xc6cf7a),
-    accentColor: hexCss(0x8c9e3e),
+    tintHex: 0xbcc47a,
+    glowHex: 0xe0e8a6,
+    accentHex: 0x829140,
+    iconColor: hexCss(0xbcc47a),
+    accentColor: hexCss(0x829140),
     knowledgeUnlocks: ['excess_membrane', 'whole_cell_swallow', 'dissect_sequence', 'mscl_valves'],
   },
   {
@@ -260,7 +261,7 @@ export const SPECIES_CATALOG = [
     category: 'organism',
     role: 'Nocturnal Flocker',
     sizeUm: 1.7,
-    speed: 4.5,
+    speed: 1.85,
     maxIntegrity: 50,
     threat: 0.1,
     honesty: 'Established',
@@ -275,11 +276,11 @@ export const SPECIES_CATALOG = [
     edible: true,
     symbiontEligible: false,
     bodyArchetype: 'rod',
-    tintHex: 0x5ce0f5,
-    glowHex: 0x3ef4ff,
-    accentHex: 0x16b8d8,
-    iconColor: hexCss(0x5ce0f5),
-    accentColor: hexCss(0x16b8d8),
+    tintHex: 0x6cd0e3,
+    glowHex: 0x4ae8fa,
+    accentHex: 0x22a6c4,
+    iconColor: hexCss(0x6cd0e3),
+    accentColor: hexCss(0x22a6c4),
     knowledgeUnlocks: ['quorum_lux', 'proteorhodopsin', 'redox_o2_sense'],
   },
   {
@@ -289,7 +290,7 @@ export const SPECIES_CATALOG = [
     category: 'organism',
     role: 'Parasite',
     sizeUm: 0.85,
-    speed: 5.4,
+    speed: 1.70,
     maxIntegrity: 28,
     threat: 0.8,
     honesty: 'Codon staging',
@@ -304,11 +305,11 @@ export const SPECIES_CATALOG = [
     edible: false,
     symbiontEligible: false,
     bodyArchetype: 'phage',
-    tintHex: 0x9b6cf7,
-    glowHex: 0x64f0df,
-    accentHex: 0x6b3fd9,
-    iconColor: hexCss(0x9b6cf7),
-    accentColor: hexCss(0x6b3fd9),
+    tintHex: 0x9170df,
+    glowHex: 0x6cdcd2,
+    accentHex: 0x6644c2,
+    iconColor: hexCss(0x9170df),
+    accentColor: hexCss(0x6644c2),
     knowledgeUnlocks: ['crispr_memory', 'restriction_mod', 'predator_chatter', 'e_dna_resonance'],
   },
 ];
@@ -320,7 +321,7 @@ export const SISTER_SPECIES = {
   category: 'organism',
   role: 'Kin Ally',
   sizeUm: 2.0,
-  speed: 5.6,
+  speed: 2.35,
   maxIntegrity: 95,
   threat: 0,
   honesty: 'Established',
@@ -335,11 +336,11 @@ export const SISTER_SPECIES = {
   edible: false,
   symbiontEligible: false,
   bodyArchetype: 'rod',
-  tintHex: 0xa4f5e2,
-  glowHex: 0x70ffe0,
-  accentHex: 0x2a9d84,
-  iconColor: hexCss(0xa4f5e2),
-  accentColor: hexCss(0x2a9d84),
+  tintHex: 0x9fe6d4,
+  glowHex: 0x74f2d8,
+  accentHex: 0x2f9982,
+  iconColor: hexCss(0x9fe6d4),
+  accentColor: hexCss(0x2f9982),
   knowledgeUnlocks: [],
 };
 
@@ -362,13 +363,13 @@ const POPULATION = [
 
 const ARCHETYPE_FLAG = {
   rod: 0,
-  coccus: 0,
-  comma: 0,
   spiral: 1,
   ciliate: 2,
   amoeba: 3,
   filament: 4,
   phage: 5,
+  coccus: 6,
+  comma: 7,
 };
 
 const HAS_FLAGELLUM = new Set(['ecoli_rod', 'methylobacterium', 'spirillum', 'bdellovibrio', 'vibrio_lux', 'hero_sister']);
@@ -449,11 +450,71 @@ export class SpatialHash {
   }
 }
 
-// ------------------------------------------------------------------------------------- Low-Poly Archetype Geometries
+// ------------------------------------------------------------------------------------- Crafted Low-Poly Archetype Geometries
+const _gUp = new THREE.Vector3(0, 1, 0);
+const _gDir = new THREE.Vector3();
+const _gMid = new THREE.Vector3();
+const _gQuat = new THREE.Quaternion();
+
+function setSmoothRadialNormals(geo, cx = 0, cy = 0, cz = 0, sx = 1, sy = 1, sz = 1) {
+  const pos = geo.attributes.position;
+  const norms = new Float32Array(pos.count * 3);
+  for (let i = 0; i < pos.count; i++) {
+    let nx = (pos.getX(i) - cx) * sx;
+    let ny = (pos.getY(i) - cy) * sy;
+    let nz = (pos.getZ(i) - cz) * sz;
+    const inv = 1 / (Math.hypot(nx, ny, nz) || 1);
+    norms[i * 3] = nx * inv;
+    norms[i * 3 + 1] = ny * inv;
+    norms[i * 3 + 2] = nz * inv;
+  }
+  geo.setAttribute('normal', new THREE.BufferAttribute(norms, 3));
+  return geo;
+}
+
+function weldCoincidentNormals(geo) {
+  const pos = geo.attributes.position;
+  const norm = geo.attributes.normal;
+  if (!pos || !norm) return geo;
+  const accum = new Map();
+  const keys = new Array(pos.count);
+  for (let i = 0; i < pos.count; i++) {
+    const k = `${Math.round(pos.getX(i) * 1e4)},${Math.round(pos.getY(i) * 1e4)},${Math.round(pos.getZ(i) * 1e4)}`;
+    keys[i] = k;
+    let sum = accum.get(k);
+    if (!sum) {
+      sum = [0, 0, 0];
+      accum.set(k, sum);
+    }
+    sum[0] += norm.getX(i);
+    sum[1] += norm.getY(i);
+    sum[2] += norm.getZ(i);
+  }
+  for (let i = 0; i < pos.count; i++) {
+    const s = accum.get(keys[i]);
+    const inv = 1 / (Math.hypot(s[0], s[1], s[2]) || 1);
+    norm.setXYZ(i, s[0] * inv, s[1] * inv, s[2] * inv);
+  }
+  norm.needsUpdate = true;
+  return geo;
+}
+
+function makeStrut(pA, pB, rA, rB, radialSegments = 3) {
+  _gDir.subVectors(pB, pA);
+  const len = _gDir.length();
+  const geo = new THREE.CylinderGeometry(rB, rA, len, radialSegments, 1, true);
+  _gQuat.setFromUnitVectors(_gUp, _gDir.normalize());
+  geo.applyQuaternion(_gQuat);
+  _gMid.addVectors(pA, pB).multiplyScalar(0.5);
+  geo.translate(_gMid.x, _gMid.y, _gMid.z);
+  geo.computeVertexNormals();
+  return geo;
+}
+
 function prepForMerge(geo) {
+  if (!geo.attributes.normal) geo.computeVertexNormals();
   const g = geo.index ? geo.toNonIndexed() : geo;
   if (g.attributes.uv) g.deleteAttribute('uv');
-  if (!g.attributes.normal) g.computeVertexNormals();
   return g;
 }
 
@@ -466,141 +527,289 @@ function safeMerge(geos) {
 }
 
 function buildArchetypeGeometries() {
-  // 1. Rod: capsule along +Z (~192 tris)
-  const rod = new THREE.CapsuleGeometry(0.42, 0.92, 5, 10);
-  rod.rotateX(Math.PI / 2);
-  rod.deleteAttribute('uv');
-
-  // 2. Coccus cluster: 3 merged pearly spheres (~240 tris)
-  const c1 = new THREE.IcosahedronGeometry(0.32, 1);
-  c1.translate(-0.21, 0.04, 0.14);
-  const c2 = new THREE.IcosahedronGeometry(0.30, 1);
-  c2.translate(0.22, -0.05, -0.08);
-  const c3 = new THREE.IcosahedronGeometry(0.27, 1);
-  c3.translate(-0.02, 0.19, -0.21);
-  const coccus = safeMerge([c1, c2, c3]);
-
-  // 3. Spiral (Spirillum): 2.5-turn corkscrew along Z (~240 tris)
-  const spiralPts = [];
-  for (let i = 0; i <= 20; i++) {
-    const u = i / 20;
-    const ang = u * TAU * 2.4;
-    const taper = Math.sin(u * Math.PI);
-    const rr = 0.21 * (0.45 + 0.55 * taper);
-    spiralPts.push(new THREE.Vector3(Math.cos(ang) * rr, Math.sin(ang) * rr, (u - 0.5) * 2.1));
-  }
-  const spiral = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(spiralPts), 24, 0.115, 5, false);
-  spiral.deleteAttribute('uv');
-
-  // 4. Comma (Bdellovibrio): sleek curved vibrio with tapered boring nose (~144 tris)
-  const commaPts = [
-    new THREE.Vector3(-0.06, 0.0, -0.62),
-    new THREE.Vector3(0.14, 0.05, -0.18),
-    new THREE.Vector3(0.16, 0.03, 0.24),
-    new THREE.Vector3(-0.04, -0.04, 0.66),
+  // 1. Rod: Lathe-sculpted slightly asymmetric organic capsule along +Z (160 tris)
+  const rodPts = [
+    new THREE.Vector2(0.001, -0.88),
+    new THREE.Vector2(0.255, -0.78),
+    new THREE.Vector2(0.388, -0.56),
+    new THREE.Vector2(0.415, -0.26),
+    new THREE.Vector2(0.402, 0.02),
+    new THREE.Vector2(0.424, 0.30),
+    new THREE.Vector2(0.390, 0.57),
+    new THREE.Vector2(0.252, 0.78),
+    new THREE.Vector2(0.001, 0.88),
   ];
-  const comma = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(commaPts), 12, 0.20, 6, false);
+  const rod = new THREE.LatheGeometry(rodPts, 10);
+  rod.rotateX(Math.PI / 2);
   {
-    const pos = comma.attributes.position;
+    const pos = rod.attributes.position;
     for (let i = 0; i < pos.count; i++) {
       const z = pos.getZ(i);
-      const t = THREE.MathUtils.clamp((z + 0.65) / 1.32, 0, 1);
-      // Sleek sharp anterior tip at +Z, smooth rounded tail at -Z
-      const s = 0.45 + 0.72 * Math.sin(Math.pow(t, 0.75) * Math.PI);
-      const cx = 0.12 * Math.sin(t * Math.PI);
-      pos.setX(i, cx + (pos.getX(i) - cx) * s);
-      pos.setY(i, pos.getY(i) * s);
+      const u = THREE.MathUtils.clamp((z + 0.88) / 1.76, 0, 1);
+      // Subtle organic bend so rods never read as rigid machine cylinders
+      pos.setX(i, pos.getX(i) + Math.sin(u * Math.PI) * 0.022);
+    }
+    rod.computeVertexNormals();
+    weldCoincidentNormals(rod);
+  }
+  rod.deleteAttribute('uv');
+
+  // 2. Coccus cluster: dividing diplococcus pair (flattened contact septum) + triad sphere (240 tris)
+  const makeCoccusLobe = (r, septSign, tx, ty, tz) => {
+    const g = new THREE.IcosahedronGeometry(r, 1);
+    const pos = g.attributes.position;
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i);
+      if (septSign !== 0 && x * septSign > 0) {
+        pos.setX(i, x * 0.72);
+      }
+    }
+    // Smooth outward normals respecting septum flattening before translating
+    setSmoothRadialNormals(g, 0, 0, 0, septSign !== 0 ? 1.12 : 1.0, 1.0, 1.0);
+    g.translate(tx, ty, tz);
+    return g;
+  };
+  const c1 = makeCoccusLobe(0.32, 1, -0.21, 0.01, 0.06);
+  const c2 = makeCoccusLobe(0.31, -1, 0.21, -0.02, -0.05);
+  const c3 = makeCoccusLobe(0.25, 0, -0.02, 0.25, -0.17);
+  const coccus = safeMerge([c1, c2, c3]);
+
+  // 3. Spiral (Spirillum): tapered 2.8-turn smooth corkscrew along Z with pinched tips (240 tris)
+  const spiralPts = [];
+  for (let i = 0; i <= 24; i++) {
+    const u = i / 24;
+    const ang = u * TAU * 2.8;
+    const taper = Math.sin(u * Math.PI);
+    const rr = 0.22 * (0.38 + 0.62 * taper);
+    spiralPts.push(new THREE.Vector3(Math.cos(ang) * rr, Math.sin(ang) * rr, (u - 0.5) * 2.12));
+  }
+  const spiralCurve = new THREE.CatmullRomCurve3(spiralPts);
+  const spiralSegs = 20;
+  const spiralRadSegs = 6;
+  const spiral = new THREE.TubeGeometry(spiralCurve, spiralSegs, 0.118, spiralRadSegs, false);
+  {
+    const pos = spiral.attributes.position;
+    const ringVerts = spiralRadSegs + 1;
+    for (let r = 0; r <= spiralSegs; r++) {
+      const u = r / spiralSegs;
+      const center = spiralCurve.getPointAt(u);
+      const s = r === 0 || r === spiralSegs ? 0.06 : 0.36 + 0.7 * Math.pow(Math.sin(u * Math.PI), 0.52);
+      for (let j = 0; j < ringVerts; j++) {
+        const idx = r * ringVerts + j;
+        pos.setXYZ(
+          idx,
+          center.x + (pos.getX(idx) - center.x) * s,
+          center.y + (pos.getY(idx) - center.y) * s,
+          center.z + (pos.getZ(idx) - center.z) * s,
+        );
+      }
+    }
+    spiral.computeVertexNormals();
+    weldCoincidentNormals(spiral);
+  }
+  spiral.deleteAttribute('uv');
+
+  // 4. Comma (Bdellovibrio): sleek curved vibrio with translucent boring anterior nose (168 tris)
+  const commaPts = [
+    new THREE.Vector3(-0.08, -0.01, -0.64),
+    new THREE.Vector3(0.11, 0.04, -0.26),
+    new THREE.Vector3(0.17, 0.05, 0.10),
+    new THREE.Vector3(0.10, 0.01, 0.42),
+    new THREE.Vector3(-0.06, -0.04, 0.68),
+  ];
+  const commaCurve = new THREE.CatmullRomCurve3(commaPts);
+  const commaSegs = 14;
+  const commaRadSegs = 6;
+  const comma = new THREE.TubeGeometry(commaCurve, commaSegs, 0.205, commaRadSegs, false);
+  {
+    const pos = comma.attributes.position;
+    const ringVerts = commaRadSegs + 1;
+    for (let r = 0; r <= commaSegs; r++) {
+      const u = r / commaSegs;
+      const center = commaCurve.getPointAt(u);
+      const s =
+        r === 0
+          ? 0.06
+          : r === commaSegs
+            ? 0.04
+            : 0.34 + 0.76 * Math.sin(Math.pow(u, 0.72) * Math.PI);
+      for (let j = 0; j < ringVerts; j++) {
+        const idx = r * ringVerts + j;
+        pos.setXYZ(
+          idx,
+          center.x + (pos.getX(idx) - center.x) * s,
+          center.y + (pos.getY(idx) - center.y) * s,
+          center.z + (pos.getZ(idx) - center.z) * s,
+        );
+      }
     }
     comma.computeVertexNormals();
+    weldCoincidentNormals(comma);
   }
   comma.deleteAttribute('uv');
 
-  // 5. Ciliate (Tetrahymena): pear-shaped ovoid with recessed oral groove (~280 tris)
-  const ciliate = new THREE.SphereGeometry(0.62, 14, 10);
+  // 5. Ciliate (Tetrahymena): sculpted pyriform ovoid (18x12 = 396 tris) with ±Z aligned poles, oral groove & kinety ribs
+  const ciliate = new THREE.SphereGeometry(0.62, 18, 12);
+  ciliate.rotateX(Math.PI * 0.5); // align sphere poles to ±Z swimming axis (eliminates broad-flank polar pinch)
   {
     const pos = ciliate.attributes.position;
     for (let i = 0; i < pos.count; i++) {
       let x = pos.getX(i);
       let y = pos.getY(i);
       let z = pos.getZ(i);
-      // Taper slightly forward (+Z) and widen slightly mid-rear
-      const zn = z / 0.62;
-      const pear = 1.0 - 0.18 * zn - 0.08 * zn * zn;
-      x *= 0.86 * pear;
-      y *= 0.78 * pear;
-      z *= 1.42;
-      // Subtle oral-groove depression on the upper-front flank
-      const dx = x - 0.08;
-      const dy = y - 0.36;
-      const dz = z - 0.38;
-      const groove = Math.exp(-(dx * dx * 12 + dy * dy * 10 + dz * dz * 6));
-      x -= groove * 0.08;
-      y -= groove * 0.16;
+      const zn = THREE.MathUtils.clamp(z / 0.62, -1, 1);
+      const theta = Math.atan2(y, x);
+      // Graceful pyriform silhouette: pointed anterior (+Z), fuller rounded posterior (-Z)
+      const pear = 1.02 - 0.22 * zn - 0.08 * zn * zn + 0.04 * zn * zn * zn;
+      const kinety = 1.0 + 0.01 * Math.cos(theta * 14.0) * (1.0 - zn * zn);
+      x *= 0.85 * pear * kinety;
+      y *= 0.78 * pear * kinety;
+      z *= 1.44;
+      // Deeply carved curved peristomial oral groove on the upper-anterior flank + subtle raised lip
+      const gx = x - (0.06 - 0.10 * zn);
+      const gy = y - 0.32;
+      const gz = z - 0.34;
+      const groove = Math.exp(-(gx * gx * 13.5 + gy * gy * 10.5 + gz * gz * 5.2));
+      const lipRing = Math.exp(-(gx * gx * 5.5 + gy * gy * 5.0 + gz * gz * 2.8)) - groove;
+      x -= groove * 0.11 - lipRing * 0.025;
+      y -= groove * 0.21 - lipRing * 0.032;
+      z -= groove * 0.05;
       pos.setXYZ(i, x, y, z);
     }
     ciliate.computeVertexNormals();
+    weldCoincidentNormals(ciliate);
   }
   ciliate.deleteAttribute('uv');
 
-  // 6. Amoeba: icosphere sculpted dynamically by pseudopod vertex shader (~320 tris)
-  const amoeba = new THREE.IcosahedronGeometry(0.68, 2);
+  // 6. Amoeba (Acanthamoeba): smooth 18x14 sphere (468 tris) sculpted dynamically by 4 lobose pseudopods
+  const amoeba = new THREE.SphereGeometry(0.66, 18, 14);
+  amoeba.scale(1.0, 0.84, 1.0);
+  amoeba.computeVertexNormals();
+  weldCoincidentNormals(amoeba);
   amoeba.deleteAttribute('uv');
 
-  // 7. Filament (Cyanobacterium): beaded 4-cell jade chain (~320 tris)
-  const fPieces = [];
-  const fOffsets = [
-    [-0.04, 0.02, -0.78, 0.24],
-    [0.04, -0.02, -0.26, 0.26],
-    [-0.03, 0.03, 0.26, 0.26],
-    [0.03, -0.02, 0.78, 0.24],
-  ];
-  for (const [fx, fy, fz, fr] of fOffsets) {
-    const b = new THREE.IcosahedronGeometry(fr, 1);
-    b.scale(0.92, 0.92, 1.18);
-    b.translate(fx, fy, fz);
-    fPieces.push(b);
+  // 7. Filament (Cyanobacterium): continuous 8x20 Lathe-sculpted 5-cell beaded trichome (320 tris)
+  const filPts = [];
+  for (let i = 0; i <= 20; i++) {
+    const u = i / 20;
+    const y = (u - 0.5) * 2.16;
+    let r;
+    if (i === 0 || i === 20) {
+      r = 0.002;
+    } else {
+      const endTaper = 0.88 + 0.12 * Math.sin(u * Math.PI);
+      const mod = i % 4;
+      if (mod === 0) r = 0.148 * endTaper;       // pinched intercellular cross-septum
+      else if (mod === 2) r = 0.268 * endTaper;  // plump barrel cell equator
+      else r = 0.236 * endTaper;                 // rounded cell shoulder
+    }
+    filPts.push(new THREE.Vector2(r, y));
   }
-  const filament = safeMerge(fPieces);
+  const filament = new THREE.LatheGeometry(filPts, 8);
+  filament.rotateX(Math.PI / 2);
+  {
+    const pos = filament.attributes.position;
+    for (let i = 0; i < pos.count; i++) {
+      const u = THREE.MathUtils.clamp((pos.getZ(i) + 1.08) / 2.16, 0, 1);
+      pos.setX(i, pos.getX(i) + Math.sin(u * Math.PI) * 0.045);
+    }
+    filament.computeVertexNormals();
+    weldCoincidentNormals(filament);
+  }
+  filament.deleteAttribute('uv');
 
-  // 8. Phage (T4-class): icosahedral capsid + tail sheath + 4 splayed tail fibres (~84 tris)
+  // 8. Phage (T4-class): faceted prolate capsid + collar + ribbed sheath + hex baseplate + 6 jointed fibres (152 tris)
   const pParts = [];
   const head = new THREE.IcosahedronGeometry(0.28, 0);
-  head.scale(0.95, 0.95, 1.18);
-  head.translate(0, 0, 0.30);
+  head.scale(0.90, 0.90, 1.24);
+  head.translate(0, 0, 0.36);
+  head.computeVertexNormals(); // intentional crisp crystalline capsid facets
   pParts.push(head);
-  const sheath = new THREE.CylinderGeometry(0.055, 0.048, 0.42, 6, 1);
+
+  const collar = new THREE.CylinderGeometry(0.095, 0.085, 0.055, 6, 1, true);
+  collar.rotateX(Math.PI / 2);
+  collar.translate(0, 0, 0.045);
+  collar.computeVertexNormals();
+  pParts.push(collar);
+
+  const sheath = new THREE.CylinderGeometry(0.056, 0.050, 0.36, 6, 2, true);
+  {
+    const pos = sheath.attributes.position;
+    for (let i = 0; i < pos.count; i++) {
+      if (Math.abs(pos.getY(i)) < 0.05) {
+        pos.setX(i, pos.getX(i) * 1.16);
+        pos.setZ(i, pos.getZ(i) * 1.16);
+      }
+    }
+  }
   sheath.rotateX(Math.PI / 2);
-  sheath.translate(0, 0, -0.10);
+  sheath.translate(0, 0, -0.15);
+  sheath.computeVertexNormals();
   pParts.push(sheath);
-  for (let k = 0; k < 4; k++) {
-    const ang = (k / 4) * TAU + Math.PI / 4;
-    const leg = new THREE.CylinderGeometry(0.015, 0.008, 0.38, 4, 1);
-    leg.rotateX(Math.PI / 2 + 0.62);
-    leg.rotateZ(ang);
-    leg.translate(Math.cos(ang) * 0.14, Math.sin(ang) * 0.14, -0.40);
-    pParts.push(leg);
+
+  const baseplate = new THREE.CylinderGeometry(0.115, 0.095, 0.05, 6, 1, false);
+  baseplate.rotateX(Math.PI / 2);
+  baseplate.translate(0, 0, -0.345);
+  baseplate.computeVertexNormals();
+  pParts.push(baseplate);
+
+  const hip = new THREE.Vector3();
+  const knee = new THREE.Vector3();
+  const foot = new THREE.Vector3();
+  for (let k = 0; k < 6; k++) {
+    const ang = (k / 6) * TAU;
+    const ca = Math.cos(ang);
+    const sa = Math.sin(ang);
+    hip.set(ca * 0.095, sa * 0.095, -0.34);
+    knee.set(ca * 0.24, sa * 0.24, -0.22);
+    foot.set(ca * 0.34, sa * 0.34, -0.56);
+    pParts.push(makeStrut(hip, knee, 0.015, 0.012, 3));
+    pParts.push(makeStrut(knee, foot, 0.012, 0.006, 3));
   }
   const phage = safeMerge(pParts);
 
-  // 9. Shared helical flagellum extending backward along -Z (~72 tris)
+  // 9. Shared helical flagellum: smooth tapered 4-sided sinuous whip along -Z (80 tris)
   const flagPts = [];
-  for (let i = 0; i <= 12; i++) {
-    const u = i / 12;
-    const ang = u * TAU * 2.2;
-    const amp = 0.03 + 0.12 * u;
+  for (let i = 0; i <= 10; i++) {
+    const u = i / 10;
+    const ang = u * TAU * 2.1;
+    const amp = 0.02 + 0.125 * u;
     flagPts.push(new THREE.Vector3(Math.cos(ang) * amp, Math.sin(ang) * amp, -u * 1.95));
   }
-  const flagellum = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(flagPts), 12, 0.022, 3, false);
+  const flagCurve = new THREE.CatmullRomCurve3(flagPts);
+  const flagSegs = 10;
+  const flagRadSegs = 4;
+  const flagellum = new THREE.TubeGeometry(flagCurve, flagSegs, 0.024, flagRadSegs, false);
+  {
+    const pos = flagellum.attributes.position;
+    const ringVerts = flagRadSegs + 1;
+    for (let r = 0; r <= flagSegs; r++) {
+      const u = r / flagSegs;
+      const center = flagCurve.getPointAt(u);
+      const taper = 1.15 * (1.0 - 0.84 * u);
+      for (let j = 0; j < ringVerts; j++) {
+        const idx = r * ringVerts + j;
+        pos.setXYZ(
+          idx,
+          center.x + (pos.getX(idx) - center.x) * taper,
+          center.y + (pos.getY(idx) - center.y) * taper,
+          center.z + (pos.getZ(idx) - center.z) * taper,
+        );
+      }
+    }
+    flagellum.computeVertexNormals();
+  }
   flagellum.deleteAttribute('uv');
 
-  // 10. Shared halo sphere (~80 tris)
+  // 10. Shared soft optical halo sphere with smooth radial normals (80 tris)
   const halo = new THREE.IcosahedronGeometry(1.0, 1);
+  setSmoothRadialNormals(halo);
   halo.deleteAttribute('uv');
 
   return { rod, coccus, spiral, comma, ciliate, amoeba, filament, phage, flagellum, halo };
 }
 
-// ------------------------------------------------------------------------------------- Thin-Film Shell Shaders
+// ------------------------------------------------------------------------------------- Wet-Mount Translucent Microbe Shaders
 const SHELL_VERT = /* glsl */ `
   uniform float uTime;
   attribute vec3 aTint;
@@ -614,8 +823,35 @@ const SHELL_VERT = /* glsl */ `
   varying vec3 vGlow;
   varying vec4 vState;
   varying vec3 vLocalPos;
+  varying vec3 vLocalRay;
   varying float vArch;
   varying float vDist;
+  varying float vExtra;
+
+  // Flowing 4-lobe lobose pseudopod field for Acanthamoeba (used for finite-difference normals)
+  float amoebaDisp(vec3 dir, float t, float ph) {
+    vec3 d1 = normalize(vec3(sin(t * 0.48 + ph), cos(t * 0.36 + ph * 1.3), sin(t * 0.42 - ph)));
+    vec3 d2 = normalize(vec3(cos(t * 0.54 - ph), sin(t * 0.32 + ph), cos(t * 0.46 + ph)));
+    vec3 d3 = normalize(vec3(-sin(t * 0.40 + ph), -cos(t * 0.44 - ph), 0.72));
+    vec3 d4 = normalize(vec3(cos(t * 0.35 + ph * 0.7), -sin(t * 0.50 + ph), -0.68));
+    float l1 = max(0.0, dot(dir, d1));
+    float l2 = max(0.0, dot(dir, d2));
+    float l3 = max(0.0, dot(dir, d3));
+    float l4 = max(0.0, dot(dir, d4));
+    float lobes = pow(l1, 3.2) * 0.42 + pow(l2, 3.2) * 0.36 + pow(l3, 3.4) * 0.30 + pow(l4, 3.4) * 0.25;
+    float tipMask = smoothstep(0.10, 0.34, lobes);
+    float rimTremor = sin(dir.x * 22.0 + dir.y * 19.0 + t * 7.2 + ph) * 0.011 * tipMask;
+    return lobes + rimTremor;
+  }
+
+  // Metachronal ciliary ripple field for Tetrahymena (tapered smoothly near ±Z poles)
+  float ciliateWave(vec3 q, float t, float ph) {
+    float poleDamp = 1.0 - smoothstep(0.58, 0.88, abs(q.z));
+    float az = atan(q.y, q.x + 1e-5);
+    float w1 = sin(q.z * 16.0 - t * 9.5 + ph + az * 2.0) * 0.017;
+    float w2 = sin(q.z * 28.0 - t * 14.5 + ph * 1.7 - az * 3.0) * 0.006;
+    return (w1 + w2) * poleDamp;
+  }
 
   void main() {
     vec3 p = position;
@@ -627,63 +863,108 @@ const SHELL_VERT = /* glsl */ `
     float arch = aMorph.y;
     float squish = aMorph.w;
     float t = uTime;
+    float extra = 0.0;
 
-    // Gentle organic flow wobble
-    float wob = sin(t * 2.3 + ph + p.z * 3.1) * 0.018;
-    p.xy *= 1.0 + wob - 0.07 * thrust * smoothstep(0.0, -0.9, p.z);
-    p.z *= 1.0 + 0.08 * thrust;
+    // Multi-frequency Brownian cortical micro-tremble (damped on rigid crystalline phage capsid)
+    float isPhage = (arch > 4.5 && arch < 5.5) ? 1.0 : 0.0;
+    float flex = mix(1.0, 0.14, isPhage);
+    float wob = sin(t * 2.0 + ph + p.z * 3.1) * 0.014 * flex;
+    float tr1 = sin(p.x * 16.0 + p.z * 19.0 + t * 5.6 + ph * 1.7);
+    float tr2 = cos(p.y * 18.0 - p.z * 14.0 + t * 7.3 - ph * 1.3);
+    float tr3 = sin((p.x - p.y) * 23.0 + t * 9.1 + ph * 2.3);
+    float tremble = (tr1 * 0.45 + tr2 * 0.35 + tr3 * 0.20) * 0.008 * flex;
+    p += n * tremble;
 
-    // Archetype animations
-    if (arch > 0.5 && arch < 1.5) {
-      // Spiral corkscrew spin
-      float ang = t * (4.5 + thrust * 7.0) + ph;
+    // Subtle hydrodynamic elongation on motile cells (skip rigid phage and spherical coccus)
+    float streamMask = (arch > 4.5 && arch < 6.5) ? 0.0 : 1.0;
+    p.xy *= 1.0 + wob - 0.055 * thrust * streamMask * smoothstep(0.0, -0.9, p.z);
+    p.z *= 1.0 + 0.065 * thrust * streamMask;
+
+    // Per-archetype kinematics (finite-difference displaced normals ONLY for ciliate & amoeba per perf guardrail)
+    if (arch > 0.15 && arch < 0.5) {
+      // Vibrio subtle curved banana-rod flex
+      p.x += (0.08 + 0.025 * sin(t * 2.6 + ph)) * (p.z * p.z - 0.24);
+    } else if (arch > 0.5 && arch < 1.5) {
+      // Spirillum calm corkscrew rotation
+      float ang = t * (2.6 + thrust * 3.8) + ph;
       float c = cos(ang), s = sin(ang);
       p.xy = mat2(c, -s, s, c) * p.xy;
       n.xy = mat2(c, -s, s, c) * n.xy;
     } else if (arch > 1.5 && arch < 2.5) {
-      // Ciliate metachronal rim-cilia ripple
-      float wave = sin(p.z * 14.0 - t * 11.0 + ph) * 0.022;
-      p += n * wave;
+      // Tetrahymena metachronal longitudinal kinety ripple + finite-difference displaced normal
+      vec3 upRef = abs(n.y) < 0.92 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+      vec3 t1 = normalize(cross(upRef, n));
+      vec3 t2 = cross(n, t1);
+      float eps = 0.045;
+      float w0 = ciliateWave(p, t, ph);
+      float w1 = ciliateWave(p + t1 * eps, t, ph);
+      float w2 = ciliateWave(p + t2 * eps, t, ph);
+      vec3 p0 = p + n * w0;
+      vec3 p1 = (p + t1 * eps) + n * w1;
+      vec3 p2 = (p + t2 * eps) + n * w2;
+      vec3 dn = normalize(cross(p1 - p0, p2 - p0) + vec3(1e-5));
+      if (dot(dn, n) < 0.0) dn = -dn;
+      p = p0;
+      n = dn;
+      extra = w0;
     } else if (arch > 2.5 && arch < 3.5) {
-      // Amoeba flowing lobose pseudopods
+      // Acanthamoeba 4 flowing lobose pseudopods + analytical finite-difference displaced normal
       vec3 dir = normalize(p + vec3(1e-5));
-      float l1 = max(0.0, dot(dir, normalize(vec3(sin(t * 0.9 + ph), cos(t * 0.7 + ph * 1.3), sin(t * 0.8 - ph)))));
-      float l2 = max(0.0, dot(dir, normalize(vec3(cos(t * 1.1 - ph), sin(t * 0.6 + ph), cos(t * 0.9 + ph)))));
-      float l3 = max(0.0, dot(dir, normalize(vec3(-sin(t * 0.75 + ph), -cos(t * 0.85 - ph), 0.7))));
-      float disp = pow(l1, 3.0) * 0.42 + pow(l2, 3.0) * 0.36 + pow(l3, 3.0) * 0.28;
-      p += dir * disp;
+      float r0 = length(p);
+      float disp = amoebaDisp(dir, t, ph);
+      vec3 upRef = abs(dir.y) < 0.92 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+      vec3 t1 = normalize(cross(upRef, dir));
+      vec3 t2 = cross(dir, t1);
+      float eps = 0.06;
+      vec3 dir1 = normalize(dir + t1 * eps);
+      vec3 dir2 = normalize(dir + t2 * eps);
+      vec3 p0 = dir * (r0 + disp);
+      vec3 p1 = dir1 * (r0 + amoebaDisp(dir1, t, ph));
+      vec3 p2 = dir2 * (r0 + amoebaDisp(dir2, t, ph));
+      vec3 dn = normalize(cross(p1 - p0, p2 - p0) + vec3(1e-5));
+      if (dot(dn, dir) < 0.0) dn = -dn;
+      p = p0;
+      n = dn;
+      extra = disp;
     } else if (arch > 3.5 && arch < 4.5) {
-      // Cyanobacterial filament gentle S-sway
-      p.x += sin(p.z * 2.8 + t * 1.8 + ph) * 0.06;
-      p.y += cos(p.z * 2.4 - t * 1.5 + ph) * 0.04;
-    } else if (arch > 4.5) {
-      // Phage subtle tail vibration when locked/telegraphing
-      float tailMask = smoothstep(0.05, -0.35, p.z);
-      p.xy *= 1.0 + tailMask * (0.08 + 0.22 * tel) * sin(t * 18.0 + ph);
+      // Cyanobacterial filament serene S-sway
+      p.x += sin(p.z * 2.5 + t * 1.15 + ph) * 0.055;
+      p.y += cos(p.z * 2.1 - t * 0.95 + ph) * 0.038;
+    } else if (arch > 4.5 && arch < 5.5) {
+      // Phage tail sheath & jointed fibre spring vibration when homing/telegraphing
+      float tailMask = smoothstep(0.08, -0.32, p.z);
+      p.xy *= 1.0 + tailMask * (0.04 + 0.16 * tel) * sin(t * 14.0 + ph);
+    } else if (arch > 6.5) {
+      // Bdellovibrio comma predatory membrane tremor during telegraph
+      p += n * sin(p.z * 24.0 - t * 22.0 + ph) * tel * 0.018;
     }
 
     // Telegraph pulse & combat damage quiver
     if (tel > 0.01) {
-      p *= 1.0 + tel * 0.07 * sin(t * 16.0 + ph);
+      p *= 1.0 + tel * 0.055 * sin(t * 14.0 + ph);
     }
     if (dmg > 0.01) {
-      p += n * sin(p.z * 9.0 + t * 38.0) * dmg * 0.055;
+      p += n * sin(p.z * 9.0 + t * 34.0) * dmg * 0.05;
     }
-    // Endocytic squish as prey is pulled into hero pocket
+    // Endocytic squish as prey is drawn into hero membrane cup
     if (squish > 0.01) {
       p.xy *= mix(1.0, 0.72, squish);
       p.z *= mix(1.0, 0.82, squish);
     }
 
+    mat3 instRotScale = mat3(modelMatrix) * mat3(instanceMatrix);
     vec4 wp = modelMatrix * instanceMatrix * vec4(p, 1.0);
-    vN = normalize(mat3(modelMatrix) * mat3(instanceMatrix) * n);
+    vN = normalize(instRotScale * n);
     vV = cameraPosition - wp.xyz;
     vDist = length(vV);
+    // Inward local view ray direction (row-vector * mat3 = transpose(M) * v, GLSL ES 1.00 safe)
+    vLocalRay = normalize(((wp.xyz - cameraPosition) * instRotScale) + vec3(1e-6));
     vTint = aTint;
     vGlow = aGlow;
     vState = aState;
     vLocalPos = p;
     vArch = arch;
+    vExtra = extra;
     gl_Position = projectionMatrix * viewMatrix * wp;
   }
 `;
@@ -696,6 +977,7 @@ const SHELL_FRAG = /* glsl */ `
   uniform vec3 uMid;
   uniform vec3 uDeep;
   uniform vec3 uFog;
+  uniform vec3 uShearDir;
   uniform float uLight;
   uniform float uNight;
   uniform float uEmit;
@@ -706,73 +988,305 @@ const SHELL_FRAG = /* glsl */ `
   varying vec3 vGlow;
   varying vec4 vState;
   varying vec3 vLocalPos;
+  varying vec3 vLocalRay;
   varying float vArch;
   varying float vDist;
+  varying float vExtra;
 
-  // Thin-film interference tint (matches CellPass sea-glass iridescence cheaply)
+  // Muted pearlescent thin-film interference tint
   vec3 thinFilm(float f) {
     float p = 6.28318 * (1.25 * (1.0 - f) + 0.15);
     return 0.5 + 0.5 * cos(p + vec3(0.0, 2.1, 4.2));
+  }
+
+  // Analytic 3D internal ellipsoid intersection along inward local view ray (real 3D parallax)
+  float rayEllipsoid(vec3 ro, vec3 rd, vec3 center, vec3 radii, out vec3 hitN, out vec3 hitP) {
+    vec3 oc = center - ro;
+    float t = dot(oc, rd);
+    vec3 pClosest = ro + rd * max(t, 0.0);
+    vec3 q = (pClosest - center) / radii;
+    float d2 = dot(q, q);
+    float inFront = smoothstep(-0.14, 0.04, t);
+    float zLift = sqrt(max(1.0 - d2, 0.0));
+    hitP = pClosest - rd * zLift * min(radii.x, min(radii.y, radii.z));
+    hitN = normalize(q - rd * zLift + vec3(1e-5));
+    return smoothstep(1.04, 0.20, d2) * inFront;
+  }
+
+  // Soft volumetric 3D Gaussian cloud along inward local view ray (chromatin / endoplasm / core)
+  float rayCloud(vec3 ro, vec3 rd, vec3 center, vec3 radii, float sharpness, out vec3 pMid) {
+    vec3 oc = center - ro;
+    float t = dot(oc, rd);
+    pMid = ro + rd * max(t, 0.0);
+    vec3 q = (pMid - center) / radii;
+    return exp(-dot(q, q) * sharpness) * smoothstep(-0.14, 0.04, t);
+  }
+
+  // Non-orthogonal organic protoplasm granulation (zero axis-aligned plaid grid)
+  float organicGranules(vec3 q, float t, float ph) {
+    float a = sin(dot(q, vec3(13.1, 17.7, -9.3)) - t * 1.15 + ph);
+    float b = cos(dot(q, vec3(-11.4, 15.2, 19.8)) + t * 0.95 - ph * 1.3);
+    float c = sin(dot(q, vec3(18.5, -12.9, 14.1)) - t * 1.35 + a * 0.9);
+    float d = cos(dot(q, vec3(-24.2, -16.8, 21.4)) + t * 1.5 + b * 0.8 + ph);
+    return clamp(0.5 + 0.24 * a * b + 0.18 * c + 0.14 * d, 0.0, 1.0);
   }
 
   void main() {
     vec3 n = normalize(vN);
     vec3 v = normalize(vV);
     if (!gl_FrontFacing) n = -n;
-    float facing = clamp(abs(dot(n, v)), 0.0, 1.0);
-    float fres = pow(1.0 - facing, 2.1);
+    vec3 ro = vLocalPos;
+    vec3 rd = normalize(vLocalRay + vec3(1e-6));
 
     float ph = vState.x;
     float dmg = vState.y;
     float tel = vState.z;
     float glowAmt = vState.w;
+    float isPhage = (vArch > 4.5 && vArch < 5.5) ? 1.0 : 0.0;
+    float dayScale = 0.34 + 0.66 * uLight;
 
-    // Wrap solar lighting + sky/deep hemisphere fill
-    float sunWrap = dot(n, uSunDir) * 0.5 + 0.5;
-    vec3 hemi = mix(uDeep, uSky, n.y * 0.5 + 0.5);
-    vec3 dayLit = vTint * (0.34 * hemi + 0.72 * uSunColor * sunWrap * sunWrap) * (0.38 + 0.62 * uLight);
-
-    // Translucent sea-glass thin-film rim shimmer
-    vec3 film = thinFilm(facing) * mix(uSunColor, uSky, 0.45) * (0.28 + 0.52 * uLight);
-    vec3 col = dayLit + film * fres * 0.65;
-
-    // Internal glowing core / nucleoid / thylakoid bands
-    float core = pow(facing, 2.6);
-    float band = 1.0;
-    if (vArch > 3.5 && vArch < 4.5) {
-      // Cyanobacterium glowing thylakoid stacks
-      band = 0.65 + 0.55 * sin(vLocalPos.z * 16.0 + uTime * 2.0 + ph);
-    } else if (vArch > 1.5 && vArch < 2.5) {
-      // Ciliate shimmering rim cilia accent
-      col += vGlow * fres * (0.45 + 0.35 * sin(vLocalPos.z * 26.0 - uTime * 14.0 + ph));
+    // Subtle fragment-level cortical micro-shimmer on living lipid membranes
+    if (isPhage < 0.5) {
+      vec3 ripple = vec3(
+        sin(dot(ro, vec3(28.0, 14.0, -19.0)) + uTime * 4.1 + ph),
+        cos(dot(ro, vec3(-17.0, 29.0, 15.0)) - uTime * 3.7 + ph * 1.3),
+        sin(dot(ro, vec3(16.0, -18.0, 27.0)) + uTime * 4.5 - ph)
+      );
+      n = normalize(n + ripple * 0.048);
     }
 
-    // Nocturnal bioluminescence & organelle self-glow (radiant at dusk & night!)
-    float emitBoost = mix(0.28, 1.65, uNight) + uEmit * 0.75;
-    col += vGlow * (core * 0.55 + fres * 0.35) * glowAmt * band * emitBoost;
+    float facing = clamp(abs(dot(n, v)), 0.0, 1.0);
+    float fres = pow(max(1.0 - facing, 0.0), 2.3);
+    float rimBand = pow(max(1.0 - facing, 0.0), 3.15);
+    // Double-contour periplasmic optical band echoing the hero bilayer
+    float innerRim = smoothstep(0.16, 0.34, facing) * smoothstep(0.56, 0.34, facing) * 0.26;
 
-    // Telegraph shimmer (shape + pulsing edge wave for clear threat readability)
+    // Nomarski DIC optical shear relief (concentrated along curved edges, crystal-clear face-on)
+    vec3 shear = normalize(uShearDir + vec3(1e-5));
+    float dic = dot(n, shear) * (0.18 + 0.82 * (1.0 - facing));
+
+    // Glassy wet-mount membrane shading: strongly attenuate face-on diffuse fill so centers stay jewel-clear
+    float sunWrap = dot(n, uSunDir) * 0.5 + 0.5;
+    vec3 hemi = mix(uDeep, uSky, n.y * 0.5 + 0.5);
+    float rimWeight = mix(0.22, 1.0, fres);
+    vec3 baseLit = vTint * (0.34 * hemi + 0.68 * uSunColor * sunWrap * sunWrap) * dayScale * rimWeight;
+    vec3 gelTint = mix(uMid, vTint, 0.45) * dayScale * 0.24;
+
+    // Warm backlit subsurface scattering through translucent cytoplasm
+    float backDot = pow(max(dot(-v, uSunDir), 0.0), 2.4);
+    float sssMask = backDot * (0.28 + 0.72 * pow(max(1.0 - facing, 0.0), 1.45)) * (0.22 + 0.78 * uLight);
+    vec3 sssCol = mix(vTint, vec3(1.0, 0.90, 0.68), 0.44) * sssMask * 0.72;
+
+    // Subtle muted pearlescent thin-film (0.22 weight) on outer + inner bilayer rims
+    vec3 film = mix(vec3(1.0), thinFilm(facing), 0.22) * mix(uSunColor, uSky, 0.48) * (0.26 + 0.54 * uLight);
+
+    vec3 col = baseLit + gelTint + sssCol + film * (fres * 0.68 + innerRim * 0.48);
+    col += mix(uSky, uSunColor, 0.55) * dic * 0.34 * (0.38 + 0.62 * uLight);
+
+    // Per-archetype 3D volumetric internal anatomy floating inside glass-clear membranes
+    float core = pow(max(facing, 0.001), 1.9);
+    float centerAlpha = 0.17;
+    float orgAlpha = 0.0;
+    float emitBand = 1.0;
+    vec3 hN = vec3(0.0, 1.0, 0.0);
+    vec3 hP = vec3(0.0);
+    vec3 pMid = vec3(0.0);
+
+    if (vArch < 0.5) {
+      // ROD (E. coli, Methylobacterium, Vibrio, Kin Sister): floating coiled ochre nucleoid + polar storage pearls
+      float drift = sin(uTime * 0.55 + ph) * 0.03;
+      float n1 = rayCloud(ro, rd, vec3(drift, -0.02, -0.18), vec3(0.18, 0.18, 0.34), 1.55, pMid);
+      float n2 = rayCloud(ro, rd, vec3(-drift, 0.03, 0.20), vec3(0.17, 0.17, 0.32), 1.65, hP);
+      float fib = 0.58 + 0.42 * sin(dot(pMid, vec3(14.0, -11.0, 19.0)) + uTime * 0.8 + ph)
+                * cos(dot(pMid, vec3(-12.0, 17.0, 13.0)) - ph);
+      float nuc = clamp((n1 + n2 * 0.85) * fib, 0.0, 1.0);
+      vec3 nucCol = mix(vec3(0.88, 0.65, 0.28), vTint * 0.92, 0.25) * (0.48 + 0.62 * uLight);
+      col = mix(col, nucCol, nuc * 0.72);
+      orgAlpha += nuc * 0.30;
+
+      // Pair of refractile polar storage granules (poly-P / glycogen pearls)
+      float g1 = rayEllipsoid(ro, rd, vec3(0.08, -0.05, 0.46), vec3(0.095, 0.095, 0.095), hN, hP);
+      float g2 = rayEllipsoid(ro, rd, vec3(-0.07, 0.06, -0.44), vec3(0.085, 0.085, 0.085), hN, hP);
+      float granPearls = clamp(g1 + g2, 0.0, 1.0);
+      float pearlLit = 0.55 + 0.45 * max(dot(hN, vec3(0.4, 0.8, 0.4)), 0.0);
+      col = mix(col, vec3(0.86, 0.78, 0.96) * pearlLit * dayScale + vec3(0.18, 0.16, 0.22) * uLight, granPearls * 0.68);
+      orgAlpha += granPearls * 0.26;
+
+      if (vArch > 0.15) {
+        // Vibrio diffuse internal cyan-aqua lux cytoplasm
+        emitBand = 0.82 + 0.42 * nuc;
+      }
+      centerAlpha = 0.16;
+    } else if (vArch > 5.5 && vArch < 6.5) {
+      // COCCUS (Micrococcus): crisp hyaline dividing septation ring + 3D golden lipid droplets in each sphere
+      float sept = exp(-abs(ro.x) * 20.0) * smoothstep(0.34, 0.05, abs(ro.y));
+      col += mix(uSunColor, vec3(0.95, 0.99, 0.95), 0.55) * sept * 0.56 * dayScale;
+      orgAlpha += sept * 0.22;
+
+      float d1 = rayEllipsoid(ro, rd, vec3(-0.22, 0.02, 0.06), vec3(0.13, 0.13, 0.13), hN, hP);
+      float d2 = rayEllipsoid(ro, rd, vec3(0.22, -0.02, -0.05), vec3(0.125, 0.125, 0.125), hN, hP);
+      float d3 = rayEllipsoid(ro, rd, vec3(-0.02, 0.25, -0.17), vec3(0.10, 0.10, 0.10), hN, hP);
+      float lipids = clamp(d1 + d2 + d3, 0.0, 1.0);
+      float lipLit = 0.55 + 0.45 * max(dot(hN, vec3(0.4, 0.8, 0.4)), 0.0);
+      col = mix(col, vec3(0.96, 0.80, 0.38) * lipLit * (0.45 + 0.65 * uLight), lipids * 0.78);
+      orgAlpha += lipids * 0.34;
+      centerAlpha = 0.17;
+    } else if (vArch > 0.5 && vArch < 1.5) {
+      // SPIRAL (Spirillum): glass-clear corkscrew with luminous axial cytoplasm & sparkling polar flagellar tufts
+      float helixCore = pow(max(facing, 0.001), 1.35) * (0.62 + 0.38 * sin(ro.z * 16.0 + ph));
+      float polarTuft = smoothstep(0.74, 1.04, abs(ro.z));
+      col = mix(col, mix(vTint, vec3(0.90, 0.82, 0.52), 0.35) * dayScale, helixCore * 0.42);
+      col += mix(vGlow, uSunColor, 0.45) * polarTuft * (0.35 + 0.28 * sin(uTime * 11.0 + ph)) * dayScale;
+      orgAlpha += helixCore * 0.22 + polarTuft * 0.16;
+      centerAlpha = 0.18;
+    } else if (vArch > 6.5) {
+      // COMMA (Bdellovibrio): crystalline clear boring anterior tip + coiled terracotta-ochre rear nucleoid
+      float nose = smoothstep(0.22, 0.62, ro.z);
+      float rearNuc = rayCloud(ro, rd, vec3(0.10, 0.03, -0.10), vec3(0.14, 0.14, 0.28), 1.65, pMid);
+      col = mix(col, vec3(0.84, 0.44, 0.22) * (0.48 + 0.62 * uLight), rearNuc * 0.72);
+      col += mix(vGlow, vec3(0.98, 0.96, 0.90), 0.52) * nose * (0.25 + 0.48 * fres) * dayScale;
+      orgAlpha += rearNuc * 0.32 + nose * 0.08;
+      centerAlpha = mix(0.18, 0.13, nose);
+    } else if (vArch > 1.5 && vArch < 2.5) {
+      // CILIATE (Tetrahymena): beating translucent cilia-halo fringe + 3D bean macronucleus, pulsing CV & food vacuoles
+      float poleDamp = 1.0 - smoothstep(0.62, 0.90, abs(ro.z));
+      float az = atan(ro.y, ro.x + 1e-5);
+      float ciliaBeat = 0.52 + 0.48 * sin(ro.z * 32.0 - uTime * 13.5 + ph + az * 14.0);
+      col += mix(vGlow, vec3(0.92, 0.98, 1.0), 0.55) * rimBand * (0.55 + 0.75 * ciliaBeat) * poleDamp * (0.45 + 0.55 * uLight);
+
+      // Subtle optical recess inside upper-anterior peristomial oral groove
+      float grooveShade = exp(-dot((ro - vec3(0.02, 0.26, 0.34)) / vec3(0.22, 0.18, 0.30), (ro - vec3(0.02, 0.26, 0.34)) / vec3(0.22, 0.18, 0.30)));
+      col *= 1.0 - grooveShade * 0.22;
+
+      // 3D bean-shaped macronucleus (two overlapping curved chromatin lobes floating in mid-body)
+      vec3 mN1, mN2, mP1, mP2;
+      float m1 = rayEllipsoid(ro, rd, vec3(-0.04, -0.06, -0.08), vec3(0.18, 0.15, 0.22), mN1, mP1);
+      float m2 = rayEllipsoid(ro, rd, vec3(0.07, -0.02, 0.12), vec3(0.16, 0.14, 0.19), mN2, mP2);
+      float macroNuc = clamp(max(m1, m2 * 0.92), 0.0, 1.0);
+      vec3 mN = normalize(mix(mN1, mN2, step(m1, m2)));
+      float mShade = 0.52 + 0.48 * max(dot(mN, vec3(0.4, 0.8, 0.4)), 0.0);
+      float mChrom = 0.78 + 0.22 * organicGranules(mP1 * 1.4, uTime * 0.2, ph);
+      vec3 macroCol = vec3(0.62, 0.50, 0.78) * mShade * mChrom * (0.46 + 0.64 * uLight);
+      col = mix(col, macroCol, macroNuc * 0.76);
+      orgAlpha += macroNuc * 0.36;
+
+      // Rhythmic pulsing posterior contractile vacuole (crystal-clear bubble + fine refractive membrane ring)
+      float cvCycle = fract(uTime * 0.22 + ph * 0.17);
+      float cvRad = 0.07 + 0.105 * smoothstep(0.0, 0.84, cvCycle) * (1.0 - smoothstep(0.84, 1.0, cvCycle));
+      vec3 cvC = vec3(0.0, 0.04, -0.46);
+      vec3 cvOc = cvC - ro;
+      float cvT = dot(cvOc, rd);
+      float cvPerp = length(ro + rd * max(cvT, 0.0) - cvC);
+      float cvIn = smoothstep(-0.12, 0.04, cvT);
+      float cvVoid = smoothstep(cvRad * 0.96, cvRad * 0.38, cvPerp) * cvIn;
+      float cvRing = exp(-pow((cvPerp - cvRad) / max(cvRad * 0.14, 0.011), 2.0)) * cvIn;
+      col = mix(col, mix(uSky, vec3(0.90, 0.98, 1.0), 0.58) * dayScale, cvVoid * 0.26);
+      col += vec3(0.88, 0.98, 1.0) * cvRing * 0.42 * (0.45 + 0.55 * uLight);
+      orgAlpha += cvRing * 0.20 - cvVoid * 0.06;
+
+      // 4 drifting 3D food vacuoles in mid-posterior endoplasm (olive, emerald, amber)
+      float f1 = rayEllipsoid(ro, rd, vec3(0.18, -0.09, -0.22 + 0.05 * sin(uTime * 0.5 + ph)), vec3(0.085, 0.085, 0.085), hN, hP);
+      float f2 = rayEllipsoid(ro, rd, vec3(-0.20, -0.04, 0.06 + 0.05 * cos(uTime * 0.45 + ph)), vec3(0.075, 0.075, 0.075), hN, hP);
+      float f3 = rayEllipsoid(ro, rd, vec3(-0.12, 0.14, -0.20), vec3(0.072, 0.072, 0.072), hN, hP);
+      float f4 = rayEllipsoid(ro, rd, vec3(0.14, 0.10, 0.24), vec3(0.065, 0.065, 0.065), hN, hP);
+      float fvShade = 0.55 + 0.45 * max(dot(hN, vec3(0.4, 0.8, 0.4)), 0.0);
+      col = mix(col, vec3(0.48, 0.72, 0.36) * fvShade * dayScale, clamp(f1 + f3, 0.0, 1.0) * 0.78);
+      col = mix(col, vec3(0.84, 0.66, 0.30) * fvShade * dayScale, clamp(f2 + f4, 0.0, 1.0) * 0.76);
+      orgAlpha += clamp(f1 + f2 + f3 + f4, 0.0, 1.0) * 0.32;
+
+      centerAlpha = 0.16;
+    } else if (vArch > 2.5 && vArch < 3.5) {
+      // AMOEBA (Acanthamoeba): glass-clear hyaline ectoplasm tips vs 3D streaming granular golden-olive endoplasm + nucleus + CV
+      float hyaline = smoothstep(0.09, 0.32, vExtra);
+      float endoCore = rayCloud(ro, rd, vec3(0.0, 0.0, 0.0), vec3(0.42, 0.34, 0.42), 1.35, pMid) * (1.0 - hyaline * 0.85);
+      float gran = organicGranules(pMid * 1.15, uTime * 0.85, ph);
+      vec3 endoCol = mix(vec3(0.46, 0.50, 0.24), vec3(0.86, 0.76, 0.38), gran) * (0.45 + 0.62 * uLight);
+      col = mix(col, endoCol, endoCore * 0.76);
+      orgAlpha += endoCore * 0.34;
+
+      // Crisp aqueous glass sheen on extended hyaline pseudopod tips
+      col = mix(col, mix(uSky, vec3(0.92, 0.98, 0.94), 0.58) * dayScale + sssCol, hyaline * 0.38);
+
+      // Floating 3D spherical nucleus + pulsing clear contractile vacuole inside central endoplasm
+      float nucA = rayEllipsoid(ro, rd, vec3(0.14, 0.03, 0.11), vec3(0.14, 0.13, 0.14), hN, hP);
+      float nLit = 0.52 + 0.48 * max(dot(hN, vec3(0.4, 0.8, 0.4)), 0.0);
+      col = mix(col, vec3(0.68, 0.56, 0.36) * nLit * dayScale, nucA * 0.74);
+      orgAlpha += nucA * 0.30;
+
+      float cvCycle = fract(uTime * 0.18 + ph * 0.23);
+      float cvRad = 0.08 + 0.085 * smoothstep(0.0, 0.85, cvCycle) * (1.0 - smoothstep(0.85, 1.0, cvCycle));
+      vec3 cvC = vec3(-0.16, 0.04, -0.15);
+      vec3 cvOc = cvC - ro;
+      float cvT = dot(cvOc, rd);
+      float cvPerp = length(ro + rd * max(cvT, 0.0) - cvC);
+      float cvIn = smoothstep(-0.12, 0.04, cvT);
+      float cvRing = exp(-pow((cvPerp - cvRad) / max(cvRad * 0.14, 0.011), 2.0)) * cvIn;
+      float cvVoid = smoothstep(cvRad * 0.95, cvRad * 0.38, cvPerp) * cvIn;
+      col += vec3(0.92, 0.98, 0.90) * cvRing * 0.40 * dayScale;
+      orgAlpha += cvRing * 0.18 - cvVoid * 0.09;
+
+      centerAlpha = mix(0.19, 0.13, hyaline);
+    } else if (vArch > 3.5 && vArch < 4.5) {
+      // CYANOBACTERIUM (5-cell trichome): glass mucilage sheath, crisp cross-septa, peripheral jade thylakoids & carboxysomes
+      float cellU = (ro.z / 2.16 + 0.5) * 5.0;
+      float septa = pow(abs(cos(cellU * 3.14159265)), 16.0) * smoothstep(1.06, 0.85, abs(ro.z));
+      float peri = smoothstep(0.12, 0.74, 1.0 - facing) * (1.0 - septa);
+      float lam = 0.62 + 0.38 * sin(cellU * 12.56637 + uTime * 1.1 + ph);
+      vec3 thylakoidCol = vec3(0.14, 0.66, 0.44) * lam * (0.42 + 0.62 * uLight);
+      col = mix(col, thylakoidCol + vec3(0.32, 0.94, 0.56) * sssMask * 0.65, peri * 0.76);
+      col += mix(uSunColor, vec3(0.88, 0.99, 0.94), 0.55) * septa * 0.56 * dayScale;
+
+      // Tiny golden-emerald carboxysome core along each barrel cell axis
+      float cellIdx = clamp(floor(cellU), 0.0, 4.0);
+      float cellZ = ((cellIdx + 0.5) / 5.0 - 0.5) * 2.16;
+      float cbx = rayEllipsoid(ro, rd, vec3(0.02, 0.0, cellZ), vec3(0.085, 0.085, 0.11), hN, hP);
+      col = mix(col, vec3(0.76, 0.84, 0.44) * dayScale, cbx * 0.58);
+      orgAlpha += peri * 0.26 + septa * 0.24 + cbx * 0.24;
+      emitBand = 0.65 + 0.48 * lam * (1.0 - 0.5 * septa);
+      centerAlpha = 0.18;
+    } else if (vArch > 4.5 && vArch < 5.5) {
+      // T4 PHAGE: crystalline birefringent glass capsid + floating glowing viral DNA spool + chitin sheath/fibres
+      float capsidMask = smoothstep(0.06, 0.22, ro.z);
+      vec3 refl = reflect(-v, n);
+      float crystalGlint = pow(max(dot(refl, uSunDir), 0.0), 14.0) * (0.35 + 0.65 * uLight);
+      vec3 biref = thinFilm(facing * 1.35 + 0.22) * vec3(0.76, 0.72, 1.0);
+      col = mix(col, col * 0.78 + biref * (0.34 + 0.52 * fres) * dayScale, 0.62);
+      col += mix(uSunColor, vGlow, 0.45) * crystalGlint * 0.62;
+
+      // Densely coiled luminous viral DNA core suspended inside prolate capsid
+      float vDna = rayEllipsoid(ro, rd, vec3(0.0, 0.0, 0.36), vec3(0.145, 0.145, 0.21), hN, hP) * capsidMask;
+      float spool = 0.72 + 0.28 * sin(hP.z * 48.0 + uTime * 2.2 + ph);
+      col = mix(col, mix(vGlow, vec3(0.76, 0.62, 1.0), 0.45) * spool * (0.55 + 0.55 * uLight), vDna * 0.74);
+      orgAlpha += vDna * 0.34;
+      centerAlpha = mix(0.24, 0.20, capsidMask);
+    }
+
+    // Nocturnal bioluminescence & organelle self-glow (radiant yet translucent at dusk & night)
+    float emitBoost = mix(0.14, 1.15, uNight) + uEmit * 0.48;
+    col += vGlow * (core * 0.30 + fres * 0.44) * glowAmt * emitBand * emitBoost;
+
+    // Telegraph shimmer (pulsing edge wave for clear threat readability)
     if (tel > 0.01) {
-      float pulse = 0.55 + 0.45 * sin(uTime * 18.0 + ph);
-      col += mix(vGlow, vec3(1.0, 0.82, 0.55), 0.4) * (0.35 + fres * 1.15) * tel * pulse;
+      float pulse = 0.55 + 0.45 * sin(uTime * 15.0 + ph);
+      col += mix(vGlow, vec3(1.0, 0.82, 0.55), 0.4) * (0.32 + fres * 1.15) * tel * pulse;
     }
 
     // Brief warm-white damage flare
     if (dmg > 0.01) {
-      col = mix(col, vec3(1.25, 1.12, 0.95), dmg * 0.65);
+      col = mix(col, vec3(1.20, 1.10, 0.94), dmg * 0.62);
     }
 
-    // Dissolve seamlessly into water dome fog (no hard edges anywhere)
+    // Dissolve seamlessly into wet-mount water dome fog
     float fogF = 1.0 - exp(-vDist * vDist * 0.00058);
     vec3 viewDir = -v;
     vec3 waterBg = mix(mix(uDeep, uMid, smoothstep(-0.5, 0.1, viewDir.y)), uSky, smoothstep(0.05, 0.55, viewDir.y));
     vec3 fogCol = mix(uFog, waterBg, 0.5);
     col = mix(col, fogCol, clamp(fogF, 0.0, 0.96));
 
-    // Sea-glass translucency: crisper core & Fresnel rim, softer mid-band
-    float alpha = clamp(0.68 + 0.24 * fres + 0.14 * core + 0.16 * tel + 0.12 * clamp(glowAmt * uNight, 0.0, 1.0), 0.55, 0.96);
+    // Glass-clear wet-mount translucency: crystal hyaline center (0.15..0.24) + visible organelles -> crisp Fresnel/DIC rim (0.80..0.93)
+    float edgeOpacity = clamp(fres * 0.66 + innerRim * 0.16 + abs(dic) * (1.0 - facing) * 0.24, 0.0, 0.72);
+    float alpha = clamp(centerAlpha + orgAlpha + edgeOpacity + 0.14 * tel + 0.14 * clamp(glowAmt * uNight, 0.0, 1.0), 0.14, 0.93);
     alpha *= (1.0 - smoothstep(34.0, 44.0, vDist));
-    // Gentle near-lens fade
     alpha *= smoothstep(0.35, 0.95, vDist);
 
     gl_FragColor = vec4(col, alpha);
@@ -784,22 +1298,30 @@ const FLAGELLA_VERT = /* glsl */ `
   attribute vec3 aTint;
   attribute vec4 aState; // x: phase, y: thrust, z: glow, w: unused
   varying vec3 vTint;
+  varying vec3 vN;
+  varying vec3 vV;
   varying float vDist;
   varying float vU;
   varying float vGlow;
 
   void main() {
     vec3 p = position;
+    vec3 n = normal;
     float u = clamp(-p.z / 1.95, 0.0, 1.0);
     float ph = aState.x;
     float thrust = aState.y;
-    float ang = uTime * (8.0 + thrust * 18.0) + ph - u * 6.0;
+    // Calm low-Reynolds helical rotation + gentle distal Brownian whip-flutter
+    float ang = uTime * (4.5 + thrust * 9.5) + ph - u * 5.8;
     float c = cos(ang), s = sin(ang);
     p.xy = mat2(c, -s, s, c) * p.xy;
-    p.x += sin(u * 5.0 - uTime * (6.0 + thrust * 10.0) + ph) * 0.07 * u;
+    n.xy = mat2(c, -s, s, c) * n.xy;
+    p.x += sin(u * 4.8 - uTime * (3.5 + thrust * 5.5) + ph) * 0.062 * u;
+    p.y += cos(u * 13.0 - uTime * 8.2 + ph * 1.9) * 0.015 * u * u;
     vec4 wp = modelMatrix * instanceMatrix * vec4(p, 1.0);
+    vN = normalize(mat3(modelMatrix) * mat3(instanceMatrix) * n);
+    vV = cameraPosition - wp.xyz;
     vTint = aTint;
-    vDist = length(cameraPosition - wp.xyz);
+    vDist = length(vV);
     vU = u;
     vGlow = aState.z;
     gl_Position = projectionMatrix * viewMatrix * wp;
@@ -807,19 +1329,35 @@ const FLAGELLA_VERT = /* glsl */ `
 `;
 
 const FLAGELLA_FRAG = /* glsl */ `
+  uniform vec3 uSunDir;
+  uniform vec3 uSunColor;
   uniform vec3 uFog;
+  uniform vec3 uShearDir;
   uniform float uLight;
   uniform float uNight;
   varying vec3 vTint;
+  varying vec3 vN;
+  varying vec3 vV;
   varying float vDist;
   varying float vU;
   varying float vGlow;
 
   void main() {
-    vec3 col = vTint * (0.45 + 0.55 * uLight) + vTint * vGlow * (0.3 + 0.9 * uNight);
+    vec3 n = normalize(vN);
+    vec3 v = normalize(vV);
+    float facing = clamp(abs(dot(n, v)), 0.0, 1.0);
+    float fres = pow(max(1.0 - facing, 0.0), 1.9);
+    float dic = dot(n, normalize(uShearDir + vec3(1e-5))) * 0.22;
+    float back = pow(max(dot(-v, uSunDir), 0.0), 2.2) * (0.25 + 0.75 * uLight);
+
+    // Translucent pearlescent protein filament (opal-tinted, soft distal taper fade)
+    vec3 opal = mix(vTint, vec3(0.80, 0.90, 0.88), 0.55);
+    vec3 col = opal * (0.40 + 0.56 * uLight) + uSunColor * (fres * 0.28 + back * 0.30 + dic) * (0.35 + 0.65 * uLight);
+    col += vTint * vGlow * (0.24 + 0.85 * uNight);
     float fogF = 1.0 - exp(-vDist * vDist * 0.00062);
     col = mix(col, uFog, clamp(fogF, 0.0, 0.96));
-    float a = (1.0 - vU * 0.85) * 0.65 * (1.0 - smoothstep(24.0, 34.0, vDist));
+    float tipFade = 1.0 - smoothstep(0.05, 1.0, vU);
+    float a = tipFade * (0.26 + 0.42 * fres) * (1.0 - smoothstep(22.0, 32.0, vDist));
     gl_FragColor = vec4(col, a);
   }
 `;
@@ -853,9 +1391,11 @@ const HALO_FRAG = /* glsl */ `
 
   void main() {
     float facing = clamp(abs(dot(normalize(vN), normalize(vV))), 0.0, 1.0);
-    float ring = pow(1.0 - facing, 1.6) * 0.7 + pow(facing, 2.2) * 0.45;
+    // Soft diffused optical glow aura: smooth feathered perimeter with zero hard sphere edge
+    float softEdge = smoothstep(0.02, 0.58, facing);
+    float glowShape = (pow(max(facing, 0.001), 2.0) * 0.48 + pow(max(1.0 - facing, 0.0), 1.7) * 0.58) * softEdge;
     float fade = 1.0 - smoothstep(26.0, 38.0, vDist);
-    float a = clamp(ring * vInt * fade, 0.0, 0.85);
+    float a = clamp(glowShape * vInt * fade, 0.0, 0.72);
     gl_FragColor = vec4(vGlow * a, a);
   }
 `;
@@ -870,6 +1410,7 @@ function createShellMaterial() {
       uMid: envUniforms.uMid,
       uDeep: envUniforms.uDeep,
       uFog: envUniforms.uFog,
+      uShearDir: envUniforms.uShearDir ?? DEFAULT_SHEAR,
       uLight: envUniforms.uLight,
       uNight: envUniforms.uNight,
       uEmit: envUniforms.uEmit,
@@ -885,7 +1426,10 @@ function createFlagellaMaterial() {
   return new THREE.ShaderMaterial({
     uniforms: {
       uTime: clock.uTime,
+      uSunDir: envUniforms.uSunDir,
+      uSunColor: envUniforms.uSunColor,
       uFog: envUniforms.uFog,
+      uShearDir: envUniforms.uShearDir ?? DEFAULT_SHEAR,
       uLight: envUniforms.uLight,
       uNight: envUniforms.uNight,
     },
@@ -1038,7 +1582,7 @@ export class Ecosystem {
       slowTimer: 0,
       thrust: 0.4,
       phase: this.rng() * TAU * 8,
-      runTimer: 1.0 + this.rng() * 3.0,
+      runTimer: 2.2 + this.rng() * 2.8,
       tumbleTimer: 0,
       tumbleAxis: new THREE.Vector3().randomDirection(),
       exudateTimer: 5 + this.rng() * 10,
@@ -1501,16 +2045,16 @@ export class Ecosystem {
       if (relY > 12) _steer.y -= (relY - 12) * 0.4;
       else if (relY < -20) _steer.y += (-20 - relY) * 0.4;
 
-      // Viscous low-Reynolds steering: velocity tracks target direction rapidly with zero elastic bounce
+      // Viscous low-Reynolds steering: calm weighted turns & velocity tracking with zero elastic bounce
       if (_steer.lengthSq() > 1e-6) {
         _steer.normalize();
-        const turnLerp = 1 - Math.exp(-step * (a.speciesId === 'amoeba' ? 2.2 : 5.5));
+        const turnLerp = 1 - Math.exp(-step * (a.speciesId === 'amoeba' ? 1.1 : 2.5));
         a.forward.lerp(_steer, turnLerp).normalize();
       }
       const targetVx = a.forward.x * desiredSpeed;
       const targetVy = a.forward.y * desiredSpeed;
       const targetVz = a.forward.z * desiredSpeed;
-      const velLerp = 1 - Math.exp(-step * 6.5);
+      const velLerp = 1 - Math.exp(-step * 3.2);
       a.velocity.x += (targetVx - a.velocity.x) * velLerp;
       a.velocity.y += (targetVy - a.velocity.y) * velLerp;
       a.velocity.z += (targetVz - a.velocity.z) * velLerp;
@@ -1531,11 +2075,11 @@ export class Ecosystem {
 
       // Align quaternion smoothly to forward vector
       if (a.speciesId === 'coccus_cluster') {
-        _q2.setFromAxisAngle(_up, step * 0.45);
+        _q2.setFromAxisAngle(_up, step * 0.18);
         a.quaternion.premultiply(_q2);
       } else if (a.forward.lengthSq() > 1e-6) {
         _q.setFromUnitVectors(_zAxis, a.forward);
-        a.quaternion.slerp(_q, 1 - Math.exp(-step * 8.0));
+        a.quaternion.slerp(_q, 1 - Math.exp(-step * 4.0));
       }
 
       a.thrust = THREE.MathUtils.clamp(a.velocity.length() / Math.max(0.5, sp.speed), 0, 1.4);
@@ -1567,12 +2111,12 @@ export class Ecosystem {
       }
       return maxSpeed;
     }
-    // Escort hero in a gentle flanking orbit
-    const ang = this.time * 0.55 + a.phase;
+    // Escort hero in a calm flanking orbit
+    const ang = this.time * 0.28 + a.phase;
     a.targetPos.set(heroPos.x + Math.cos(ang) * 3.4, heroPos.y + Math.sin(ang * 0.7) * 1.1, heroPos.z + Math.sin(ang) * 3.4);
     outSteer.subVectors(a.targetPos, a.position);
     const d = outSteer.length();
-    return d > 1.2 ? Math.min(maxSpeed, d * 1.4) : maxSpeed * 0.22;
+    return d > 1.2 ? Math.min(maxSpeed, d * 0.95) : maxSpeed * 0.22;
   }
 
   _stepPredator(a, dt, env, outSteer) {
@@ -1609,7 +2153,7 @@ export class Ecosystem {
       a.shadeTimer = 0;
       a.telegraph = Math.max(0, a.telegraph - dt * 3.0);
       outSteer.subVectors(a.position, hazard.pos);
-      return maxSpeed * 1.05;
+      return maxSpeed * 1.0;
     }
 
     // If hero tumbles (F) during telegraph, break lock on hero!
@@ -1802,7 +2346,15 @@ export class Ecosystem {
         a.telegraph = 0;
         a.telegraphEmitted = false;
       }
-      return maxSpeed * 1.38;
+      const lungeMul =
+        a.speciesId === 'bdellovibrio'
+          ? 1.27
+          : a.speciesId === 'tetrahymena'
+            ? 1.23
+            : a.speciesId === 'amoeba' || a.speciesId === 'lytic_phage'
+              ? 1.29
+              : 1.27;
+      return maxSpeed * lungeMul;
     }
 
     // Post-strike brief recovery
@@ -1839,7 +2391,7 @@ export class Ecosystem {
     if (fleeFrom) {
       a.state = 'FLEE';
       outSteer.subVectors(a.position, fleeFrom);
-      return maxSpeed * (a.speciesId === 'spirillum' ? 1.25 : 1.05);
+      return maxSpeed * (a.speciesId === 'spirillum' ? 1.15 : 1.0);
     }
 
     // 2. Vibrio fischeri & Micrococcus: tight Boids FLOCK!
@@ -1870,9 +2422,9 @@ export class Ecosystem {
         }
       }
       // Subtle gentle cruise + orbital sway
-      outSteer.x += Math.sin(this.time * 0.6 + a.phase) * 0.45;
-      outSteer.y += Math.cos(this.time * 0.45 + a.phase * 1.3) * 0.22;
-      outSteer.z += Math.cos(this.time * 0.55 + a.phase) * 0.45;
+      outSteer.x += Math.sin(this.time * 0.45 + a.phase) * 0.42;
+      outSteer.y += Math.cos(this.time * 0.35 + a.phase * 1.3) * 0.2;
+      outSteer.z += Math.cos(this.time * 0.42 + a.phase) * 0.42;
       return maxSpeed * (a.speciesId === 'coccus_cluster' ? 0.55 : 0.85);
     }
 
@@ -1882,13 +2434,13 @@ export class Ecosystem {
       const shaded = dewWorld?.isShaded ? dewWorld.isShaded(a.position, sunDir) : 0;
       if (shaded > 0.35) {
         // Swim laterally out of shadow toward sunlight
-        outSteer.set(Math.cos(a.phase + this.time * 0.5), 0.35, Math.sin(a.phase + this.time * 0.5));
+        outSteer.set(Math.cos(a.phase + this.time * 0.38), 0.35, Math.sin(a.phase + this.time * 0.38));
         return maxSpeed * 0.9;
       }
       outSteer.set(
-        Math.sin(this.time * 0.45 + a.phase) * 0.8 + sunDir.x * 0.25,
+        Math.sin(this.time * 0.34 + a.phase) * 0.8 + sunDir.x * 0.25,
         (heroPos.y + 3.0 - a.position.y) * 0.08 + sunDir.y * 0.15,
-        Math.cos(this.time * 0.42 + a.phase) * 0.8 + sunDir.z * 0.25,
+        Math.cos(this.time * 0.32 + a.phase) * 0.8 + sunDir.z * 0.25,
       );
       return maxSpeed * (a.speciesId === 'spirillum' ? 0.95 : 0.6);
     }
@@ -1917,8 +2469,8 @@ export class Ecosystem {
       }
       if (nearest && bestD2 > 4.5 * 4.5) {
         outSteer.subVectors(nearest.position, a.position).normalize();
-        outSteer.x += Math.sin(this.time + a.phase) * 0.4;
-        outSteer.z += Math.cos(this.time + a.phase) * 0.4;
+        outSteer.x += Math.sin(this.time * 0.7 + a.phase) * 0.4;
+        outSteer.z += Math.cos(this.time * 0.7 + a.phase) * 0.4;
         return maxSpeed * 0.72;
       }
     }
@@ -1939,9 +2491,9 @@ export class Ecosystem {
       }
       if (bestP && bestD2 > 1.8 * 1.8) {
         outSteer.subVectors(bestP, a.position).normalize();
-        outSteer.x += Math.sin(this.time * 1.2 + a.phase) * 0.35;
-        outSteer.y += Math.cos(this.time * 0.9 + a.phase) * 0.25;
-        outSteer.z += Math.cos(this.time * 1.1 + a.phase) * 0.35;
+        outSteer.x += Math.sin(this.time * 0.8 + a.phase) * 0.35;
+        outSteer.y += Math.cos(this.time * 0.65 + a.phase) * 0.25;
+        outSteer.z += Math.cos(this.time * 0.75 + a.phase) * 0.35;
         return maxSpeed * 0.78;
       }
     }
@@ -1951,15 +2503,15 @@ export class Ecosystem {
   _wanderRunTumble(a, dt, speed, outSteer) {
     if (a.tumbleTimer > 0) {
       a.tumbleTimer -= dt;
-      _q2.setFromAxisAngle(a.tumbleAxis, 3.6 * dt);
+      _q2.setFromAxisAngle(a.tumbleAxis, 1.7 * dt);
       a.forward.applyQuaternion(_q2).normalize();
       outSteer.copy(a.forward);
-      if (a.tumbleTimer <= 0) a.runTimer = 1.2 + this.rng() * 2.8;
+      if (a.tumbleTimer <= 0) a.runTimer = 2.2 + this.rng() * 2.8;
       return speed * 0.2;
     }
     a.runTimer -= dt;
     if (a.runTimer <= 0) {
-      a.tumbleTimer = 0.35 + this.rng() * 0.45;
+      a.tumbleTimer = 0.65 + this.rng() * 0.45;
       a.tumbleAxis.randomDirection();
     }
     outSteer.copy(a.forward);
@@ -2018,15 +2570,16 @@ export class Ecosystem {
       batch.stateArr[o4 + 2] = a.telegraph;
       batch.stateArr[o4 + 3] = glowStr;
       batch.morphArr[o4] = a.thrust;
-      batch.morphArr[o4 + 1] = ARCHETYPE_FLAG[arch] ?? 0;
+      batch.morphArr[o4 + 1] = a.speciesId === 'vibrio_lux' ? 0.25 : (ARCHETYPE_FLAG[arch] ?? 0);
       batch.morphArr[o4 + 2] = a.integrity / a.maxIntegrity;
       batch.morphArr[o4 + 3] = a.engulfSquish;
 
       // Shared instanced flagellum for motile species (skip while engulfed)
       if (!a.engulfed && HAS_FLAGELLUM.has(a.speciesId) && fBatch.count < fBatch.cap) {
         const fi = fBatch.count++;
-        // Anchor flagellum behind rear pole (-0.75 * s along local Z)
-        _v1.set(0, 0, -0.78 * s).applyQuaternion(a.quaternion).add(a.position);
+        // Anchor flagellum snugly behind each archetype's rear pole
+        const rearOff = arch === 'spiral' ? -1.02 : arch === 'comma' ? -0.62 : -0.84;
+        _v1.set(0, 0, rearOff * s).applyQuaternion(a.quaternion).add(a.position);
         _s.set(s * 0.9, s * 0.9, s * 0.95);
         _m.compose(_v1, a.quaternion, _s);
         fBatch.mesh.setMatrixAt(fi, _m);

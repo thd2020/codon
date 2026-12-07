@@ -14,8 +14,9 @@ import { METABOLITE, ORGANELLE } from './palette.js';
 //     and Carotenoid/Hopanoid/Photolyase traits.
 
 const MAX_PARTICLES = 220;
-const GRAPPLE_VERTS = 10;
+const GRAPPLE_VERTS = 24;
 const ENGULF_BASE_GAP = 1.05; // µm surface-to-surface reach for live microbes
+const DEFAULT_SHEAR = { value: new THREE.Vector3(0.68, 0.56, 0.47).normalize() };
 
 const T_ORG_APPROACH = 0.45;
 const T_ORG_INVAG = 0.85;
@@ -32,7 +33,7 @@ export const WEAPONS = {
     cooldown: 0.9,
     reach: 2.9,
     damage: 18,
-    color: 0x86dcc6,
+    color: 0x84cbb8,
     kind: 'pulse',
   },
   secreted_hydrolase: {
@@ -46,7 +47,7 @@ export const WEAPONS = {
     cloudRadius: 3.6,
     cloudDps: 11,
     cloudDur: 2.6,
-    color: 0x76e8b8,
+    color: 0x6ec9a4,
     kind: 'cloud',
   },
   tethered_hydrolase: {
@@ -57,7 +58,7 @@ export const WEAPONS = {
     cooldown: 1.05,
     reach: 2.8,
     damage: 42,
-    color: 0x4fd992,
+    color: 0x58bf8d,
     kind: 'contact',
   },
   t6ss_spear: {
@@ -68,7 +69,7 @@ export const WEAPONS = {
     cooldown: 1.2,
     reach: 3.9,
     damage: 60,
-    color: 0x3ef0c8,
+    color: 0x5cd8be,
     kind: 'spear',
   },
   colicin_cloud: {
@@ -82,7 +83,7 @@ export const WEAPONS = {
     cloudRadius: 4.5,
     cloudDps: 16,
     cloudDur: 3.0,
-    color: 0xc864f5,
+    color: 0xaa74cf,
     kind: 'cloud',
   },
   tailocin_dart: {
@@ -94,7 +95,7 @@ export const WEAPONS = {
     reach: 14.0,
     damage: 34,
     speed: 22.0,
-    color: 0x56d4ff,
+    color: 0x6dc7e6,
     kind: 'dart',
   },
   vesicle_decoys: {
@@ -105,7 +106,7 @@ export const WEAPONS = {
     cooldown: 2.8,
     reach: 6.0,
     damage: 0,
-    color: 0xf59ac4,
+    color: 0xe29eb8,
     kind: 'decoy',
   },
   ros_burst: {
@@ -119,7 +120,7 @@ export const WEAPONS = {
     cloudRadius: 5.2,
     cloudDps: 13,
     cloudDur: 2.0,
-    color: 0xffd268,
+    color: 0xe6be68,
     kind: 'ros',
   },
   flagellar_harpoon: {
@@ -131,7 +132,7 @@ export const WEAPONS = {
     reach: 12.5,
     damage: 34,
     speed: 24.0,
-    color: 0x8ef5ff,
+    color: 0x94dce6,
     kind: 'harpoon',
   },
 };
@@ -169,49 +170,159 @@ export const AUTOPSY_HINTS = {
   },
 };
 
-// ------------------------------------------------------------------------------------- Pooled Particle Shader
+// ------------------------------------------------------------------------------------- Pooled Wet-Mount FX Shaders
 const PARTICLE_VERT = /* glsl */ `
+  uniform float uTime;
   attribute vec3 aColor;
-  attribute vec4 aMeta; // x: alpha, y: softCloud (0..1), z: pulsePhase, w: unused
+  attribute vec4 aMeta; // x: alpha, y: softCloud (0..1), z: pulsePhase, w: fxKind (0:spark/dart, 1:cloud, 2:decoy, 3:edna)
   varying vec3 vColor;
   varying float vAlpha;
-  varying float vCloud;
+  varying float vKind;
+  varying float vPhase;
+  varying vec3 vLocal;
   varying vec3 vN;
   varying vec3 vV;
   varying float vDist;
 
   void main() {
-    vec4 wp = modelMatrix * instanceMatrix * vec4(position, 1.0);
-    vN = normalize(mat3(modelMatrix) * mat3(instanceMatrix) * normal);
+    vec3 p = position;
+    vec3 n = normal;
+    float ph = aMeta.z;
+    float kind = aMeta.w;
+
+    if (kind > 0.5 && kind < 1.5) {
+      // Soft billowing mist cloud contour
+      float billow = sin(p.x * 2.6 + uTime * 1.1 + ph) * cos(p.y * 2.4 - uTime * 0.9 + ph * 0.7) * sin(p.z * 2.5 + uTime * 0.8);
+      p += n * billow * 0.16;
+    } else if (kind > 1.5 && kind < 2.5) {
+      // Delicate breathing outer-membrane vesicle decoy ripple
+      float rip = sin(p.x * 5.0 + uTime * 3.4 + ph) * cos(p.y * 5.0 - uTime * 2.9 + ph) * 0.05;
+      p += n * rip;
+    } else if (kind > 2.5) {
+      // Undulating double-strand chromatin eDNA filament
+      float twist = p.z * 3.2 + uTime * 2.4 + ph;
+      p.x += sin(twist) * 0.28;
+      p.y += cos(twist * 0.85) * 0.22;
+    }
+
+    vec4 wp = modelMatrix * instanceMatrix * vec4(p, 1.0);
+    vN = normalize(mat3(modelMatrix) * mat3(instanceMatrix) * n);
     vV = cameraPosition - wp.xyz;
     vDist = length(vV);
     vColor = aColor;
     vAlpha = aMeta.x;
-    vCloud = aMeta.y;
+    vKind = kind;
+    vPhase = ph;
+    vLocal = p;
     gl_Position = projectionMatrix * viewMatrix * wp;
   }
 `;
 
 const PARTICLE_FRAG = /* glsl */ `
+  uniform float uTime;
+  uniform vec3 uSunDir;
+  uniform vec3 uSunColor;
   uniform vec3 uFog;
+  uniform vec3 uShearDir;
+  uniform float uLight;
   uniform float uNight;
   uniform float uEmit;
+
   varying vec3 vColor;
   varying float vAlpha;
-  varying float vCloud;
+  varying float vKind;
+  varying float vPhase;
+  varying vec3 vLocal;
   varying vec3 vN;
   varying vec3 vV;
   varying float vDist;
 
+  vec3 thinFilm(float f) {
+    float p = 6.28318 * (1.2 * (1.0 - f) + 0.12);
+    return 0.5 + 0.5 * cos(p + vec3(0.0, 2.1, 4.2));
+  }
+
   void main() {
-    float facing = clamp(abs(dot(normalize(vN), normalize(vV))), 0.0, 1.0);
-    float core = mix(0.55 + 0.75 * pow(facing, 1.4), pow(facing, 1.8) * 0.85, vCloud);
-    float boost = mix(0.95, 1.55, uNight) + uEmit * 0.35;
-    vec3 col = vColor * core * boost;
+    vec3 n = normalize(vN);
+    vec3 v = normalize(vV);
+    float facing = clamp(abs(dot(n, v)), 0.0, 1.0);
+    float fres = pow(max(1.0 - facing, 0.0), 2.3);
+    float dic = dot(n, normalize(uShearDir + vec3(1e-5))) * (0.35 + 0.65 * (1.0 - facing));
+    float dayScale = 0.42 + 0.58 * uLight;
+    float nightGlow = mix(0.25, 1.25, uNight) + uEmit * 0.45;
+
+    vec3 col = vColor;
+    float a = vAlpha;
+
+    if (vKind > 0.5 && vKind < 1.5) {
+      // Diffuse biochemical mist cloud (feathered volumetric wisp, zero hard sphere silhouette)
+      float w1 = 0.5 + 0.5 * sin(vLocal.x * 3.8 + uTime * 0.85 + vPhase) * cos(vLocal.y * 3.6 - uTime * 0.72);
+      float w2 = 0.5 + 0.5 * cos(vLocal.z * 4.2 + uTime * 0.65 - vPhase * 1.3) * sin((vLocal.x + vLocal.y) * 3.1);
+      float wisp = clamp(0.45 + 0.55 * (w1 * 0.6 + w2 * 0.4), 0.15, 1.0);
+      float softDome = pow(max(facing, 0.001), 2.25);
+      float backSss = pow(max(dot(-v, uSunDir), 0.0), 2.2) * (0.25 + 0.75 * uLight);
+      col = vColor * (0.62 * dayScale + 0.45 * nightGlow) * (0.78 + 0.32 * wisp) + uSunColor * backSss * 0.22;
+      a = vAlpha * softDome * wisp * 0.48;
+    } else if (vKind > 1.5 && vKind < 2.5) {
+      // Delicate refractive outer-membrane vesicle decoy: glass-clear center + pearlescent lipid Fresnel rim
+      vec3 film = mix(vec3(1.0), thinFilm(facing), 0.28);
+      float backSss = pow(max(dot(-v, uSunDir), 0.0), 2.4) * (0.3 + 0.7 * uLight);
+      col = vColor * film * (0.48 * dayScale + 0.45 * nightGlow)
+          + mix(uSunColor, vec3(0.95, 0.92, 0.96), 0.5) * (fres * 0.52 + dic * 0.28 + backSss * 0.30) * dayScale;
+      a = vAlpha * clamp(0.16 + 0.68 * fres + abs(dic) * 0.16, 0.12, 0.86);
+    } else if (vKind > 2.5) {
+      // Glowing amber-rose chromatin eDNA strand
+      float helixBand = 0.5 + 0.5 * sin(vLocal.z * 9.5 + uTime * 3.2 + vPhase);
+      vec3 amber = vec3(0.92, 0.68, 0.30);
+      vec3 rose = vec3(0.88, 0.46, 0.58);
+      vec3 strandCol = mix(amber, rose, helixBand);
+      float core = pow(max(facing, 0.001), 1.35);
+      col = strandCol * (0.65 * dayScale + 0.78 * nightGlow) + vec3(1.0, 0.88, 0.74) * (core * 0.32 + fres * 0.24);
+      a = vAlpha * clamp(0.45 + 0.48 * core + 0.22 * fres, 0.0, 0.92);
+    } else {
+      // Translucent enzyme droplets, proton motes & protein darts
+      float core = pow(max(facing, 0.001), 1.6);
+      col = vColor * (0.58 * dayScale + 0.72 * nightGlow) + uSunColor * (fres * 0.26 + core * 0.22) * dayScale;
+      a = vAlpha * clamp(0.24 + 0.62 * core + 0.22 * fres, 0.0, 0.90);
+    }
+
+    float fogF = 1.0 - exp(-vDist * vDist * 0.00055);
+    col = mix(col, uFog, clamp(fogF * 0.72, 0.0, 0.88));
+    a *= (1.0 - smoothstep(32.0, 44.0, vDist));
+    gl_FragColor = vec4(col, clamp(a, 0.0, 0.94));
+  }
+`;
+
+const TETHER_VERT = /* glsl */ `
+  attribute float aU;
+  varying float vU;
+  varying float vDist;
+
+  void main() {
+    vec4 wp = modelMatrix * vec4(position, 1.0);
+    vU = aU;
+    vDist = length(cameraPosition - wp.xyz);
+    gl_Position = projectionMatrix * viewMatrix * wp;
+  }
+`;
+
+const TETHER_FRAG = /* glsl */ `
+  uniform float uTime;
+  uniform vec3 uFog;
+  uniform float uLight;
+  uniform float uNight;
+  varying float vU;
+  varying float vDist;
+
+  void main() {
+    // Sleek translucent Type IV pilus protein filament with delicate tension pulse
+    float pulse = 0.72 + 0.28 * sin(vU * 22.0 - uTime * 14.0);
+    vec3 opal = mix(vec3(0.62, 0.88, 0.84), vec3(0.84, 0.96, 0.94), pulse);
+    vec3 col = opal * (0.48 + 0.52 * uLight + 0.55 * uNight);
     float fogF = 1.0 - exp(-vDist * vDist * 0.00055);
     col = mix(col, uFog, clamp(fogF * 0.7, 0.0, 0.85));
-    float a = clamp(vAlpha * mix(0.92, pow(facing, 1.4) * 0.52, vCloud), 0.0, 0.95);
-    a *= (1.0 - smoothstep(32.0, 44.0, vDist));
+    float endFade = smoothstep(0.0, 0.08, vU) * smoothstep(1.0, 0.92, vU);
+    float a = endFade * (0.58 + 0.24 * pulse) * (1.0 - smoothstep(26.0, 38.0, vDist));
     gl_FragColor = vec4(col, a);
   }
 `;
@@ -221,18 +332,21 @@ const _v0 = new THREE.Vector3();
 const _v1 = new THREE.Vector3();
 const _v2 = new THREE.Vector3();
 const _v3 = new THREE.Vector3();
+const _dir = new THREE.Vector3();
 const _fwd = new THREE.Vector3();
 const _side = new THREE.Vector3();
 const _up = new THREE.Vector3(0, 1, 0);
+const _zAxis = new THREE.Vector3(0, 0, 1);
 const _m = new THREE.Matrix4();
 const _inv = new THREE.Matrix4();
 const _q = new THREE.Quaternion();
+const _q2 = new THREE.Quaternion();
 const _s = new THREE.Vector3();
 const _c = new THREE.Color();
 const _cProton = new THREE.Color(METABOLITE.proton);
-const _cEdnaA = new THREE.Color(ORGANELLE.dna);
-const _cEdnaB = new THREE.Color(ORGANELLE.plasmid);
-const _cSpark = new THREE.Color(0xfff3c8);
+const _cEdnaA = new THREE.Color(0xd99b38); // warm chromatin ochre
+const _cEdnaB = new THREE.Color(0xd96882); // rose chromatin accent
+const _cSpark = new THREE.Color(0xf2e6c4);
 const _hits = [];
 
 const ease = (x) => {
@@ -343,8 +457,9 @@ export class CombatSystem {
     this.group.name = 'combat';
     this.scene.add(this.group);
 
-    // 1 pooled InstancedMesh for all combat sparks, toxin clouds, darts, decoys, and eDNA motes
-    const geo = new THREE.IcosahedronGeometry(1, 1);
+    // 1 pooled smooth sphere InstancedMesh for biochemical mist clouds, refractive vesicle decoys,
+    // glowing chromatin eDNA strands, protein darts, and metabolite droplets
+    const geo = new THREE.SphereGeometry(1, 12, 8);
     geo.deleteAttribute('uv');
     this._pColorArr = new Float32Array(MAX_PARTICLES * 3);
     this._pMetaArr = new Float32Array(MAX_PARTICLES * 4);
@@ -357,7 +472,12 @@ export class CombatSystem {
 
     this.particleMat = new THREE.ShaderMaterial({
       uniforms: {
+        uTime: clock.uTime,
+        uSunDir: envUniforms.uSunDir,
+        uSunColor: envUniforms.uSunColor,
         uFog: envUniforms.uFog,
+        uShearDir: envUniforms.uShearDir ?? DEFAULT_SHEAR,
+        uLight: envUniforms.uLight,
         uNight: envUniforms.uNight,
         uEmit: envUniforms.uEmit,
       },
@@ -365,7 +485,6 @@ export class CombatSystem {
       fragmentShader: PARTICLE_FRAG,
       transparent: true,
       depthWrite: false,
-      blending: THREE.AdditiveBlending,
     });
     this.particleMesh = new THREE.InstancedMesh(geo, this.particleMat, MAX_PARTICLES);
     this.particleMesh.count = 0;
@@ -373,16 +492,24 @@ export class CombatSystem {
     this.particleMesh.renderOrder = 4;
     this.group.add(this.particleMesh);
 
-    // Pre-allocated 3D Line tether for Type IV Pili Grapple & Flagellar Harpoon
+    // Pre-allocated smooth translucent 3D Line tether for Type IV Pili Grapple & Flagellar Harpoon
     this._tetherPositions = new Float32Array(GRAPPLE_VERTS * 3);
+    const tetherU = new Float32Array(GRAPPLE_VERTS);
+    for (let i = 0; i < GRAPPLE_VERTS; i++) tetherU[i] = i / (GRAPPLE_VERTS - 1);
     const tGeo = new THREE.BufferGeometry();
     tGeo.setAttribute('position', new THREE.BufferAttribute(this._tetherPositions, 3));
-    this.tetherMat = new THREE.LineBasicMaterial({
-      color: 0x7ef5e2,
+    tGeo.setAttribute('aU', new THREE.BufferAttribute(tetherU, 1));
+    this.tetherMat = new THREE.ShaderMaterial({
+      uniforms: {
+        uTime: clock.uTime,
+        uFog: envUniforms.uFog,
+        uLight: envUniforms.uLight,
+        uNight: envUniforms.uNight,
+      },
+      vertexShader: TETHER_VERT,
+      fragmentShader: TETHER_FRAG,
       transparent: true,
-      opacity: 0.85,
       depthWrite: false,
-      blending: THREE.AdditiveBlending,
     });
     this.tetherLine = new THREE.Line(tGeo, this.tetherMat);
     this.tetherLine.visible = false;
@@ -669,7 +796,7 @@ export class CombatSystem {
         p.active = true;
         p.kind = 'decoy';
         p.pos.copy(heroPos).addScaledVector(_fwd, -0.4);
-        p.vel.set(Math.cos(ang) * 2.2, (k - 1) * 0.7, Math.sin(ang) * 2.2);
+        p.vel.set(Math.cos(ang) * 1.45, (k - 1) * 0.45, Math.sin(ang) * 1.45);
         p.color.copy(_c);
         p.size = 0.28;
         p.baseSize = 0.28;
@@ -1412,7 +1539,7 @@ export class CombatSystem {
       const arr = this._tetherPositions;
       for (let i = 0; i < GRAPPLE_VERTS; i++) {
         const u = i / (GRAPPLE_VERTS - 1);
-        const wave = Math.sin(u * Math.PI) * Math.sin(u * 12.0 - this.time * 18.0) * 0.045;
+        const wave = Math.sin(u * Math.PI) * Math.sin(u * 10.0 - this.time * 13.0) * 0.032;
         arr[i * 3] = _v0.x + _v2.x * u + _side.x * wave;
         arr[i * 3 + 1] = _v0.y + _v2.y * u + _side.y * wave;
         arr[i * 3 + 2] = _v0.z + _v2.z * u + _side.z * wave;
@@ -1447,10 +1574,10 @@ export class CombatSystem {
       if (p.kind === 'spark') {
         p.vel.multiplyScalar(Math.exp(-dt * 4.2)); // viscous drag
         p.pos.addScaledVector(p.vel, dt);
-        p.size = p.baseSize * (1 - life * 0.75);
+        p.size = p.baseSize * (1 - life * 0.72);
       } else if (p.kind === 'cloud') {
         p.pos.addScaledVector(p.vel, dt);
-        p.size = p.baseSize * (0.55 + 0.75 * Math.sin(Math.min(1, life * 1.4) * Math.PI * 0.5));
+        p.size = p.baseSize * (0.58 + 0.72 * Math.sin(Math.min(1, life * 1.4) * Math.PI * 0.5));
         p.tickWait -= dt;
         if (p.tickWait <= 0 && eco) {
           p.tickWait = 0.25;
@@ -1493,15 +1620,15 @@ export class CombatSystem {
         }
         if (!p.active) continue;
       } else if (p.kind === 'decoy') {
-        p.vel.multiplyScalar(Math.exp(-dt * 2.4));
+        p.vel.multiplyScalar(Math.exp(-dt * 2.6));
         p.pos.addScaledVector(p.vel, dt);
-        p.pos.y += Math.sin(this.time * 3.0 + i) * 0.15 * dt;
-        p.size = p.baseSize * (0.9 + 0.12 * Math.sin(this.time * 6.0 + i));
+        p.pos.y += Math.sin(this.time * 2.2 + i) * 0.12 * dt;
+        p.size = p.baseSize * (0.94 + 0.08 * Math.sin(this.time * 4.2 + i));
       } else if (p.kind === 'edna') {
-        // Golden-pink collectible eDNA motes drift toward hero within 4 µm (8 µm with Nutrient Noses)
+        // Glowing amber-rose chromatin strands drift toward hero within 4 µm (8 µm with Nutrient Noses)
         p.vel.multiplyScalar(Math.exp(-dt * 2.8));
         p.pos.addScaledVector(p.vel, dt);
-        p.pos.y += Math.sin(this.time * 2.2 + i) * 0.18 * dt;
+        p.pos.y += Math.sin(this.time * 1.8 + i) * 0.14 * dt;
         if (!this.state.dead && this.hero) {
           _v1.subVectors(heroPos, p.pos);
           const d = _v1.length();
@@ -1521,13 +1648,29 @@ export class CombatSystem {
             continue;
           }
         }
-        p.size = p.baseSize * (0.85 + 0.25 * Math.sin(this.time * 5.0 + i));
+        p.size = p.baseSize * (0.9 + 0.14 * Math.sin(this.time * 3.6 + i));
       }
 
       if (mesh) {
-        const alpha = (1 - Math.pow(life, 2.2)) * (p.isCloud ? 0.55 : 0.95);
-        _s.set(p.size, p.size, p.size);
-        _m.makeScale(p.size, p.size, p.size).setPosition(p.pos);
+        const fxKind = p.kind === 'cloud' ? 1 : p.kind === 'decoy' ? 2 : p.kind === 'edna' ? 3 : 0;
+        const alpha = (1 - Math.pow(life, 2.2)) * (fxKind === 1 ? 0.78 : fxKind === 2 ? 0.92 : 0.95);
+        if (fxKind === 3) {
+          // Elongated gently tumbling chromatin eDNA filament
+          _q.setFromAxisAngle(_up, this.time * 0.75 + i * 1.9);
+          _q2.setFromAxisAngle(_zAxis, 0.6 + Math.sin(this.time * 0.6 + i) * 0.4);
+          _q.multiply(_q2);
+          _s.set(p.size * 0.52, p.size * 0.52, p.size * 2.25);
+          _m.compose(p.pos, _q, _s);
+        } else if (p.kind === 'dart' || p.kind === 'harpoon') {
+          // Sleek oriented protein dart / flagellar harpoon needle
+          _dir.copy(p.vel);
+          if (_dir.lengthSq() > 1e-5) _q.setFromUnitVectors(_zAxis, _dir.normalize());
+          else _q.identity();
+          _s.set(p.size * 0.48, p.size * 0.48, p.size * 2.8);
+          _m.compose(p.pos, _q, _s);
+        } else {
+          _m.makeScale(p.size, p.size, p.size).setPosition(p.pos);
+        }
         mesh.setMatrixAt(drawn, _m);
         const o3 = drawn * 3;
         const o4 = drawn * 4;
@@ -1537,7 +1680,7 @@ export class CombatSystem {
         metaArr[o4] = alpha;
         metaArr[o4 + 1] = p.isCloud;
         metaArr[o4 + 2] = i;
-        metaArr[o4 + 3] = 0;
+        metaArr[o4 + 3] = fxKind;
         drawn++;
       }
     }

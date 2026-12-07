@@ -26,93 +26,93 @@ function getParam(params, key) {
 // DayNightSystem delegates directly to it with zero allocations.
 const FALLBACK_KEYFRAMES = [
   {
-    hour: 0.0, // Midnight: serene moonlit deep teal
+    hour: 0.0, // Midnight: serene moonlit dark-field abyss
     palette: {
-      meniscus: 0x1b3347,
-      sky: 0x162b3e,
-      horizon: 0x122436,
-      haze: 0x1e2b45,
-      deep: 0x0b1929,
-      abyss: 0x08111e,
-      sun: 0xaec8f0,
-      film: 0x3b5875,
-      sunDir: [-0.25, 0.78, 0.56],
-      lens: { lift: [0.16, 0.22, 0.36], liftAmount: 0.06, warmth: -0.02 },
+      meniscus: 0x0e2433,
+      sky: 0x091926,
+      horizon: 0x06131f,
+      haze: 0x0c1a2e,
+      deep: 0x030a12,
+      abyss: 0x02060c,
+      sun: 0x8cc2e8,
+      film: 0x224b64,
+      sunDir: [-0.25, 0.72, -0.35],
+      lens: { lift: [0.03, 0.08, 0.13], liftAmount: 0.015, warmth: -0.02 },
     },
   },
   {
-    hour: 6.0, // Dawn: lilac-blue first light
+    hour: 6.0, // Dawn: slate-indigo first light warming eastward
     palette: {
-      meniscus: 0xd3d9ec,
-      sky: 0xd6deee,
-      horizon: 0xcad3e6,
-      haze: 0xe0d6ef,
-      deep: 0x9fb8d2,
-      abyss: 0xaca6d6,
-      sun: 0xffd9bd,
-      film: 0xe9ecf6,
-      sunDir: [0.84, 0.24, 0.48],
-      lens: { lift: [0.50, 0.47, 0.66], liftAmount: 0.08, warmth: 0.005 },
+      meniscus: 0x8ca9b8,
+      sky: 0x5c7c92,
+      horizon: 0x3b586e,
+      haze: 0x585d7a,
+      deep: 0x1b3042,
+      abyss: 0x101c2d,
+      sun: 0xffcfa3,
+      film: 0xb8cddb,
+      sunDir: [0.35, 0.12, 0.45],
+      lens: { lift: [0.08, 0.11, 0.17], liftAmount: 0.022, warmth: 0.012 },
     },
   },
   {
-    hour: 9.5, // Morning: Codon's signature pearly aqua
+    hour: 9.5, // Morning: luminous wet-mount glacial teal
     palette: {
-      meniscus: 0xd8ebe7,
-      sky: 0xdbefec,
-      horizon: 0xcfe6e3,
-      haze: 0xe2def2,
-      deep: 0xa2d0d4,
-      abyss: 0xb0b0dc,
-      sun: 0xfff5e6,
-      film: 0xf5f9f5,
-      sunDir: [0.46, 0.78, 0.42],
-      lens: { lift: [0.50, 0.46, 0.62], liftAmount: 0.07, warmth: 0.015 },
+      meniscus: 0xaed4cb,
+      sky: 0x679d9c,
+      horizon: 0x3d6e73,
+      haze: 0x4b777d,
+      deep: 0x1a3e46,
+      abyss: 0x0c2129,
+      sun: 0xfff0d4,
+      film: 0xd2ece4,
+      sunDir: [0.35, 1.0, 0.45],
+      lens: { lift: [0.05, 0.13, 0.16], liftAmount: 0.018, warmth: 0.022 },
     },
   },
   {
-    hour: 12.8, // Solar Noon: luminous high-key crystal aqua
+    hour: 13.0, // Solar Noon: deep sunlit emerald-teal clarity
     palette: {
-      meniscus: 0xe4f5f2,
-      sky: 0xe6f7f4,
-      horizon: 0xd8efec,
-      haze: 0xe4eaf6,
-      deep: 0x9ed4dc,
-      abyss: 0x9cb8dc,
-      sun: 0xfffaf0,
-      film: 0xfafdf9,
-      sunDir: [0.06, 0.96, 0.28],
-      lens: { lift: [0.48, 0.50, 0.62], liftAmount: 0.055, warmth: 0.02 },
+      meniscus: 0xc2e3db,
+      sky: 0x72aba9,
+      horizon: 0x437a80,
+      haze: 0x51838a,
+      deep: 0x1e4a54,
+      abyss: 0x0f2a34,
+      sun: 0xfff8e8,
+      film: 0xe2f5ef,
+      sunDir: [0.12, 0.99, 0.14],
+      lens: { lift: [0.05, 0.14, 0.18], liftAmount: 0.014, warmth: 0.018 },
     },
   },
   {
-    hour: 17.5, // Golden Hour: honeyed warm sea-glass
+    hour: 17.5, // Golden Hour: honeyed amber-slate sea-glass
     palette: {
-      meniscus: 0xe8ded0,
-      sky: 0xe6dfd3,
-      horizon: 0xd9d4cc,
-      haze: 0xe8d5d8,
-      deep: 0x9ab8bf,
-      abyss: 0x9d9bc2,
-      sun: 0xffd09a,
-      film: 0xf7eee1,
-      sunDir: [-0.74, 0.44, 0.50],
-      lens: { lift: [0.54, 0.44, 0.54], liftAmount: 0.075, warmth: 0.032 },
+      meniscus: 0xd4bea0,
+      sky: 0x7c8c85,
+      horizon: 0x4b6366,
+      haze: 0x6b676e,
+      deep: 0x20383e,
+      abyss: 0x112029,
+      sun: 0xffbe7a,
+      film: 0xe8d9c2,
+      sunDir: [-0.62, 0.34, 0.42],
+      lens: { lift: [0.10, 0.11, 0.13], liftAmount: 0.02, warmth: 0.042 },
     },
   },
   {
-    hour: 19.2, // Dusk: amber-plum twilight sinking toward night
+    hour: 19.8, // Dusk: deep twilight sinking into dark-field
     palette: {
-      meniscus: 0x6c6b8c,
-      sky: 0x5c6082,
-      horizon: 0x4b5272,
-      haze: 0x735b7c,
-      deep: 0x2f3b57,
-      abyss: 0x242847,
-      sun: 0xf29f74,
-      film: 0x8d88a8,
-      sunDir: [-0.86, 0.20, 0.46],
-      lens: { lift: [0.34, 0.30, 0.48], liftAmount: 0.07, warmth: 0.015 },
+      meniscus: 0x2c425e,
+      sky: 0x1e324a,
+      horizon: 0x152538,
+      haze: 0x272a4a,
+      deep: 0x0b1624,
+      abyss: 0x070d1a,
+      sun: 0xf0936a,
+      film: 0x47617f,
+      sunDir: [-0.72, 0.1, 0.28],
+      lens: { lift: [0.05, 0.08, 0.14], liftAmount: 0.018, warmth: 0.01 },
     },
   },
 ];
@@ -166,16 +166,16 @@ export class DayNightSystem {
     // Reusable scratch objects (zero per-frame allocations)
     this._date = new Date();
     this._drop = {
-      meniscus: 0xd8ebe7,
-      sky: 0xdbefec,
-      horizon: 0xcfe6e3,
-      haze: 0xe2def2,
-      deep: 0xa2d0d4,
-      abyss: 0xb0b0dc,
-      sun: 0xfff5e6,
-      film: 0xf5f9f5,
-      sunDir: new THREE.Vector3(0.35, 0.85, 0.40).normalize(),
-      lens: { lift: [0.5, 0.46, 0.62], liftAmount: 0.07, warmth: 0.015 },
+      meniscus: 0xaed4cb,
+      sky: 0x679d9c,
+      horizon: 0x3d6e73,
+      haze: 0x4b777d,
+      deep: 0x1a3e46,
+      abyss: 0x0c2129,
+      sun: 0xfff0d4,
+      film: 0xd2ece4,
+      sunDir: new THREE.Vector3(0.35, 1.0, 0.45).normalize(),
+      lens: { lift: [0.05, 0.13, 0.16], liftAmount: 0.018, warmth: 0.022 },
     };
     this._applyTargets = { water: this.water, cellPass: this.cellPass, lens: this.lens };
     this._sunOrbital = new THREE.Vector3();
@@ -392,6 +392,10 @@ export class DayNightSystem {
     envUniforms.uNight.value = night;
     envUniforms.uEmit.value = emit;
     envUniforms.uUv.value = uv;
+    // Subtle Nomarski DIC prism shear axis coupled gently to sun azimuth (zero alloc).
+    envUniforms.uShearDir.value
+      .set(0.62 + this._sunOrbital.x * 0.22, 0.56 + this._sunOrbital.y * 0.12, 0.46 + this._sunOrbital.z * 0.18)
+      .normalize();
 
     // Modulate water light shafts & caustic intensity cleanly with day/night
     if (this.water) {

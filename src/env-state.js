@@ -5,16 +5,18 @@ import * as THREE from 'three';
 // Updated in place by DayNightSystem & lens.applyDrop so there are zero per-frame allocations.
 export const envUniforms = {
   uSunDir: { value: new THREE.Vector3(0.32, 0.88, 0.36).normalize() },
-  uSunColor: { value: new THREE.Color(0xfff3dc) },
-  uSky: { value: new THREE.Color(0xe4f4f1) },
-  uMid: { value: new THREE.Color(0xbfe3e3) },
-  uDeep: { value: new THREE.Color(0x7fb7c4) },
-  uFog: { value: new THREE.Color(0xd8eeec) },
+  uSunColor: { value: new THREE.Color(0xfff0d4) },
+  uSky: { value: new THREE.Color(0x679d9c) },
+  uMid: { value: new THREE.Color(0x3d6e73) },
+  uDeep: { value: new THREE.Color(0x1a3e46) },
+  uFog: { value: new THREE.Color(0x3d6e73) },
   uLight: { value: 1.0 },   // 0.08 (midnight) .. 1.0 (midday sun)
   uNight: { value: 0.0 },   // 0.0 (day) .. 1.0 (full night)
   uEmit: { value: 0.18 },   // bioluminescence / organelle glow boost (higher at night)
   uUv: { value: 0.25 },     // solar UV intensity (0 at night .. 1.0 midday)
   uQuality: { value: 1.0 }, // 0.0 (potato/low) .. 1.0 (full)
+  uShearDir: { value: new THREE.Vector3(0.68, 0.56, 0.47).normalize() }, // Nomarski DIC optical shear axis
+  uAmbientDepth: { value: 0.35 }, // wet-mount optical depth contrast weight
 };
 
 // Shared mutable simulation snapshot updated once per frame by DayNightSystem.

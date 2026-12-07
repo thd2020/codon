@@ -1,56 +1,55 @@
-// Colours. Light theme: a sunlit drop, pale and airy, the cell a clear jelly with saturated living
-// colour inside it. Biology has its own hues; interface uses Holarky's (paper, plum, mint).
-// No outlines anywhere: forms are told apart by colour, translucency and light.
+// Colours. Luminous wet-mount oblique microscopy: deep jewel-toned optical water by day and
+// dark-field bioluminescence by night, with naturalistic translucent biochemical pigments inside
+// the cell. No cartoon outlines: forms separate by refractive edge relief, SSS, depth and light.
 
-// The cell's structures. Each major structure has its own clear hue so it reads at a glance
-// against a pale background.
+// The cell's structures. Naturalistic wet-mount biochemical pigments that stay distinct and
+// luminous against deep glacial-teal water.
 export const ORGANELLE = {
-  jelly: 0xe9fbf6, // outer envelope: almost clear sea-glass
-  jellyDepth: 0x8fd8c8, // colour light takes on as it passes through the jelly
-  jellyGlow: 0xffb89a, // warm light held inside the cell
-  innerMembrane: 0x5cc9b5,
-  cytosol: 0x6f9be8, // the few free proteins left as faint motes
-  dna: 0xf0a51e,
-  plasmid: 0xf2668b,
-  ribosome: 0x9a6cf5,
-  mrna: 0xb48cff,
-  glycogen: 0xf5d77a,
-  polyphosphate: 0x6a3fd0,
-  receptor: 0x22b8d6,
-  complexI: 0xf0644f, // NADH dehydrogenase I
-  sdh: 0xf59a2c, // succinate dehydrogenase (complex II)
-  bo3: 0xd9325f, // cytochrome bo3 oxidase
-  // ATP synthase and the glucose transporters are kept off ATP's gold (gold means ATP, the bead)
-  // and off every bead colour of the energy route: an orchid violet round a teal rotor, and a
-  // leaf green.
-  atpSynthase: 0xb44fc8,
-  atpRotor: 0x1fb595,
-  pts: 0x6fc84a, // glucose transporter (PTS)
-  motor: 0x1fb595,
-  flagellum: 0xa9d6c4,
-  vesicle: 0xf59ac4,
+  jelly: 0xd4ece6, // outer envelope: clear sea-glass bilayer
+  jellyDepth: 0x4f9991, // optical colour light takes passing through the lipid-gel envelope
+  jellyGlow: 0xf0a67a, // warm subsurface light transmitted through the cell
+  innerMembrane: 0x4ba89b,
+  cytosol: 0x6494c9, // subtle free cytosolic proteins
+  dna: 0xd99b38, // warm chromatin ochre
+  plasmid: 0xd96882, // muted rose-coral supercoiled DNA ring
+  ribosome: 0x8768c9, // soft amethyst ribonucleoprotein
+  mrna: 0xa488db, // delicate translucent mRNA strand
+  glycogen: 0xe6c873, // warm translucent honey-starch rosette
+  polyphosphate: 0x7a62bd, // opalescent violet-pearl granule
+  receptor: 0x32a8c2, // sensory teal-cyan chemoreceptor lattice
+  complexI: 0xd96452, // NADH dehydrogenase I
+  sdh: 0xde8e36, // succinate dehydrogenase (complex II)
+  bo3: 0xc43f63, // cytochrome bo3 oxidase
+  // ATP synthase and glucose transporters keep >=45 deg off ATP's gold and >=25 deg off every
+  // saturated metabolite bead hue (verified by test/metabolism.test.mjs): orchid violet (~287 deg)
+  // round a jade-teal rotor, and natural leaf-emerald (~105 deg).
+  atpSynthase: 0xa454ba,
+  atpRotor: 0x2ba88c,
+  pts: 0x63b548, // glucose transporter (PTS)
+  motor: 0x2ba88c,
+  flagellum: 0xc2dfd8, // translucent pearlescent protein opal
+  vesicle: 0xde8eb2,
 };
 
-// Metabolites and ions: the beads that travel the energy route. Saturated mid-tones read on a
-// pale background; their cores are drawn brighter than their edges.
+// Metabolites and ions: subtle refractive biochemical beads that travel the energy route.
 export const METABOLITE = {
-  glucose: 0xf2c230,
-  g6p: 0xf0a92a,
-  triose: 0xf08c2a,
-  pyruvate: 0xee6f24,
-  acetylCoA: 0xe2452f,
-  tca: 0xd8327a,
-  nadh: 0x2f7cf0,
-  qh2: 0x7a52f0,
-  proton: 0x14b8d8,
-  atp: 0xf5b800,
-  oxygen: 0x5aa8f0,
-  co2: 0x8a9aab,
-  water: 0x9fd8ff,
-  aminoAcid: 0x2fbf5a,
-  ferment: 0x9aa63a,
-  protein: 0xec7fb0, // food: protein clump
-  glycogenFood: 0xf5d77a, // food: glycogen fragment
+  glucose: 0xe8bc38,
+  g6p: 0xe3a234,
+  triose: 0xde8632,
+  pyruvate: 0xd96b2e,
+  acetylCoA: 0xd14b38,
+  tca: 0xc93c78,
+  nadh: 0x3b7de0,
+  qh2: 0x7b5cde,
+  proton: 0x24b4cf,
+  atp: 0xe8b228,
+  oxygen: 0x64a8e6,
+  co2: 0x8496a6,
+  water: 0x94cee8,
+  aminoAcid: 0x36b55d,
+  ferment: 0x96a13e,
+  protein: 0xd97d8e, // food: translucent peptide floc
+  glycogenFood: 0xe6c873, // food: honey-ivory glycogen rosette
 };
 
 export const BRAND = {
@@ -58,19 +57,20 @@ export const BRAND = {
   mint: 0x2a9d84,
   paper: 0xf2efe9,
   mintOnPlum: 0x86dcc6,
-  ink: 0x2b2340, // body text on light backgrounds
+  ink: 0x2b2340,
 };
 
-// The drop: pearly light from the surface above, a soft aqua body, a gentle teal deep below.
+// The drop: sunlit sea-foam meniscus overhead, rich glacial-teal wet-mount body, deep shadowed
+// leaf-floor teal below.
 export const WATER = {
-  surface: 0xfffaf0, // the bright meniscus overhead
-  light: 0xe4f4f1,
-  mid: 0xbfe3e3,
-  deep: 0x7fb7c4,
-  haze: 0xe9e2f4, // faint lilac haze in the distance
-  sun: 0xfff3dc,
-  fog: 0xd8eeec,
-  dust: 0x6f8f98, // fine particles read slightly darker than the water
-  glint: 0xffffff, // sparkles catch the light
-  shaft: 0xffffff,
+  surface: 0xaed4cb, // luminous meniscus overhead
+  light: 0x679d9c,
+  mid: 0x3d6e73,
+  deep: 0x1a3e46,
+  haze: 0x4b777d,
+  sun: 0xfff0d4,
+  fog: 0x3d6e73,
+  dust: 0xb4d8d4, // suspended pale organic colloids
+  glint: 0xfff8eb, // refractive micro-sparkles
+  shaft: 0xffecc8, // warm sunlit Tyndall beams
 };
