@@ -43,8 +43,9 @@ function shouldPlayIntro(searchParams) {
 
 // ----------------------------------------------------------------------------- Renderer & Software GPU Detection
 const renderer = new THREE.WebGLRenderer({ powerPreference: 'high-performance', antialias: false });
-// Avoid blocking gl.getProgramInfoLog/getShaderInfoLog pipeline flushes on first draw in prod builds.
-renderer.debug.checkShaderErrors = Boolean(import.meta.env?.DEV) || params.has('shaderdebug');
+// Keep KHR_parallel_shader_compile non-blocking unless ?shaderdebug is explicitly requested;
+// synchronous getProgramInfoLog flushes serialize D3D11/FXC shader compilation onto 1 thread.
+renderer.debug.checkShaderErrors = params.has('shaderdebug');
 const gl = renderer.getContext();
 const debugInfo = gl.getExtension('WEBGL_debug_renderer_info');
 const gpuRendererName = String(
@@ -60,6 +61,36 @@ renderer.setPixelRatio(appliedDpr);
 renderer.setSize(innerWidth, innerHeight);
 renderer.info.autoReset = false;
 app.appendChild(renderer.domElement);
+
+let tabWasHidden = false;
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) tabWasHidden = true;
+});
+
+let contextLostBanner = null;
+renderer.domElement.addEventListener('webglcontextlost', (e) => {
+  e.preventDefault();
+  renderer.setAnimationLoop(null);
+  if (!contextLostBanner) {
+    contextLostBanner = document.createElement('div');
+    contextLostBanner.style.cssText =
+      'position:fixed;inset:0;z-index:999;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;background:rgba(8,20,28,0.92);color:#eaf6f5;font:500 15px/1.5 var(--font);text-align:center;padding:24px;';
+    contextLostBanner.innerHTML =
+      '<div>Graphics connection was interrupted. Waiting for the display driver to recover…</div>' +
+      '<button type="button" style="padding:8px 18px;border-radius:999px;border:1px solid rgba(76,224,192,0.5);background:rgba(16,34,46,0.95);color:#eaf6f5;font:600 13px/1 var(--font);cursor:pointer;">Reload page</button>';
+    contextLostBanner.querySelector('button').addEventListener('click', () => location.reload());
+    document.body.appendChild(contextLostBanner);
+  }
+});
+renderer.domElement.addEventListener('webglcontextrestored', () => {
+  if (contextLostBanner) {
+    contextLostBanner.remove();
+    contextLostBanner = null;
+  }
+  resize();
+  timer.reset();
+  renderer.setAnimationLoop(frame);
+});
 
 const labels = new CSS2DRenderer();
 labels.setSize(innerWidth, innerHeight);
@@ -278,18 +309,25 @@ function cycleQualityTier() {
 }
 
 function govern(raw) {
-  if (!(raw > 0) || raw > 0.5) return; // hidden tab pause is not a slow frame
-  governor.ema += (raw - governor.ema) * 0.16;
+  if (!(raw > 0) || document.hidden) return;
+  if (tabWasHidden) {
+    tabWasHidden = false;
+    return; // skip the single large delta right after returning from a background tab
+  }
+  const sample = Math.min(raw, 0.25); // cap spikes so genuine slow frames still drive down-scaling
+  governor.ema += (sample - governor.ema) * 0.16;
   perf.frameMs = governor.ema * 1000;
   perf.fps = 1 / Math.max(governor.ema, 1e-4);
 
-  if (governor.manualTier !== null || maxFrames < Infinity || intro?.active || modalOpen) return;
-  governor.cooldown = Math.max(0, governor.cooldown - raw);
+  const inIntro = Boolean(intro?.active);
+  if (governor.manualTier !== null || maxFrames < Infinity || modalOpen) return;
+  if (inIntro && !intro.drawing) return; // don't govern during preroll or opaque dawn veil
+  governor.cooldown = Math.max(0, governor.cooldown - sample);
   governor.wait = governor.cooldown;
   if (governor.cooldown > 0) return;
 
   // After steady gameplay settles post-intro, lift the 1.25x intro DPR cap if frame pacing is fast.
-  if (introDprCapped) {
+  if (!inIntro && introDprCapped) {
     introDprCapped = false;
     if (governor.ema < 1 / 52) {
       governor.cooldown = governor.wait = 2.0;
@@ -299,8 +337,9 @@ function govern(raw) {
   }
 
   let next = governor.level;
-  if (governor.ema > 1 / 42 && next < GOVERN_LEVELS.length - 1) next++;
-  else if (governor.ema < 1 / 56 && next > 0) next--;
+  const dropThresh = inIntro ? 1 / 34 : 1 / 42;
+  if (governor.ema > dropThresh && next < GOVERN_LEVELS.length - 1) next++;
+  else if (!inIntro && governor.ema < 1 / 56 && next > 0) next--;
   if (next === governor.level) return;
   governor.cooldown = governor.wait = next > governor.level ? 1.0 : 3.5;
   applyLevel(next);
@@ -862,5 +901,8 @@ if (playIntro) {
       renderer.setAnimationLoop(frame);
     });
 } else {
+  // Kick off CellPass's compact shaders in parallel before Frame 1 so HeroInterior & HeroEnvelope
+  // compile concurrently on background threads (KHR_parallel_shader_compile) instead of serially.
+  for (const step of cellPass.warmUpSteps(renderer)) step();
   renderer.setAnimationLoop(frame);
 }

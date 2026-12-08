@@ -4,6 +4,14 @@ A biology game about one bacterium and its genes, built with three.js.
 
 You play as a soft, wall-less bacterium (an *E. coli* L-form, 1 × 2 µm) living inside a dew drop on a lady's mantle leaf. Every ray-marched cell is lit by the same live sun and sky as the water, its nucleoid strands and metabolic beads run in real time inside the body, and you evolve your genome as you swim, scan, shelter, fight, engulf, and divide through a real-time 24-hour cycle.
 
+## 2026-12-08 — Fast Windows Direct3D11 Startup & Multi-Pass CellPass
+
+Opening Codon on Windows Direct3D11 GPUs (such as entry-level GeForce and integrated Intel graphics) no longer stalls on the purple dawn screen or loses the WebGL context:
+
+- **Three-pass `CellPass` raymarcher.** Replaced the monolithic 8-cell uber-shader with three compact single-cell shaders (Hero Interior, Hero Envelope, and Neighbour) composited front-to-back in native WebGL hardware blending with tight per-cell scissor rects, dynamic WebGL2 loop bounds, unified organelle shading, and `textureLod` 3D sampling. Cold D3D11/FXC shader compilation drops from over 100 seconds (which triggered browser GPU watchdog resets) to ~3.6 seconds in parallel, and multi-cell scenes hold 60 FPS on a GeForce GT 730.
+- **Lean dawn-garden dew optics.** Guarded the First Morning yard and seated figure behind a `MORNING` define, replaced three redundant full-environment dispersion calls with sky dispersion, simplified schlieren noise, and switched the 32-bead leaf shadow loop to dynamic bounds — cutting cold dew-bead shader compilation from ~18.8 seconds to under 0.2 seconds.
+- **Non-blocking parallel warmup, intro pacing & context-loss recovery.** `checkShaderErrors` now runs only under `?shaderdebug` so `KHR_parallel_shader_compile` compiles shaders across CPU threads even in dev builds, intro program finalization no longer force-blocks the purple veil, the Quality Governor steps down smoothly on genuinely slow visible frames (including during the opening), and a recovery notice handles `webglcontextlost` / `webglcontextrestored`.
+
 ## 2026-12-07 — Wet-Mount Microscopy Realism, Optical Focal Probe, Visual-First UI & Smooth Zoom-In
 
 The look, pace, interface, and opening transition have all been rebuilt around real wet-mount microscopy:
@@ -89,9 +97,9 @@ Every biological shortcut is tagged with an Honesty Badge inside the Evolution T
 
 ## Performance
 
-The hero cell is ray-marched inside a tight screen-space scissor box (`CellPass`) at adaptive resolution, while all 9 dew-drop structure types (9 draw calls) and all 10 wild microbial varieties plus Kin Sisters (10 draw calls) use GPU instancing. Post-processing runs with zero MSAA resolves (`samples: 0`), a 2-mip `FastBloomPass`, and a fused tone-mapping and lens-grade shader, with zero CSS `backdrop-filter` blurs anywhere in the UI. During the opening, shaders warm up in a time-sliced visibility-safe queue, the loupe renders into a fixed non-MSAA `portalTarget` with dynamic sub-viewports, microscopic crossing props are pre-staged before meniscus entry, and intro DPR and multi-cell `CellPass` resolution scale down cleanly until gameplay handoff.
+The hero cell is ray-marched inside a tight screen-space scissor box (`CellPass`) at adaptive resolution using separate Hero Interior, Hero Envelope, and Neighbour passes composited front-to-back in hardware blending, while all 9 dew-drop structure types (9 draw calls) and all 10 wild microbial varieties plus Kin Sisters (10 draw calls) use GPU instancing. Post-processing runs with zero MSAA resolves (`samples: 0`), a 2-mip `FastBloomPass`, and a fused tone-mapping and lens-grade shader, with zero CSS `backdrop-filter` blurs anywhere in the UI. During the opening (and direct boot), shaders kick off via non-blocking `KHR_parallel_shader_compile` without synchronous log flushes, the loupe renders into a fixed non-MSAA `portalTarget` with dynamic sub-viewports, microscopic crossing props are pre-staged before meniscus entry, and intro DPR and multi-cell `CellPass` resolution scale down cleanly until gameplay handoff.
 
-A 5-level Quality Governor (`High`, `Balanced`, `Eco`, `Eco-Low`, `Potato`) watches an exponential moving average of frame time and scales DPR, raymarch resolution, shader step budget, and bloom automatically. Software WebGL renderers (such as SwiftShader or llvmpipe) are detected at boot and start directly in Eco-Low so the page stays responsive without manual tuning; you can also cycle tiers live from the top-right quality chip or pin one with `?tier=`.
+A 5-level Quality Governor (`High`, `Balanced`, `Eco`, `Eco-Low`, `Potato`) watches an exponential moving average of visible frame time (including downward-only pacing during active opening scenes) and scales DPR, raymarch resolution, shader step budget, and bloom automatically. Software WebGL renderers (such as SwiftShader or llvmpipe) are detected at boot and start directly in Eco-Low so the page stays responsive without manual tuning; you can also cycle tiers live from the top-right quality chip or pin one with `?tier=`.
 
 ## The interface
 
@@ -110,7 +118,7 @@ Across Day, Dusk, and Night, the surrounding chrome stays in smoked dark optical
 | `src/main.js` | Renderer, software-GPU detection, Quality Governor, lazy intro boot, input dispatch, main frame loop |
 | `src/env-state.js` | Shared Day/Night uniforms (`envUniforms`, including Nomarski DIC shear axis) and live simulation state (`envState`) |
 | `src/daynight.js` | 1:1 local-clock Day/Night cycle, theme switching, UV/shade and local O₂ sampling |
-| `src/cellpass.js` | Scissor-clipped ray-marched volume renderer with 3-tier Helfrich membrane micro-tremble and streaming cytosolic gel |
+| `src/cellpass.js` | Scissor-clipped 3-shader ray-marched volume renderer (Hero Interior, Hero Envelope, Neighbour) with hardware front-to-back compositing, Helfrich micro-tremble, and cytosolic gel |
 | `src/bacterium.js` | Hero and neighbour cell geometry, forms, organelles, weapons, coats, translucent flagella, endosymbionts |
 | `src/materials.js` | Flow warp, dents, and wet-mount SSS/DIC/tremble biological surface shaders |
 | `src/water.js` | The drop: sky dome, chromatic caustics, Brownian colloids, diffraction-ring bokeh, volumetric Gaussian light shafts |
@@ -153,6 +161,7 @@ Add to the URL:
 | `?keys=KeyW,KeyA` | Hold keys from the start |
 | `?frames=N` | Render `N` fixed steps and stop (screenshots on slow software renderers) |
 | `?intro`, `?nointro` | Play or skip the opening |
+| `?shaderdebug` | Enable synchronous Three.js shader compile/link log checks |
 | `?captions`, `?reducedmotion` | Opening captions; reduced motion |
 | `?oxygen=x` | Hold the oxygen level at `x` (`0..1`) |
 | `?feed=near&feedkind=protein` | A food particle (`protein` or `glycogen`) starts within reach; add `&keys=KeyR` to engulf it |

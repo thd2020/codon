@@ -623,6 +623,18 @@ export class Intro {
       }
     }
 
+    // 1b. Kick off CellPass's 3 compact shaders early via non-blocking renderer.compile() so
+    // KHR_parallel_shader_compile builds them on background threads during the dawn veil & Garden.
+    if (typeof this.cellPass?.warmUpSteps === 'function') {
+      const cpSteps = this.cellPass.warmUpSteps(r);
+      for (let i = 0; i < cpSteps.length; i++) {
+        const fn = cpSteps[i];
+        q.push(() => {
+          if (this.cellPass && !this.disposed) fn();
+        });
+      }
+    }
+
     // 2. Composer post-processing materials (including FastBloomPass internal materials).
     const passMats = [];
     const seenMats = new Set();
@@ -681,9 +693,8 @@ export class Intro {
       });
     }
 
-    // 6. CellPass 2x2 offscreen warm-render LAST (after non-blocking parallel shader compiles
-    // above have already started on background threads): uploads 48^3 tDna Data3DTexture cleanly.
-    if (this.cellPass?.quad) {
+    // 6. Legacy fallback if CellPass didn't provide non-blocking warmUpSteps().
+    if (this.cellPass?.quad && typeof this.cellPass.warmUpSteps !== 'function') {
       q.push(() => this._warmCellPass());
     }
     // 7. Mark compiled WebGLPrograms ready for incremental onFirstUse() finalization
@@ -1143,13 +1154,15 @@ export class Intro {
         }
         if (this._needsFinalize) {
           if (this.state === 'preroll' || !this.drawing) {
-            this._finalizePrograms(18, 4, true);
+            // Never force-block on unready programs during preroll/dawn veil; let parallel compiles
+            // finish on background threads so the veil animation never freezes.
+            this._finalizePrograms(8, 4, false);
           } else if (this.state === 'garden' && this.diveAt != null) {
-            this._finalizePrograms(4, 2, this.td > 2.0);
+            this._finalizePrograms(4, 2, false);
           } else if (this.state === 'garden' || this.state === 'morning') {
             this._finalizePrograms(3, 2, false);
           } else if (this.state === 'micro' && this.tm > 0.8) {
-            this._finalizePrograms(4, 2, this.tm > 4.0);
+            this._finalizePrograms(4, 2, false);
           }
         }
       }
