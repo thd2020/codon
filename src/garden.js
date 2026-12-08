@@ -258,7 +258,9 @@ const YARD = /* glsl */ `
     // The shading normal is blended over the parts near this ray (no facets where one part's
     // surface meets another's).
     vec3 ns = vec3(0.0);
-    for (int i = 0; i < 9; i++) {
+    // Dynamic upper bound (uSit > 0 => 9) prevents FXC from unrolling 9 capsule intersections per envColor call.
+    int nLimbs = int(clamp(uSit * 9.0 + 0.5, 0.0, 9.0));
+    for (int i = 0; i < nLimbs; i++) {
       vec4 A = uSitA[i], Bc = uSitB[i];
       if (A.w <= 0.0) continue;
       vec3 ba = Bc.xyz - A.xyz, oa = ro - A.xyz;
@@ -333,12 +335,16 @@ const CHILD = /* glsl */ `
     float d = length(oa + rd * t - ba * s);
     return 1.0 - smoothstep(r * 0.92, r * 1.05, d);
   }
+#ifdef MORNING
   ${YARD}
+#endif
   vec3 envColor(vec3 ro, vec3 d) {
     vec3 c = skyColor(d);
+#ifdef MORNING
     // The First Morning: the yard behind the plant, and the child sitting on the step.
     if (uYard > 0.0) c = mix(c, yardColor(ro, d, c), uYard);
     if (uSit > 0.0) c = sitFigure(ro, d, c);
+#endif
     if (uChild <= 0.0 || d.y < 0.05) return c;
     float m = max(ellSoft(ro, d, uHeadC, uHeadR), ellSoft(ro, d, uBodyC, uBodyR));
     m = max(m, capSoft(ro, d, uArmA, uArmB, 26.0));
@@ -436,11 +442,13 @@ const BLADE = /* glsl */ `
     // The areoles' crowns catch a little more light than their edges: shading, not outline.
     col *= 1.0 + 0.05 * dome * (smoothstep(0.0, 0.3, a.y) - 0.5);
     // Close up: the epidermal cells as soft cushions, and the feet of the silver hairs as small
-    // mounds, each faintly paler on its crown.
-    vec4 e = vorC(p / 0.045);
+    // mounds, each faintly paler on its crown. Guard Voronoi behind cellK so distant views skip 9 taps.
     float cellK = smoothstep(2.0, 6.0, 0.045 / pw);
-    col *= 1.0 + 0.045 * cellK * (0.5 - smoothstep(0.1, 0.55, e.x));
-    bump += e.zw * 0.2 * cellK * smoothstep(0.0, 0.25, e.y);
+    if (cellK > 0.001) {
+      vec4 e = vorC(p / 0.045);
+      col *= 1.0 + 0.045 * cellK * (0.5 - smoothstep(0.1, 0.55, e.x));
+      bump += e.zw * 0.2 * cellK * smoothstep(0.0, 0.25, e.y);
+    }
     vec2 hc = floor(p / 0.17);
     vec2 hp = (hc + 0.2 + 0.6 * h22(hc)) * 0.17;
     vec2 hdv = p - hp;
@@ -585,8 +593,8 @@ const leafFragment = /* glsl */ `
     // The beads: each shades the sky above the blade (a soft lilac shadow) and, being a lens,
     // gathers the glow into a bright core inside its own shadow.
     float occ = 0.0, key = 1.0;
-    for (int i = 0; i < ${NB}; i++) {
-      if (i >= uNB) break;
+    // Dynamic uniform loop bound prevents FXC from unrolling 32 copies of beadBeam().
+    for (int i = 0; i < uNB; i++) {
       vec4 b = uBeads[i];
       vec3 d = vWorld - b.xyz;
       float h = max(b.y - vWorld.y, 0.05);
@@ -773,17 +781,20 @@ const beadFragment = /* glsl */ `
   #define BR vR
 #endif
 
-  // The salt field of the tear still mixing with the dew: broad, slow, curling layers. Only its low
-  // frequencies are kept: schlieren are seen as a wavering of what lies behind, not as lines.
+#ifndef FAR_BEAD
+  // The salt field of the tear still mixing with the dew: broad, slow, curling layers. Single-octave
+  // trig-warped 3D value noise keeps finite-difference schlieren gradients 4x leaner for FXC & GPUs.
   float salt(vec3 q, float t) {
     float a = t * 0.22 + q.y * 1.6 + length(q.xz) * 1.1;
     q.xz = mat2(cos(a), -sin(a), sin(a), cos(a)) * q.xz;
-    q += 0.3 * vec3(vn3(q * 1.3 + t * 0.07), vn3(q * 1.3 + 4.0), vn3(q * 1.3 - t * 0.07));
+    q += 0.24 * sin(q.yzx * 2.1 + vec3(t * 0.14, 1.9, -t * 0.11));
     return vn3(q * vec3(2.2, 3.6, 2.2) + vec3(0.0, t * 0.05, 0.0));
   }
+#endif
 
   vec3 behind(vec3 P2, vec3 T2, float pw) {
     vec3 c = envColor(P2 - uB, T2);
+#ifndef FAR_BEAD
     if (vBead.y < 1.5 && T2.y < -0.02) {
       vec3 Q = P2 + T2 * ((vBead.x - P2.y) / T2.y);
       float lp = clamp(length(fwidth(Q.xz)), 0.0015, 2.0);
@@ -822,6 +833,7 @@ const beadFragment = /* glsl */ `
       }
       c = mix(c, skyColor(vec3(0.0, 1.0, 0.0)) * 1.05 + uSun * 0.1, hm * 0.1 * m);
     }
+#endif
     return c;
   }
 
@@ -871,6 +883,7 @@ const beadFragment = /* glsl */ `
     vec3 T1 = refract(rd, N1, 1.0 / 1.333);
     float tear = 1.0 - step(0.5, vBead.y);
     float lum = 0.0;
+#ifndef FAR_BEAD
     if (tear > 0.5 && uSchlieren > 0.0) {
       // The salt layers bend the light a little (salt water's index is higher): a smooth warp of
       // everything seen through the bead, and a soft +-2% in brightness where they are steepest.
@@ -881,6 +894,7 @@ const beadFragment = /* glsl */ `
       T1 = normalize(T1 + uSchlieren * g * 0.05);
       lum = uSchlieren * 0.04 * (smoothstep(0.2, 1.6, length(g)) - 0.5);
     }
+#endif
 #ifdef MERGE
     // Out through the far side of the same surface.
     float L = 0.03;
@@ -897,7 +911,7 @@ const beadFragment = /* glsl */ `
     vec3 N2 = normalize(P2 - vC);
 #endif
     vec3 col = vec3(0.0);
-    // Three indices for a faint dispersion; guard the 3 chromatic envColor() calls when hitting the blade.
+    // Three indices for a faint prism dispersion on sky/horizon highlights (avoids 3 extra full envColor inlines).
     vec3 T2g = refract(T1, -N2, 1.333);
     bool tir = dot(T2g, T2g) < 1e-4;
     if (tir) T2g = reflect(T1, -N2);
@@ -906,12 +920,13 @@ const beadFragment = /* glsl */ `
     if (!tir && toBlade < 0.5) {
       vec3 T2r = refract(T1, -N2, 1.331), T2b = refract(T1, -N2, 1.336);
       if (dot(T2r, T2r) > 1e-4 && dot(T2b, T2b) > 1e-4) {
-        vec3 e0 = envColor(P2 - uB, T2g);
-        vec3 dr = envColor(P2 - uB, T2r) - e0;
-        vec3 db = envColor(P2 - uB, T2b) - e0;
+        vec3 e0 = skyColor(T2g);
+        vec3 dr = skyColor(T2r) - e0;
+        vec3 db = skyColor(T2b) - e0;
         thru += vec3(dr.r, 0.0, db.b);
       }
     }
+#ifndef FAR_BEAD
     // A mote drifting in the tear bead, off to one side: a speck of pollen-dust lit from the glow,
     // translucent, brighter on its glow side.
     if (tear > 0.5 && uDust > 0.0) {
@@ -926,6 +941,7 @@ const beadFragment = /* glsl */ `
       vec3 mote = (skyLight(vec3(0.0, 1.0, 0.0)) * 0.9 + uLightGlow * 1.6) * vec3(1.0, 0.94, 0.84) * lit;
       thru = mix(thru, mote, body * 0.6 * uDust);
     }
+#endif
     thru *= (1.0 + lum) * mix(vec3(1.0), uWaterTint, clamp(L / (2.0 * BR), 0.0, 1.0));
     // Toward its edge a bead held up on hairs turns to quicksilver: rays that reach its underside
     // at a slant are turned back by the film of air the hairs hold under it, and show the sky.
@@ -2481,6 +2497,7 @@ export class Garden {
       }
     }
     this.farBeadMat = this.beadMat.clone();
+    this.farBeadMat.defines = { FAR_BEAD: 1 };
     this.farBeadMat.uniforms = { ...this.beadMat.uniforms, uSchlieren: { value: 0 }, uDust: { value: 0 }, uSkin: { value: 0 }, uMirror: { value: 0 } };
     far.add(this.beadInstances(farBeads, this.farBeadMat));
 
@@ -2506,7 +2523,7 @@ export class Garden {
     far.add(yard);
     this.yardSky = new THREE.Mesh(
       new THREE.SphereGeometry(2400, 48, 24),
-      new THREE.ShaderMaterial({ uniforms: this.u, vertexShader: meshVertex, fragmentShader: yardFragment, side: THREE.BackSide, depthWrite: false }),
+      new THREE.ShaderMaterial({ uniforms: this.u, defines: { MORNING: 1 }, vertexShader: meshVertex, fragmentShader: yardFragment, side: THREE.BackSide, depthWrite: false }),
     );
     this.yardSky.renderOrder = -10;
     this.yardSky.frustumCulled = false;
@@ -2558,6 +2575,16 @@ export class Garden {
   // the beads and the brass see. Off, the Garden is the hub exactly.
   setMorning(on) {
     this.morning = on;
+    for (const m of [this.beadMat, this.mergeMat, this.farBeadMat, this.brassMat, this.faceMat]) {
+      if (!m) continue;
+      const had = Boolean(m.defines?.MORNING);
+      if (had !== Boolean(on)) {
+        m.defines = { ...(m.defines || {}) };
+        if (on) m.defines.MORNING = 1;
+        else delete m.defines.MORNING;
+        m.needsUpdate = true;
+      }
+    }
     this.yard.visible = on;
     this.soil.visible = !on;
     // The backdrop's sphere is for the morning's views up across the leaf; the hub looks down and
@@ -2705,6 +2732,7 @@ export class Garden {
     });
     this.engraveTex = engraving();
     const brass = new THREE.ShaderMaterial({ uniforms: brassU(false, 0.2), vertexShader: meshVertex, fragmentShader: brassFragment });
+    this.brassMat = brass;
     const prof = [
       [15.0, -2.4], [15.5, -2.9], [18.0, -2.9], [18.7, -2.3], [18.9, -1.0], [18.9, 0.8], [18.4, 1.6], [18.2, 1.7], [15.7, 1.7], [15.25, 1.3], [15.0, 0.6],
     ].map(([x, y]) => new THREE.Vector2(x, y));
