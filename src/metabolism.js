@@ -748,8 +748,19 @@ export class Metabolism {
     this.base = STYLE.map(([hex]) => new THREE.Color(hex));
     this.mesh = null;
     if (!this.hero.body || !this.hero.shape) return; // headless: the ledger and the beads still run
-    // One instance per bead (3-6 px dots): detail 1 (80 tris) renders smoothly while saving ~240 tris/bead.
+    // One instance per bead (3-6 px dots): detail 1 (80 tris) with smooth radial unit normals
+    // eliminates flat-faceted icosahedron creases at 400× Inspect while keeping low vertex cost.
     const geo = new THREE.IcosahedronGeometry(1, 1);
+    {
+      const pos = geo.attributes.position;
+      const nrm = geo.attributes.normal;
+      for (let i = 0; i < pos.count; i++) {
+        const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
+        const inv = 1 / (Math.hypot(x, y, z) || 1);
+        nrm.setXYZ(i, x * inv, y * inv, z * inv);
+      }
+      nrm.needsUpdate = true;
+    }
     const shapeAttr = new THREE.InstancedBufferAttribute(new Float32Array(n * 2), 2);
     shapeAttr.setUsage(THREE.DynamicDrawUsage);
     geo.setAttribute('aShape', shapeAttr);
@@ -804,12 +815,12 @@ export class Metabolism {
     const g = this.gap;
     const ci = this.cI[pickNear(this.cI, g.x, g.y, g.z, 1)];
     const ox = this.bo3.length ? this.bo3[pickNear(this.bo3, g.x, g.y, g.z, 1)] : this.bd[0];
-    add('pts', 'Glucose transporter (PTS)', 'glucose in, phosphorylated by PEP on its way through', this.pts[0].pos, -100, 80);
-    add('pdh', 'Pyruvate dehydrogenase', 'pyruvate → acetyl-CoA + CO₂ + NADH · without O₂, pyruvate formate-lyase', this.node, 125, 95);
-    add('complexI', 'NADH dehydrogenase I', 'complex I · NADH → QH₂ · pumps 4 H⁺ out', ci.inner, 55, 95);
-    add('oxidase', 'Cytochrome bo₃ oxidase', 'QH₂ + ½ O₂ → H₂O · 4 H⁺ out · low O₂: cytochrome bd, 2 H⁺', ox.pos, -65, 105);
+    add('pts', 'Glucose transporter', 'Imports and phosphorylates glucose via PEP', this.pts[0].pos, -100, 80);
+    add('pdh', 'Pyruvate dehydrogenase', 'Bridges glycolysis to TCA (formate-lyase when anoxic)', this.node, 125, 95);
+    add('complexI', 'NADH dehydrogenase', 'Oxidizes NADH to QH₂, pumping 4 H⁺', ci.inner, 55, 95);
+    add('oxidase', 'Cytochrome oxidase', 'Reduces O₂ to H₂O, pumping 4 H⁺ (2 H⁺ at low O₂)', ox.pos, -65, 105);
     atDepth(g.x, g.y, g.z, PERI, _a);
-    add('protons', 'Proton motive force', 'H⁺ pumped into the periplasm · drives ATP synthase and the motors', _a, 95, 70, false);
+    add('protons', 'Proton gradient', 'Periplasmic H⁺ charge powering synthases and motors', _a, 95, 70, false);
   }
 
   // ----------------------------------------------------------------------------------- API
@@ -1832,8 +1843,9 @@ export class Metabolism {
     st.motorPower = motorPowerAt(pmf);
     st.mode = this.mode;
     st.modeNote =
-      this.mode === 'fermentation' ? 'Almost no oxygen: fermenting · ATP synthase runs backwards to hold Δp'
-      : this.mode === 'low-oxygen' ? 'Low oxygen: cytochrome bd takes over · fewer H⁺ per NADH'
+      this.mode === 'fermentation' ? 'Anoxic · fermenting'
+      : this.mode === 'low-oxygen' ? 'Low O₂'
+      : st.motorPower < 0.55 ? 'Low Δp'
       : null;
     const M = L.made;
     const tot = st.totals;

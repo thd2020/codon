@@ -141,32 +141,32 @@ export const AUTOPSY_HINTS = {
   bdellovibrio: {
     nodeId: 'tailocin_dart',
     nodeName: 'Tailocin PMF Dart / O-Antigen Remodel',
-    reason: 'Bdellovibrio hunts at blistering speed — Tailocin collapses its motors, and tumbling (F) during its amber shimmer breaks its lock.',
+    reason: 'Tailocin stalls its chase; timed tumble breaks lock.',
   },
   tetrahymena: {
     nodeId: 'capsule_cloak',
-    nodeName: 'Polysaccharide Capsule Cloak / ROS Burst',
-    reason: 'Tetrahymena engulfs exposed rods — a slick Capsule Cloak, Sphere form, or Oxidative Burst breaks its oral-groove grab.',
+    nodeName: 'Polysaccharide Capsule Cloak / Oxidative Burst',
+    reason: 'Capsule Cloak, Sphere form, or Oxidative Burst breaks grab.',
   },
   amoeba: {
     nodeId: 'kink_swimming',
     nodeName: 'Helical Kink-Swimming / Type VI Spear',
-    reason: 'Amoebae are slow but relentless in close quarters — burst away or punch through their pseudopods with a T6SS Spear.',
+    reason: 'Burst clear or pierce pseudopods with Type VI Spear.',
   },
   lytic_phage: {
     nodeId: 'crispr_memory',
     nodeName: 'CRISPR Spacer Array / Restriction-Modification',
-    reason: 'T4-class phages target exposed surface porins — CRISPR spacers, R-M enzymes, Capsule Cloak, or Vesicle Decoys neutralize them.',
+    reason: 'CRISPR spacers, R-M enzymes, Capsule, or Decoys counter phages.',
   },
   solar_uv: {
     nodeId: 'carotenoid_shield',
     nodeName: 'Carotenoid Sunscreen / Blue-Light Photolyase',
-    reason: 'Midday UV passes straight through clear dew — shelter in leaf trichome shade or evolve Carotenoid Sunscreen and Photolyase.',
+    reason: 'Shelter behind trichomes, or express Carotenoids and Photolyase.',
   },
   default: {
     nodeId: 'hopanoid_stiffener',
     nodeName: 'Hopanoid Stiffener / Ribosome Fleet',
-    reason: 'Strengthen membrane armour with Hopanoids or expand ATP regeneration with a Ribosome Fleet.',
+    reason: 'Reinforce membrane with Hopanoids or expand ATP capacity.',
   },
 };
 
@@ -180,11 +180,13 @@ const PARTICLE_VERT = /* glsl */ `
   varying float vKind;
   varying float vPhase;
   varying vec3 vLocal;
+  varying vec3 vSpherePos;
   varying vec3 vN;
   varying vec3 vV;
   varying float vDist;
 
   void main() {
+    vec3 baseP = position;
     vec3 p = position;
     vec3 n = normal;
     float ph = aMeta.z;
@@ -206,7 +208,10 @@ const PARTICLE_VERT = /* glsl */ `
     }
 
     vec4 wp = modelMatrix * instanceMatrix * vec4(p, 1.0);
-    vN = normalize(mat3(modelMatrix) * mat3(instanceMatrix) * n);
+    // Exact inverse-transpose normal transform for anisotropically scaled darts, harpoons & eDNA strands
+    mat3 iMat = mat3(instanceMatrix);
+    vec3 invS2 = 1.0 / max(vec3(dot(iMat[0], iMat[0]), dot(iMat[1], iMat[1]), dot(iMat[2], iMat[2])), vec3(1e-6));
+    vN = normalize(mat3(modelMatrix) * (iMat * (n * invS2)));
     vV = cameraPosition - wp.xyz;
     vDist = length(vV);
     vColor = aColor;
@@ -214,6 +219,7 @@ const PARTICLE_VERT = /* glsl */ `
     vKind = kind;
     vPhase = ph;
     vLocal = p;
+    vSpherePos = baseP;
     gl_Position = projectionMatrix * viewMatrix * wp;
   }
 `;
@@ -233,6 +239,7 @@ const PARTICLE_FRAG = /* glsl */ `
   varying float vKind;
   varying float vPhase;
   varying vec3 vLocal;
+  varying vec3 vSpherePos;
   varying vec3 vN;
   varying vec3 vV;
   varying float vDist;
@@ -243,7 +250,8 @@ const PARTICLE_FRAG = /* glsl */ `
   }
 
   void main() {
-    vec3 n = normalize(vN);
+    // Analytical smooth sphere normal for spherical clouds & lipid vesicle decoys (zero polygon faceting)
+    vec3 n = (vKind > 0.5 && vKind < 2.5) ? normalize(vSpherePos) : normalize(vN);
     vec3 v = normalize(vV);
     float facing = clamp(abs(dot(n, v)), 0.0, 1.0);
     float fres = pow(max(1.0 - facing, 0.0), 2.3);
@@ -293,15 +301,38 @@ const PARTICLE_FRAG = /* glsl */ `
   }
 `;
 
+// Antialiased tapered cylindrical silk-ribbon shader for Type IV Pili Grapple & Flagellar Harpoon.
 const TETHER_VERT = /* glsl */ `
+  uniform float uViewportH;
+  attribute vec3 aTangent;
+  attribute float aAcross;
   attribute float aU;
   varying float vU;
+  varying float vAcross;
+  varying float vCoverage;
   varying float vDist;
 
   void main() {
     vec4 wp = modelMatrix * vec4(position, 1.0);
+    vec3 toCam = cameraPosition - wp.xyz;
+    float dist = max(length(toCam), 0.05);
+    vec3 vDir = toCam / dist;
+    vec3 tanW = normalize(mat3(modelMatrix) * aTangent + vec3(1e-5));
+    vec3 side = cross(vDir, tanW);
+    float sLen = length(side);
+    side = sLen > 1e-4 ? side / sLen : vec3(1.0, 0.0, 0.0);
+
+    // Taper smoothly from hero attachment root to distal hook tip, clamping minimum screen width for AA.
+    float physHalf = mix(0.018, 0.009, aU);
+    vec4 clipCenter = projectionMatrix * viewMatrix * wp;
+    float pxWorld = (2.0 * max(clipCenter.w, 0.05)) / max(projectionMatrix[1][1] * uViewportH, 1.0);
+    float drawnHalf = max(physHalf, pxWorld * 1.35);
+    vCoverage = clamp(physHalf / drawnHalf, 0.28, 1.0);
+
+    wp.xyz += side * (aAcross * drawnHalf);
     vU = aU;
-    vDist = length(cameraPosition - wp.xyz);
+    vAcross = aAcross;
+    vDist = dist;
     gl_Position = projectionMatrix * viewMatrix * wp;
   }
 `;
@@ -312,17 +343,23 @@ const TETHER_FRAG = /* glsl */ `
   uniform float uLight;
   uniform float uNight;
   varying float vU;
+  varying float vAcross;
+  varying float vCoverage;
   varying float vDist;
 
   void main() {
-    // Sleek translucent Type IV pilus protein filament with delicate tension pulse
-    float pulse = 0.72 + 0.28 * sin(vU * 22.0 - uTime * 14.0);
-    vec3 opal = mix(vec3(0.62, 0.88, 0.84), vec3(0.84, 0.96, 0.94), pulse);
-    vec3 col = opal * (0.48 + 0.52 * uLight + 0.55 * uNight);
+    // Smooth transverse cylindrical AA falloff (zero 1-px aliasing or stair-stepping)
+    float absA = abs(vAcross);
+    float edgeAA = 1.0 - smoothstep(0.38, 1.0, absA);
+    float cyl = sqrt(max(0.0, 1.0 - absA * absA));
+    float pulse = 0.72 + 0.28 * sin(vU * 24.0 - uTime * 15.0);
+    vec3 opal = mix(vec3(0.56, 0.86, 0.84), vec3(0.88, 0.98, 0.96), pulse * 0.62 + cyl * 0.38);
+    vec3 col = opal * (0.50 + 0.50 * uLight + 0.58 * uNight);
     float fogF = 1.0 - exp(-vDist * vDist * 0.00055);
     col = mix(col, uFog, clamp(fogF * 0.7, 0.0, 0.85));
-    float endFade = smoothstep(0.0, 0.08, vU) * smoothstep(1.0, 0.92, vU);
-    float a = endFade * (0.58 + 0.24 * pulse) * (1.0 - smoothstep(26.0, 38.0, vDist));
+    float endFade = smoothstep(0.0, 0.06, vU) * smoothstep(1.0, 0.93, vU);
+    float a = endFade * edgeAA * vCoverage * (0.64 + 0.26 * pulse) * (1.0 - smoothstep(26.0, 38.0, vDist));
+    if (a < 0.004) discard;
     gl_FragColor = vec4(col, a);
   }
 `;
@@ -334,6 +371,9 @@ const _v2 = new THREE.Vector3();
 const _v3 = new THREE.Vector3();
 const _dir = new THREE.Vector3();
 const _fwd = new THREE.Vector3();
+const _aim = new THREE.Vector3();
+const _lead = new THREE.Vector3();
+const _tan = new THREE.Vector3();
 const _side = new THREE.Vector3();
 const _up = new THREE.Vector3(0, 1, 0);
 const _zAxis = new THREE.Vector3(0, 0, 1);
@@ -386,6 +426,15 @@ export class CombatSystem {
     this.time = 0;
     this._listeners = new Map();
     this._candResult = { agent: null, gap: Infinity, dist: Infinity };
+    this._grapplePreview = {
+      active: false,
+      mode: 'structure',
+      target: null,
+      point: new THREE.Vector3(),
+      name: '',
+      dist: Infinity,
+      catalogId: null,
+    };
     this._uvWarnWait = 0;
     this._hadParticles = false;
 
@@ -402,7 +451,9 @@ export class CombatSystem {
       grappleTargetName: null,
       engulfTarget: null,
       engulfActive: null,
+      sealWindow: 0,
       choicePending: null,
+      choiceModalActive: false,
       dead: false,
       causeOfDeath: null,
       counterHint: null,
@@ -457,9 +508,9 @@ export class CombatSystem {
     this.group.name = 'combat';
     this.scene.add(this.group);
 
-    // 1 pooled smooth sphere InstancedMesh for biochemical mist clouds, refractive vesicle decoys,
-    // glowing chromatin eDNA strands, protein darts, and metabolite droplets
-    const geo = new THREE.SphereGeometry(1, 12, 8);
+    // 1 pooled high-smoothness sphere InstancedMesh for biochemical mist clouds, refractive vesicle
+    // decoys, glowing chromatin eDNA strands, protein darts, and metabolite droplets
+    const geo = new THREE.SphereGeometry(1, 24, 16);
     geo.deleteAttribute('uv');
     this._pColorArr = new Float32Array(MAX_PARTICLES * 3);
     this._pMetaArr = new Float32Array(MAX_PARTICLES * 4);
@@ -492,26 +543,61 @@ export class CombatSystem {
     this.particleMesh.renderOrder = 4;
     this.group.add(this.particleMesh);
 
-    // Pre-allocated smooth translucent 3D Line tether for Type IV Pili Grapple & Flagellar Harpoon
-    this._tetherPositions = new Float32Array(GRAPPLE_VERTS * 3);
-    const tetherU = new Float32Array(GRAPPLE_VERTS);
-    for (let i = 0; i < GRAPPLE_VERTS; i++) tetherU[i] = i / (GRAPPLE_VERTS - 1);
+    // Pre-allocated tapered cylindrical AA silk-ribbon strip mesh (GRAPPLE_VERTS x 2 vertices, 46 tris)
+    const vCount = GRAPPLE_VERTS * 2;
+    this._tetherCenter = new Float32Array(GRAPPLE_VERTS * 3);
+    this._tetherPositions = new Float32Array(vCount * 3);
+    this._tetherTangents = new Float32Array(vCount * 3);
+    const tetherAcross = new Float32Array(vCount);
+    const tetherU = new Float32Array(vCount);
+    const indices = new Uint16Array((GRAPPLE_VERTS - 1) * 6);
+    for (let i = 0; i < GRAPPLE_VERTS; i++) {
+      const u = i / (GRAPPLE_VERTS - 1);
+      tetherU[i * 2] = u;
+      tetherU[i * 2 + 1] = u;
+      tetherAcross[i * 2] = -1;
+      tetherAcross[i * 2 + 1] = 1;
+      if (i < GRAPPLE_VERTS - 1) {
+        const a = i * 2;
+        const b = a + 1;
+        const c = a + 2;
+        const d = a + 3;
+        const o = i * 6;
+        indices[o] = a;
+        indices[o + 1] = b;
+        indices[o + 2] = c;
+        indices[o + 3] = b;
+        indices[o + 4] = d;
+        indices[o + 5] = c;
+      }
+    }
     const tGeo = new THREE.BufferGeometry();
-    tGeo.setAttribute('position', new THREE.BufferAttribute(this._tetherPositions, 3));
+    this._tetherPosAttr = new THREE.BufferAttribute(this._tetherPositions, 3);
+    this._tetherTanAttr = new THREE.BufferAttribute(this._tetherTangents, 3);
+    this._tetherPosAttr.setUsage(THREE.DynamicDrawUsage);
+    this._tetherTanAttr.setUsage(THREE.DynamicDrawUsage);
+    tGeo.setAttribute('position', this._tetherPosAttr);
+    tGeo.setAttribute('aTangent', this._tetherTanAttr);
+    tGeo.setAttribute('aAcross', new THREE.BufferAttribute(tetherAcross, 1));
     tGeo.setAttribute('aU', new THREE.BufferAttribute(tetherU, 1));
+    tGeo.setIndex(new THREE.BufferAttribute(indices, 1));
+
+    const initH = typeof innerHeight === 'number' && innerHeight > 0 ? innerHeight : 720;
     this.tetherMat = new THREE.ShaderMaterial({
       uniforms: {
         uTime: clock.uTime,
         uFog: envUniforms.uFog,
         uLight: envUniforms.uLight,
         uNight: envUniforms.uNight,
+        uViewportH: { value: initH },
       },
       vertexShader: TETHER_VERT,
       fragmentShader: TETHER_FRAG,
       transparent: true,
       depthWrite: false,
+      side: THREE.DoubleSide,
     });
-    this.tetherLine = new THREE.Line(tGeo, this.tetherMat);
+    this.tetherLine = new THREE.Mesh(tGeo, this.tetherMat);
     this.tetherLine.visible = false;
     this.tetherLine.frustumCulled = false;
     this.tetherLine.renderOrder = 4;
@@ -699,7 +785,40 @@ export class CombatSystem {
     return WEAPONS.osmotic_pulse;
   }
 
-  fireWeapon() {
+  _resolveAimDir(aimDir, out = _aim) {
+    if (aimDir && typeof aimDir.x === 'number') {
+      out.set(aimDir.x, aimDir.y, aimDir.z);
+      if (out.lengthSq() > 1e-6) return out.normalize();
+    }
+    return out.set(0, 0, 1).applyQuaternion(this.hero.group.quaternion).normalize();
+  }
+
+  _findMagneticTarget(origin, aimDir, maxDist, minAlign = 0.72) {
+    const eco = this.ecosystem;
+    if (!eco) return null;
+    eco.spatialHash.queryRadius(origin, maxDist, _hits);
+    let best = null;
+    let bestScore = Infinity;
+    for (let i = 0; i < _hits.length; i++) {
+      const a = _hits[i];
+      if (!a.alive || a.engulfed || a.isSister) continue;
+      _v2.subVectors(a.position, origin);
+      const d = _v2.length();
+      if (d < 0.25 || d > maxDist) continue;
+      const align = _v2.dot(aimDir) / d;
+      if (align < minAlign) continue;
+      // Favor targets closest to the reticle line-of-sight and actively telegraphing predators
+      const threatBonus = a.telegraph > 0.05 ? -1.4 : 0;
+      const score = (1 - align) * maxDist * 2.2 + d * 0.45 + threatBonus;
+      if (score < bestScore) {
+        bestScore = score;
+        best = a;
+      }
+    }
+    return best;
+  }
+
+  fireWeapon(aimDir = null) {
     if (this.state.dead || this.state.weaponCooldown > 0 || !this.hero) return false;
     const w = this.getEquippedWeapon();
     if (!this._spendEnergy(w.atpCost, w.protonCost)) {
@@ -713,15 +832,14 @@ export class CombatSystem {
     this.state.weaponMaxCooldown = w.cooldown;
 
     const heroPos = this.hero.group.position;
-    _fwd.set(0, 0, 1).applyQuaternion(this.hero.group.quaternion).normalize();
+    this._resolveAimDir(aimDir, _fwd);
     _c.setHex(w.color);
 
     const eco = this.ecosystem;
-
     const dmgMul = this.evolution?.stats?.weaponDamageMul ?? 1.0;
 
     if (w.kind === 'spear') {
-      // Type VI Secretion System contractile front needle!
+      // Type VI Secretion System contractile front needle with soft forward-cone magnetism
       this.hero.triggerSpearStrike?.();
       _v0.copy(heroPos).addScaledVector(_fwd, 1.35);
       for (let i = 0; i < 10; i++) {
@@ -729,7 +847,7 @@ export class CombatSystem {
         this._spawnSpark(_v0, _v1, _c, 0.08, 0.42);
       }
       if (eco) {
-        eco.spatialHash.queryRadius(_v0, w.reach * 0.72, _hits);
+        eco.spatialHash.queryRadius(_v0, w.reach * 0.78, _hits);
         let best = null;
         let bestScore = Infinity;
         for (let i = 0; i < _hits.length; i++) {
@@ -772,19 +890,29 @@ export class CombatSystem {
         }
       }
     } else if (w.kind === 'dart' || w.kind === 'harpoon') {
-      // Fast ranged Tailocin PMF dart or Flagellar Harpoon projectile
+      // Fast ranged Tailocin PMF dart or Flagellar Harpoon with soft magnetic predictive lead
+      _aim.copy(_fwd);
+      const lock = this._findMagneticTarget(heroPos, _fwd, w.reach, 0.72);
+      if (lock) {
+        const dist = lock.position.distanceTo(heroPos);
+        const tof = dist / Math.max(1, w.speed);
+        _lead.copy(lock.position);
+        if (lock.velocity) _lead.addScaledVector(lock.velocity, tof * 0.65);
+        _lead.sub(heroPos);
+        if (_lead.lengthSq() > 1e-5) _aim.copy(_lead).normalize();
+      }
       const p = this._allocParticle();
       p.active = true;
       p.kind = w.kind;
-      p.pos.copy(heroPos).addScaledVector(_fwd, 1.05);
-      p.vel.copy(_fwd).multiplyScalar(w.speed);
+      p.pos.copy(heroPos).addScaledVector(_aim, 1.05);
+      p.vel.copy(_aim).multiplyScalar(w.speed);
       p.color.copy(_c);
       p.size = w.kind === 'harpoon' ? 0.14 : 0.12;
       p.baseSize = p.size;
       p.age = 0;
       p.maxAge = w.reach / w.speed;
       p.isCloud = 0;
-      p.radius = 0.42;
+      p.radius = 0.44;
       p.damage = w.damage * dmgMul;
       p.dps = 0;
       p.dnaValue = 0;
@@ -830,8 +958,101 @@ export class CombatSystem {
     return true;
   }
 
-  // ------------------------------------------------------------------------------------- Type IV Pili Grapple (G)
-  tryGrapple(evoStats = null) {
+  // ------------------------------------------------------------------------------------- Type IV Pili Grapple (G / Smart R)
+  // Zero-alloc grapple target preview for diegetic anchor glint and Smart Context Action.
+  // Accepts either getGrapplePreview(evoStats, aimDir) OR getGrapplePreview(hero, dewWorld, ecosystem, aimDir).
+  getGrapplePreview(arg1 = null, arg2 = null, arg3 = null, arg4 = null) {
+    if (this.state.dead || this.grapple.active) return null;
+    let hero = this.hero;
+    let dewWorld = this.dewWorld;
+    let ecosystem = this.ecosystem;
+    let evoStats = this.evolution?.stats ?? null;
+    let aimDir = null;
+
+    if (arg1 && arg1.group) {
+      hero = arg1;
+      if (arg2) dewWorld = arg2;
+      if (arg3) ecosystem = arg3;
+      aimDir = arg4;
+    } else {
+      if (arg1) evoStats = arg1;
+      aimDir = arg2;
+    }
+    if (!hero) return null;
+
+    if (
+      !hasTrait(evoStats, this.evolution, 'hasGrapple', 'pili_grapple') &&
+      !hasTrait(evoStats, this.evolution, 'hasPili', 'pili_grapple') &&
+      !hasTrait(evoStats, this.evolution, 'hasHarpoon', 'flagellar_harpoon')
+    ) {
+      return null;
+    }
+
+    const heroPos = hero.group.position;
+    const maxRange = evoStats?.grappleRange > 0 ? evoStats.grappleRange : 14;
+    if (aimDir && typeof aimDir.x === 'number') {
+      _fwd.set(aimDir.x, aimDir.y, aimDir.z);
+      if (_fwd.lengthSq() > 1e-6) _fwd.normalize();
+      else _fwd.set(0, 0, 1).applyQuaternion(hero.group.quaternion).normalize();
+    } else {
+      _fwd.set(0, 0, 1).applyQuaternion(hero.group.quaternion).normalize();
+    }
+
+    // 1. Live prey in soft forward cone
+    let bestPrey = null;
+    let bestScore = Infinity;
+    let bestDist = Infinity;
+    if (ecosystem) {
+      ecosystem.spatialHash.queryRadius(heroPos, Math.min(13.5, maxRange), _hits);
+      for (let i = 0; i < _hits.length; i++) {
+        const a = _hits[i];
+        if (!a.alive || a.engulfed || a.isSister) continue;
+        _v1.subVectors(a.position, heroPos);
+        const d = _v1.length();
+        if (d < 1.3) continue;
+        const align = _v1.dot(_fwd) / d;
+        if (align < 0.35) continue;
+        const score = d - align * 4.2;
+        if (score < bestScore) {
+          bestScore = score;
+          bestPrey = a;
+          bestDist = d;
+        }
+      }
+    }
+
+    const out = this._grapplePreview;
+    if (bestPrey) {
+      out.active = true;
+      out.mode = 'prey';
+      out.target = bestPrey;
+      out.point.copy(bestPrey.position);
+      out.name = bestPrey.species.name;
+      out.dist = bestDist;
+      out.catalogId = bestPrey.speciesId;
+      return out;
+    }
+
+    // 2. DewWorld botanical/mineral grapple anchor ahead
+    const anchor = dewWorld?.findNearestGrapple?.(heroPos, _fwd, maxRange);
+    const p = anchor ? (anchor.point ?? anchor.position) : null;
+    if (anchor && p) {
+      out.active = true;
+      out.mode = 'structure';
+      out.target = anchor.structure ?? anchor;
+      out.point.copy(p);
+      out.name = anchor.name ?? 'Dew Structure';
+      out.dist = anchor.dist ?? heroPos.distanceTo(p);
+      out.catalogId = anchor.catalogId ?? null;
+      return out;
+    }
+
+    out.active = false;
+    out.target = null;
+    return null;
+  }
+
+  tryGrapple(evoStats = null, aimDir = null) {
     if (this.state.dead || !this.hero) return false;
     const stats = evoStats ?? this.evolution?.stats;
     if (
@@ -849,71 +1070,44 @@ export class CombatSystem {
       return true;
     }
 
-    const heroPos = this.hero.group.position;
-    const maxRange = stats?.grappleRange > 0 ? stats.grappleRange : 14;
-    _fwd.set(0, 0, 1).applyQuaternion(this.hero.group.quaternion).normalize();
+    const preview = this.getGrapplePreview(stats, aimDir);
+    if (!preview) return false;
 
-    // 1. Check live prey ahead within grapple reach to reel straight into engulf cup!
-    let bestPrey = null;
-    let bestScore = Infinity;
-    if (this.ecosystem) {
-      this.ecosystem.spatialHash.queryRadius(heroPos, Math.min(13.5, maxRange), _hits);
-      for (let i = 0; i < _hits.length; i++) {
-        const a = _hits[i];
-        if (!a.alive || a.engulfed || a.isSister) continue;
-        _v1.subVectors(a.position, heroPos);
-        const d = _v1.length();
-        if (d < 1.3) continue;
-        const align = _v1.dot(_fwd) / d;
-        if (align < 0.45) continue;
-        const score = d - align * 4.0;
-        if (score < bestScore) {
-          bestScore = score;
-          bestPrey = a;
-        }
-      }
-    }
-
-    if (bestPrey) {
+    if (preview.mode === 'prey' && preview.target) {
       if (!this._spendEnergy(4, 4)) {
         this.emitEvent('low_energy', { action: 'grapple', mode: 'prey' });
         return false;
       }
       this.grapple.active = true;
       this.grapple.mode = 'prey';
-      this.grapple.targetAgent = bestPrey;
-      this.grapple.targetPos.copy(bestPrey.position);
+      this.grapple.targetAgent = preview.target;
+      this.grapple.targetPos.copy(preview.point);
       this.grapple.timer = 0;
       this.grapple.maxTimer = 2.0;
-      this.grapple.name = bestPrey.species.name;
+      this.grapple.name = preview.name;
       this.state.grappleActive = true;
-      this.state.grappleTargetName = bestPrey.species.name;
-      this.emitEvent('grapple', { mode: 'prey', target: bestPrey.species.name });
+      this.state.grappleTargetName = preview.name;
+      this.emitEvent('grapple', { mode: 'prey', target: preview.name });
       return true;
     }
 
-    // 2. Otherwise grapple onto a DewWorld structure (trichome, fibre, diatom, pollen)!
-    const anchor = this.dewWorld?.findNearestGrapple?.(heroPos, _fwd, maxRange);
-    if (anchor) {
-      const p = anchor.point ?? anchor.position;
-      if (p) {
-        if (!this._spendEnergy(4, 0)) {
-          this.emitEvent('low_energy', { action: 'grapple', mode: 'structure' });
-          return false;
-        }
-        this.grapple.active = true;
-        this.grapple.mode = 'structure';
-        this.grapple.targetAgent = null;
-        this.grapple.targetPos.copy(p);
-        this.grapple.timer = 0;
-        this.grapple.maxTimer = 2.2;
-        this.grapple.name = anchor.name ?? 'Dew Structure';
-        this.state.grappleActive = true;
-        this.state.grappleTargetName = this.grapple.name;
-        if (anchor.catalogId) this.discovery?.recordSequenced?.(anchor.catalogId);
-        this.emitEvent('grapple', { mode: 'structure', target: this.grapple.name });
-        return true;
+    if (preview.mode === 'structure') {
+      if (!this._spendEnergy(4, 0)) {
+        this.emitEvent('low_energy', { action: 'grapple', mode: 'structure' });
+        return false;
       }
+      this.grapple.active = true;
+      this.grapple.mode = 'structure';
+      this.grapple.targetAgent = null;
+      this.grapple.targetPos.copy(preview.point);
+      this.grapple.timer = 0;
+      this.grapple.maxTimer = 2.2;
+      this.grapple.name = preview.name;
+      this.state.grappleActive = true;
+      this.state.grappleTargetName = preview.name;
+      if (preview.catalogId) this.discovery?.recordSequenced?.(preview.catalogId);
+      this.emitEvent('grapple', { mode: 'structure', target: preview.name });
+      return true;
     }
 
     return false;
@@ -985,7 +1179,21 @@ export class CombatSystem {
     return this._candResult;
   }
 
-  tryEngulfOrganism(evoStats = null) {
+  // Hold-and-release Clean Seal hook: releasing R during the active seal window marks a Clean Seal.
+  releaseEngulfSeal() {
+    const e = this.engulf;
+    if (!e || e.released) return false;
+    const winStart = T_ORG_APPROACH + T_ORG_INVAG * 0.55;
+    e.released = true;
+    this.state.sealWindow = 0;
+    if (e.t >= winStart && e.t <= T_ORG_PINCH) {
+      e.clean = true;
+      return true;
+    }
+    return false;
+  }
+
+  tryEngulfOrganism(evoStats = null, opts = null) {
     const cand = this.getEngulfCandidate(evoStats);
     if (!cand) return false;
     const slot = this._findFreeDentSlot();
@@ -1012,6 +1220,7 @@ export class CombatSystem {
     if (this.grapple.active && this.grapple.targetAgent === agent) this._endGrapple();
 
     const loadRadius = Math.min(0.18, Math.max(0.11, agent.radius * 0.24));
+    const holdSeal = Boolean(opts?.holdSeal);
     this.engulf = {
       agent,
       species: agent.species,
@@ -1025,7 +1234,12 @@ export class CombatSystem {
       rc: loadRadius + DENT_GAP,
       ball: { center: ref.clone(), radius: loadRadius },
       ves: null,
+      holdSeal,
+      released: false,
+      windowCueSent: false,
+      clean: opts?.clean !== undefined ? Boolean(opts.clean) : !holdSeal,
     };
+    this.state.sealWindow = 0;
     this.state.engulfActive = { agent, species: agent.species, phase: 'approach' };
     this.emitEvent('engulf_start', { speciesId: agent.speciesId, name: agent.species.name });
     return true;
@@ -1033,7 +1247,10 @@ export class CombatSystem {
 
   _stepOrgEngulf(dt, evoStats) {
     const e = this.engulf;
-    if (!e) return;
+    if (!e) {
+      this.state.sealWindow = 0;
+      return;
+    }
     const hero = this.hero;
     const body = hero.body;
     e.t += dt;
@@ -1061,6 +1278,20 @@ export class CombatSystem {
         e.agent.engulfSquish = 0.8 + pinch * 0.2;
         this.state.engulfActive.phase = 'seal';
       }
+
+      // Compute Clean Seal release window pulse (0..1) when awaiting a timed release
+      const winStart = T_ORG_APPROACH + T_ORG_INVAG * 0.55;
+      if (e.holdSeal && !e.released && t >= winStart && t < T_ORG_PINCH) {
+        const wU = (t - winStart) / (T_ORG_PINCH - winStart);
+        this.state.sealWindow = Math.sin(wU * Math.PI);
+        if (!e.windowCueSent) {
+          e.windowCueSent = true;
+          this.emitEvent('seal_window', { speciesId: e.species.id, name: e.species.name });
+        }
+      } else {
+        this.state.sealWindow = 0;
+      }
+
       e.ball.center.copy(e.pos);
       hero.setDent(e.slot, { center: e.C, normal: e.n, radius: 0.2, pinch, particle: e.ball });
 
@@ -1070,8 +1301,10 @@ export class CombatSystem {
       return;
     }
 
-    // Pinch-off complete! Seal into a glowing translucent vesicle & open post-engulf choice!
+    // Pinch-off complete! Seal into a glowing translucent vesicle & open post-engulf choice (or auto-digest when no choice is unlocked).
+    this.state.sealWindow = 0;
     hero.setDent(e.slot, { depth: 0, pinch: 0 });
+    hero.triggerMembraneRipple?.(e.clean ? 0.85 : 0.45);
     const vesPos = e.pos.clone().multiplyScalar(0.55); // tucked cleanly into cytoplasm
     const ves = { pos: vesPos, radius: e.loadRadius + 0.075, glow: 0.55, membrane: 1.0, kind: 'protein' };
     if (hero.volume?.vesicles) hero.volume.vesicles[e.slot] = ves;
@@ -1082,6 +1315,8 @@ export class CombatSystem {
       e.species.symbiontEligible &&
         (hasTrait(stats, this.evolution, 'canKeepSymbiont', 'keep_symbiont') || hasTrait(stats, this.evolution, 'canKeep', 'keep_symbiont')),
     );
+    const hasChoice = canDissect || canKeep;
+    const dur = hasChoice ? CHOICE_DURATION : 0.45;
 
     this.state.engulfedOrganisms++;
     this.state.choicePending = {
@@ -1089,11 +1324,14 @@ export class CombatSystem {
       species: e.species,
       slot: e.slot,
       ves,
-      timer: CHOICE_DURATION,
-      maxTimer: CHOICE_DURATION,
+      timer: dur,
+      maxTimer: dur,
       canDissect,
       canKeep,
+      autoDigest: !hasChoice,
+      clean: Boolean(e.clean),
     };
+    this.state.choiceModalActive = hasChoice;
     this.engulf = null;
     this.state.engulfActive = null;
 
@@ -1102,11 +1340,12 @@ export class CombatSystem {
     e.agent.respawnTimer = 11;
 
     this.emitEvent('engulf_seal', {
-      clean: true,
+      clean: Boolean(e.clean),
       speciesId: e.species.id,
       name: e.species.name,
       canDissect,
       canKeep,
+      autoDigest: !hasChoice,
     });
   }
 
@@ -1118,6 +1357,7 @@ export class CombatSystem {
     const evo = this.evolution;
     const stats = evo?.stats;
     const dnaMul = stats?.dnaYieldMul ?? (hasTrait(stats, evo, 'ednaBonus', 'e_dna_resonance') ? 1.5 : 1.0);
+    const cleanBonus = cp.clean ? 1.15 : 1.0;
 
     let chosen = action;
     if (chosen === 'dissect' && !cp.canDissect) chosen = 'digest';
@@ -1127,8 +1367,8 @@ export class CombatSystem {
       evo?.addEndosymbiont?.(sp.id);
       const keepBase = Math.round(sp.dnaReward * 0.75 * dnaMul);
       const dnaGain = evo?.addDna ? evo.addDna(keepBase, 'symbiont') : keepBase;
-      this.discovery?.recordSequenced?.(sp.id);
       this.emitEvent('engulf_keep', { speciesId: sp.id, name: sp.name, dnaGain });
+      this.discovery?.recordSequenced?.(sp.id);
     } else if (chosen === 'dissect') {
       // EvolutionSystem.addDna(..., 'dissect') already applies stats.dnaYieldMul once.
       const baseDna = Math.round(sp.dnaReward * 2.5);
@@ -1139,11 +1379,11 @@ export class CombatSystem {
           evo?.revealKnowledge?.(sp.knowledgeUnlocks[i]);
         }
       }
-      this.discovery?.recordSequenced?.(sp.id);
       this.emitEvent('engulf_dissect', { speciesId: sp.id, name: sp.name, dnaGain });
+      this.discovery?.recordSequenced?.(sp.id);
     } else {
       // 'digest': burst rich amino acids + glucose into real metabolism + biomass + DNA!
-      const extra = hasTrait(stats, evo, 'tetheredHydrolase', 'tethered_hydrolase') ? 2 : 0;
+      const extra = (hasTrait(stats, evo, 'tetheredHydrolase', 'tethered_hydrolase') ? 2 : 0) + (cp.clean ? 1 : 0);
       const monoCount = 5 + extra;
       if (this.metabolism?.deliver) {
         for (let i = 0; i < monoCount; i++) {
@@ -1151,11 +1391,12 @@ export class CombatSystem {
           this.metabolism.deliver(kind, cp.ves.pos);
         }
       }
-      const digestBase = Math.round(sp.dnaReward * dnaMul);
-      evo?.addBiomass?.(sp.biomassReward);
+      const digestBase = Math.round(sp.dnaReward * dnaMul * cleanBonus);
+      const bioGain = Math.round(sp.biomassReward * cleanBonus);
+      evo?.addBiomass?.(bioGain);
       const dnaGain = evo?.addDna ? evo.addDna(digestBase, 'digest') : digestBase;
+      this.emitEvent('engulf_digest', { speciesId: sp.id, name: sp.name, dnaGain, biomass: bioGain, clean: Boolean(cp.clean) });
       this.discovery?.recordSequenced?.(sp.id);
-      this.emitEvent('engulf_digest', { speciesId: sp.id, name: sp.name, dnaGain, biomass: sp.biomassReward });
     }
 
     // Recycle vesicle cleanly
@@ -1164,6 +1405,7 @@ export class CombatSystem {
     }
     this.ecosystem?.markDead?.(cp.agent, 9.0);
     this.state.choicePending = null;
+    this.state.choiceModalActive = false;
     return true;
   }
 
@@ -1229,10 +1471,12 @@ export class CombatSystem {
     if (byHero) {
       this.state.kills++;
       this.evolution?.addBiomass?.(Math.round((sp.biomassReward || 10) * 0.45));
-      this.discovery?.recordSequenced?.(sp.id);
     }
 
     this.emitEvent('lysis', { speciesId: sp.id, name: sp.name, byHero, position: pos });
+    if (byHero) {
+      this.discovery?.recordSequenced?.(sp.id);
+    }
   }
 
   // ------------------------------------------------------------------------------------- Player Hit, Sister Transfer & Autopsy
@@ -1305,9 +1549,11 @@ export class CombatSystem {
       this.engulf = null;
       this.state.engulfActive = null;
     }
+    this.state.sealWindow = 0;
     if (this.state.choicePending) {
       if (this.hero?.volume?.vesicles) this.hero.volume.vesicles[this.state.choicePending.slot] = undefined;
       this.state.choicePending = null;
+      this.state.choiceModalActive = false;
     }
     this.feeding?.cancelAll?.();
 
@@ -1332,10 +1578,16 @@ export class CombatSystem {
     const hint = AUTOPSY_HINTS[speciesId] ?? AUTOPSY_HINTS.default;
     this.state.causeOfDeath =
       speciesId === 'solar_uv'
-        ? 'Midday solar UV fractured your chromosome and membrane in unshaded water.'
-        : `Membrane lysis from ${sourceSpecies?.name ?? this.state.lastDamageSource ?? 'predatory attack'} — proton motive force collapsed.`;
+        ? 'Solar UV fractured exposed membrane.'
+        : `Membrane lysed by ${sourceSpecies?.name ?? this.state.lastDamageSource ?? 'predator'}.`;
     this.state.counterHint = hint;
     this.emitEvent('hero_death', { causeOfDeath: this.state.causeOfDeath, counterHint: hint, speciesId });
+  }
+
+  // Immediately clears transient environmental stress (e.g. when scrubbing or jumping the drop clock).
+  resetTransientStress() {
+    this.state.uvStress = 0;
+    this._uvWarnWait = 0;
   }
 
   respawn() {
@@ -1343,8 +1595,10 @@ export class CombatSystem {
     this.state.dead = false;
     this.state.integrity = this.state.maxIntegrity;
     this.state.uvStress = 0;
+    this.state.sealWindow = 0;
     this.state.causeOfDeath = null;
     this.state.counterHint = null;
+    this.state.choiceModalActive = false;
     this._endGrapple();
 
     // Restore safe bioenergetic pools
@@ -1406,12 +1660,13 @@ export class CombatSystem {
       const sunDir = envUniforms.uSunDir.value;
       const uv = dayState?.uv ?? envState.uv ?? 0;
       const light = dayState?.light ?? envState.light ?? 1.0;
+      const night = dayState?.night ?? envState.night ?? 0;
 
       // 1. Midday Solar UV stress & DewWorld shade shelter
       const shadeVal = this.dewWorld?.isShaded ? this.dewWorld.isShaded(heroPos, sunDir) : 0;
       this.state.inShade = shadeVal > 0.32;
 
-      if (uv > 0.45 && !this.state.inShade) {
+      if (uv > 0.48 && night < 0.25 && !this.state.inShade) {
         let uvMit = THREE.MathUtils.clamp(stats?.uvProtection ?? 0, 0, 0.92);
         if (uvMit === 0) {
           if (hasTrait(stats, evo, 'carotenoid', 'carotenoid_shield')) uvMit = 1 - (1 - uvMit) * 0.25;
@@ -1422,7 +1677,7 @@ export class CombatSystem {
           uvMit = 1 - (1 - uvMit) * 0.55;
         }
 
-        const exposure = (uv - 0.45) * (1 - uvMit);
+        const exposure = (uv - 0.48) * (1 - uvMit);
         this.state.uvStress = Math.min(1, this.state.uvStress + exposure * step * 0.38);
         if (this.state.uvStress > 0.35) {
           const uvDmg = exposure * 5.2 * step;
@@ -1437,11 +1692,16 @@ export class CombatSystem {
           }
         }
       } else {
-        // Recover swiftly in shade or outside peak solar hours
+        // Recover swiftly in shade, dawn, dusk, or night — zero lingering ghost UV stress
         const wasStressed = this.state.uvStress > 0.35;
-        const fastDecay = uv < 0.25 || this.state.inShade;
-        this.state.uvStress = Math.max(0, this.state.uvStress - step * (fastDecay ? 0.68 : 0.32));
-        if (wasStressed && this.state.inShade) {
+        if (night >= 0.65 && uv <= 0.05) {
+          this.state.uvStress = 0;
+        } else {
+          const decayRate = (night >= 0.35 || uv <= 0.08) ? 3.8 : (this.state.inShade || uv < 0.25) ? 0.95 : 0.45;
+          this.state.uvStress = Math.max(0, this.state.uvStress - step * decayRate);
+          if (this.state.uvStress < 0.005) this.state.uvStress = 0;
+        }
+        if (wasStressed && this.state.inShade && uv > 0.45) {
           this.discovery?.recordSequenced?.('solar_uv_focus');
         }
       }
@@ -1462,14 +1722,18 @@ export class CombatSystem {
       // 4. Whole-Cell Endocytosis & Post-Engulf Choice Timer
       if (this.engulf) {
         this._stepOrgEngulf(step, stats);
-      } else if (this.state.choicePending) {
-        const cp = this.state.choicePending;
-        cp.timer -= step;
-        if (cp.ves) cp.ves.glow = 0.42 + 0.18 * Math.sin(this.time * 6.0);
-        if (cp.timer <= 0) {
-          this.chooseEngulfAction('digest');
+      } else {
+        this.state.sealWindow = 0;
+        if (this.state.choicePending) {
+          const cp = this.state.choicePending;
+          cp.timer -= step;
+          if (cp.ves) cp.ves.glow = 0.42 + 0.18 * Math.sin(this.time * 6.0);
+          if (cp.timer <= 0) {
+            this.chooseEngulfAction('digest');
+          }
         }
       }
+      this.state.choiceModalActive = Boolean(this.state.choicePending && !this.state.choicePending.autoDigest);
 
       // Update live engulf candidate preview for HUD
       const cand = this.getEngulfCandidate(stats);
@@ -1526,9 +1790,12 @@ export class CombatSystem {
       }
     }
 
-    // Update 3D tether line vertices (zero GC)
-    if (this.tetherLine) {
+    // Update tapered cylindrical AA silk-ribbon vertices & tangents (zero GC)
+    if (this.tetherLine && this._tetherCenter) {
       this.tetherLine.visible = true;
+      if (this.tetherMat?.uniforms?.uViewportH && typeof innerHeight === 'number' && innerHeight > 0) {
+        this.tetherMat.uniforms.uViewportH.value = innerHeight;
+      }
       _fwd.set(0, 0, 1).applyQuaternion(this.hero.group.quaternion);
       _v0.copy(heroPos).addScaledVector(_fwd, 0.72);
       _v2.subVectors(g.targetPos, _v0);
@@ -1536,15 +1803,44 @@ export class CombatSystem {
       if (_side.lengthSq() < 1e-5) _side.set(1, 0, 0);
       _side.normalize();
 
-      const arr = this._tetherPositions;
+      const ctr = this._tetherCenter;
       for (let i = 0; i < GRAPPLE_VERTS; i++) {
         const u = i / (GRAPPLE_VERTS - 1);
-        const wave = Math.sin(u * Math.PI) * Math.sin(u * 10.0 - this.time * 13.0) * 0.032;
-        arr[i * 3] = _v0.x + _v2.x * u + _side.x * wave;
-        arr[i * 3 + 1] = _v0.y + _v2.y * u + _side.y * wave;
-        arr[i * 3 + 2] = _v0.z + _v2.z * u + _side.z * wave;
+        const wave = Math.sin(u * Math.PI) * Math.sin(u * 10.0 - this.time * 13.0) * 0.03;
+        ctr[i * 3] = _v0.x + _v2.x * u + _side.x * wave;
+        ctr[i * 3 + 1] = _v0.y + _v2.y * u + _side.y * wave;
+        ctr[i * 3 + 2] = _v0.z + _v2.z * u + _side.z * wave;
       }
-      this.tetherLine.geometry.attributes.position.needsUpdate = true;
+
+      const posArr = this._tetherPositions;
+      const tanArr = this._tetherTangents;
+      for (let i = 0; i < GRAPPLE_VERTS; i++) {
+        const i0 = Math.max(0, i - 1) * 3;
+        const i1 = Math.min(GRAPPLE_VERTS - 1, i + 1) * 3;
+        _tan.set(ctr[i1] - ctr[i0], ctr[i1 + 1] - ctr[i0 + 1], ctr[i1 + 2] - ctr[i0 + 2]);
+        if (_tan.lengthSq() > 1e-8) _tan.normalize();
+        else _tan.set(0, 0, 1);
+
+        const cx = ctr[i * 3];
+        const cy = ctr[i * 3 + 1];
+        const cz = ctr[i * 3 + 2];
+        const oL = i * 6;
+        const oR = oL + 3;
+        posArr[oL] = cx;
+        posArr[oL + 1] = cy;
+        posArr[oL + 2] = cz;
+        posArr[oR] = cx;
+        posArr[oR + 1] = cy;
+        posArr[oR + 2] = cz;
+        tanArr[oL] = _tan.x;
+        tanArr[oL + 1] = _tan.y;
+        tanArr[oL + 2] = _tan.z;
+        tanArr[oR] = _tan.x;
+        tanArr[oR + 1] = _tan.y;
+        tanArr[oR + 2] = _tan.z;
+      }
+      this._tetherPosAttr.needsUpdate = true;
+      this._tetherTanAttr.needsUpdate = true;
     }
   }
 

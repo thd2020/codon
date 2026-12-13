@@ -4,6 +4,7 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { CSS2DRenderer } from 'three/addons/renderers/CSS2DRenderer.js';
 import { clock } from './materials.js';
 import { envUniforms, envState } from './env-state.js';
+import { LivingPulse } from './pulse.js';
 import { CellPass } from './cellpass.js';
 import { Water } from './water.js';
 import { Bacterium } from './bacterium.js';
@@ -12,7 +13,7 @@ import { Player } from './player.js';
 import { Metabolism } from './metabolism.js';
 import { Feeding } from './feeding.js';
 import { Hud } from './hud.js';
-import { composeLook } from './lens.js';
+import { composeLook, LOOK } from './lens.js';
 import { ORGANELLE } from './palette.js';
 import { DayNightSystem } from './daynight.js';
 import { DewWorld, DEW_CATALOG } from './dew-world.js';
@@ -40,6 +41,10 @@ function shouldPlayIntro(searchParams) {
     return false;
   }
 }
+
+const playMorning = params.has('morning') && !params.has('nointro');
+const playIntro = !playMorning && shouldPlayIntro(params);
+const playOpening = playMorning || playIntro;
 
 // ----------------------------------------------------------------------------- Renderer & Software GPU Detection
 const renderer = new THREE.WebGLRenderer({ powerPreference: 'high-performance', antialias: false });
@@ -74,10 +79,10 @@ renderer.domElement.addEventListener('webglcontextlost', (e) => {
   if (!contextLostBanner) {
     contextLostBanner = document.createElement('div');
     contextLostBanner.style.cssText =
-      'position:fixed;inset:0;z-index:999;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;background:rgba(8,20,28,0.92);color:#eaf6f5;font:500 15px/1.5 var(--font);text-align:center;padding:24px;';
+      'position:fixed;inset:0;z-index:999;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;background:rgba(6,13,19,0.92);color:#e6f0ee;font:300 14px/1.6 var(--font);letter-spacing:0.03em;text-align:center;padding:24px;';
     contextLostBanner.innerHTML =
-      '<div>Graphics connection was interrupted. Waiting for the display driver to recover…</div>' +
-      '<button type="button" style="padding:8px 18px;border-radius:999px;border:1px solid rgba(76,224,192,0.5);background:rgba(16,34,46,0.95);color:#eaf6f5;font:600 13px/1 var(--font);cursor:pointer;">Reload page</button>';
+      '<div style="max-width:340px;color:#e6f0ee;">Display connection interrupted.</div>' +
+      '<button type="button" style="padding:8px 20px;border-radius:2px;border:1px solid rgba(214,236,232,0.34);background:rgba(8,17,24,0.88);color:#e6f0ee;font:400 12px/1 var(--font);letter-spacing:0.1em;text-transform:uppercase;cursor:pointer;">Reload</button>';
     contextLostBanner.querySelector('button').addEventListener('click', () => location.reload());
     document.body.appendChild(contextLostBanner);
   }
@@ -101,11 +106,12 @@ const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(42, innerWidth / innerHeight, 0.02, 800);
 camera.position.set(5.6, 1.8, 2.1);
 
-// ----------------------------------------------------------------------------- Core World & Cell Pipeline
+// ----------------------------------------------------------------------------- Shared Living Pulse & Core Pipeline
+const livingPulse = new LivingPulse({ baseBpm: 54, syncEnv: true });
 const water = new Water(scene);
 
 // Every raymarched cell (hero + any intro cells) is drawn as one volume by CellPass, lit and
-// fogged with the same live Day/Night environment uniforms as the water.
+// fogged with the same live Day/Night & LivingPulse environment uniforms as the water.
 const cellPass = new CellPass(scene, camera);
 cellPass.setColors({
   dna: ORGANELLE.dna,
@@ -147,7 +153,7 @@ for (const k of (params.get('keys') || '').split(',').filter(Boolean)) player.ke
 const metabolism = new Metabolism(hero);
 const feeding = new Feeding(scene, hero, metabolism, camera, { evolution });
 
-// Lean post-processing pipeline: zero MSAA FBO resolves, depth texture for CellPass + WaterFront.
+// Lean post-processing pipeline: zero MSAA FBO resolves, depth texture for CellPass + WaterFront + Lens DoF.
 const size = new THREE.Vector2();
 renderer.getDrawingBufferSize(size);
 const target = new THREE.WebGLRenderTarget(size.x, size.y, {
@@ -157,42 +163,47 @@ const target = new THREE.WebGLRenderTarget(size.x, size.y, {
 });
 const composer = new EffectComposer(renderer, target);
 let composerDpr = renderer.getPixelRatio();
-// scene -> cells -> water in front -> lightweight 2-mip bloom -> fused Neutral tone map + lens grade
+// scene -> cells -> water in front -> lightweight 2-mip bloom -> fused Neutral tone map + DoF + lens grade
 const look = composeLook(composer, renderer, { scene, camera, cellPass, water });
 const lens = look.lens;
 
-// ----------------------------------------------------------------------------- Wave 1 Game Systems
-const playIntro = shouldPlayIntro(params);
+// ----------------------------------------------------------------------------- Game Systems & Musical Audio
 const dayNight = new DayNightSystem({ params, water, cellPass, lens, look });
 const discovery = new DiscoverySystem({ catalogs: [SPECIES_CATALOG, DEW_CATALOG], evolution, renderer });
 const combat = new CombatSystem(scene, { hero, metabolism, ecosystem, evolution, feeding, dewWorld, look, discovery });
-const gameAudio = new GameAudio({ bindKey: false, enabled: !playIntro });
-if (playIntro) gameAudio.enabled = false;
+const gameAudio = new GameAudio({ bindKey: false, enabled: !playOpening });
+if (playOpening) gameAudio.enabled = false;
 
 let intro = null;
+let lastIntroAudio = null;
 let introHandedOff = false;
+let introPreserveWorld = false;
 let modalOpen = false;
+let morningLoading = false;
 
 function syncModalPause() {
   modalOpen = Boolean(evolutionUI.isOpen() || discoveryUI.isOpen() || combat.state.dead);
   player.paused = modalOpen;
+  livingPulse.setModal(modalOpen);
+  gameAudio.setModalDamp(modalOpen);
   if (!intro?.active) {
     controls.enabled = !modalOpen;
   }
 }
 
-const evolutionUI = new EvolutionUI(evolution, { audio: null, bindEsc: false, onToggle: syncModalPause });
+const evolutionUI = new EvolutionUI(evolution, { audio: gameAudio, bindEsc: false, onToggle: syncModalPause });
 
-// Dedicated wrapper for DiscoveryUI so reticle/Sensor+/toasts hide cleanly during the Intro.
+// Dedicated wrapper for DiscoveryUI so reticle/tracker/toasts hide cleanly during the Intro.
 const discoveryHost = document.createElement('div');
 discoveryHost.id = 'discovery-host';
 document.body.appendChild(discoveryHost);
 const discoveryUI = new DiscoveryUI(discovery, {
   container: discoveryHost,
   evolution,
-  audio: null,
+  audio: gameAudio,
   bindKeys: false,
   showCornerChip: false,
+  onPlayMorning: () => startFirstMorningReplay(),
   onBeforeOpen: () => {
     if (evolutionUI.isOpen()) evolutionUI.close();
   },
@@ -210,14 +221,14 @@ const GOVERN_LEVELS = [
   { id: 'balanced', label: 'Balanced', dpr: () => Math.min(nativeDpr(), 1.25), cellQ: 0.8, cellScale: 0.85, envQ: 0.85, tier: 'balanced' },
   { id: 'eco', label: 'Eco', dpr: () => 1.0, cellQ: 0.65, cellScale: 0.7, envQ: 0.5, tier: 'eco' },
   { id: 'eco-low', label: 'Eco', dpr: () => 0.9, cellQ: 0.5, cellScale: 0.58, envQ: 0.4, tier: 'eco' },
-  { id: 'potato', label: 'Potato', dpr: () => 0.75, cellQ: 0.4, cellScale: 0.48, envQ: 0.25, tier: 'potato' },
+  { id: 'potato', label: 'Minimal', dpr: () => 0.75, cellQ: 0.4, cellScale: 0.48, envQ: 0.25, tier: 'potato' },
 ];
-const TIER_TO_LEVEL = { high: 0, balanced: 1, eco: 2, potato: 4 };
+const TIER_TO_LEVEL = { high: 0, balanced: 1, eco: 2, potato: 4, minimal: 4 };
 const QUALITY_CYCLE = [null, 'high', 'balanced', 'eco', 'potato'];
 
 const maxFrames = +params.get('frames') || Infinity;
 const governor = { level: 0, ema: 1 / 60, wait: 0.6, cooldown: 0.6, manualTier: null };
-let introDprCapped = playIntro && maxFrames === Infinity && !params.has('tier') && !params.has('govern');
+let introDprCapped = playOpening && maxFrames === Infinity && !params.has('tier') && !params.has('govern');
 const perf = {
   fps: 60,
   frameMs: 16.7,
@@ -296,7 +307,7 @@ function setQualityTier(tier) {
   }
   const key = String(tier).toLowerCase();
   if (key in TIER_TO_LEVEL) {
-    governor.manualTier = key;
+    governor.manualTier = key === 'minimal' ? 'potato' : key;
     introDprCapped = false;
     applyLevel(TIER_TO_LEVEL[key]);
   }
@@ -348,7 +359,7 @@ function govern(raw) {
 // Initial quality tier selection (?tier=..., ?govern=..., or auto-eco on software WebGL)
 const rawTier = (params.get('tier') || '').toLowerCase();
 if (rawTier && rawTier in TIER_TO_LEVEL) {
-  governor.manualTier = rawTier;
+  governor.manualTier = rawTier === 'minimal' ? 'potato' : rawTier;
   applyLevel(TIER_TO_LEVEL[rawTier]);
 } else if (params.has('govern')) {
   const lvl = THREE.MathUtils.clamp(Math.round(+params.get('govern')) || 0, 0, GOVERN_LEVELS.length - 1);
@@ -363,6 +374,23 @@ if (rawTier && rawTier in TIER_TO_LEVEL) {
 
 addEventListener('resize', resize);
 resize();
+
+// ----------------------------------------------------------------------------- Blended Aim Direction (Zero GC)
+const _camFwd = new THREE.Vector3();
+const _heroFwd = new THREE.Vector3();
+const _aimDir = new THREE.Vector3(0, 0, 1);
+
+function getAimDir(out = _aimDir) {
+  camera.getWorldDirection(_camFwd);
+  _heroFwd.set(0, 0, 1).applyQuaternion(hero.group.quaternion).normalize();
+  const align = _camFwd.dot(_heroFwd);
+  // Favor camera sightline strongly, gently blending hero heading when already facing forward.
+  const heroWeight = align > 0.1 ? 0.28 * align : 0;
+  out.copy(_camFwd).multiplyScalar(1 - heroWeight).addScaledVector(_heroFwd, heroWeight);
+  if (out.lengthSq() < 1e-5) out.copy(_camFwd);
+  else out.normalize();
+  return out;
+}
 
 // ----------------------------------------------------------------------------- HUD & Action Callbacks
 const FORM_ORDER = FORMS.map((f) => f.id);
@@ -386,36 +414,56 @@ const hud = new Hud(scene, hero, iconUrl, {
       } else {
         evolutionUI.toggle();
       }
+      hud.wakeDock(1.6);
     },
     onOpenCodex(catalogId = null) {
       if (intro?.active) return;
       if (evolutionUI.isOpen()) evolutionUI.close();
       if (catalogId) discoveryUI.open(catalogId);
       else discoveryUI.toggle();
+      hud.wakeDock(1.6);
     },
     onCycleQuality() {
       cycleQualityTier();
     },
+    onSetQualityTier(tier) {
+      setQualityTier(tier);
+    },
     onToggleMute() {
-      gameAudio.toggleMute();
+      const nextMuted = gameAudio.toggleMute();
+      intro?.audio?.setMuted?.(nextMuted);
     },
     onSetHour(hour) {
       dayNight.setHour(hour);
+      combat.resetTransientStress();
     },
     onSetLiveClock() {
       dayNight.setLive(true);
+      combat.resetTransientStress();
+    },
+    onSetDropCycle(enabled) {
+      dayNight.setDropCycle(enabled);
+      combat.resetTransientStress();
     },
     onTriggerWeapon() {
-      if (!modalOpen && !intro?.active && !combat.state.dead) combat.fireWeapon();
+      if (!modalOpen && !intro?.active && !combat.state.dead) {
+        combat.fireWeapon(getAimDir());
+      }
     },
     onTriggerScan() {
-      if (!modalOpen && !intro?.active && !combat.state.dead) discovery.triggerClickScan();
+      if (!modalOpen && !intro?.active && !combat.state.dead) {
+        discovery.triggerClickScan();
+      }
     },
     onTriggerDivide() {
-      if (!intro?.active && !combat.state.dead && evolution.state.canDivide) evolution.divide();
+      if (!intro?.active && !combat.state.dead && evolution.state.canDivide) {
+        evolution.divide();
+      }
     },
     onChooseEngulf(action) {
-      if (!intro?.active && !combat.state.dead) combat.chooseEngulfAction(action);
+      if (!intro?.active && !combat.state.dead) {
+        combat.chooseEngulfAction(action);
+      }
     },
     onRespawn() {
       combat.respawn();
@@ -425,50 +473,139 @@ const hud = new Hud(scene, hero, iconUrl, {
       if (!modalOpen && !intro?.active && !combat.state.dead) cycleForm();
     },
     onToggleInspect() {
-      if (!modalOpen && !intro?.active) player.inspect = !player.inspect;
+      if (!modalOpen && !intro?.active) {
+        player.inspect = !player.inspect;
+        hud.wakeDock(1.4);
+      }
     },
   },
 });
+// Keep plaque positioned API-compatibly while remaining hidden until Shot 8 emerges organically.
 hud.placePlaque(camera, controls.target);
 
-// ----------------------------------------------------------------------------- Cross-System Event Subscriptions
+// ----------------------------------------------------------------------------- Cross-System Musical & Pulse Subscriptions
+const _camRight = new THREE.Vector3();
+const _toTelegraph = new THREE.Vector3();
+
+player.onTumble = () => {
+  gameAudio.playTumble(false);
+};
+
+feeding.setOnEvent((type, payload) => {
+  if (type === 'engulf_start') {
+    gameAudio.playFoodEngulf('start', payload?.kind || 'protein');
+  } else if (type === 'engulf_seal') {
+    const isClean = Boolean(payload?.clean);
+    gameAudio.playFoodEngulf('seal', payload?.kind || 'protein', isClean);
+    livingPulse.trigger(isClean ? 'engulf_seal' : 'food_seal');
+  } else if (type === 'monomer') {
+    gameAudio.playFoodEngulf('monomer', payload?.foodKind || payload?.kind || 'protein');
+  }
+});
+
 evolution.on('unlock', () => {
   hero.applyEvolution(evolution.stats);
   gameAudio.playEvolve();
+  livingPulse.trigger('evolve');
+  hud.wakeDock(1.8);
 });
 evolution.on('form', () => {
   hero.applyEvolution(evolution.stats);
-  gameAudio.playFormShift();
+  gameAudio.playFormShift(evolution.state.form);
+  hud.wakeDock(1.6);
 });
 evolution.on('wall', () => {
   hero.applyEvolution(evolution.stats);
-  gameAudio.playFormShift();
+  gameAudio.playFormShift('wall');
+  hud.wakeDock(1.6);
+});
+evolution.on('weapon', () => {
+  gameAudio.playUiTick('select');
+  hud.wakeDock(1.6);
 });
 evolution.on('symbiont', () => {
   hero.applyEvolution(evolution.stats);
-  gameAudio.playDiscover(true);
+  hud.wakeDock(1.8);
 });
 evolution.on('divide', () => {
   ecosystem.spawnSister(hero.group.position, evolution.stats);
   gameAudio.playDivide();
+  livingPulse.trigger('divide');
+  hud.wakeDock(1.8);
+});
+evolution.on('blocked', () => {
+  gameAudio.playUiTick('hover');
 });
 
-combat.on('weapon', (ev) => gameAudio.playWeapon(ev.kind || ev.weaponId));
-combat.on('grapple', () => gameAudio.playWeapon('grapple'));
+combat.on('weapon', (ev) => {
+  gameAudio.playWeapon(ev.kind || ev.weaponId);
+  hud.wakeDock(1.4);
+});
+combat.on('grapple', () => {
+  gameAudio.playWeapon('grapple');
+});
+combat.on('engulf_start', () => {
+  gameAudio.playFoodEngulf('start', 'protein');
+});
+combat.on('seal_window', () => {
+  gameAudio.playSealWindowReady();
+});
 combat.on('engulf_seal', (ev) => {
   gameAudio.playEngulfSeal(Boolean(ev.clean));
+  livingPulse.trigger('engulf_seal');
   discovery.recordSequenced('endocytic_seal', { timePhase: envState.phase, evoStats: evolution.stats });
 });
-combat.on('engulf_digest', () => gameAudio.playDiscover(false));
-combat.on('engulf_dissect', () => gameAudio.playDiscover(true));
-combat.on('engulf_keep', () => gameAudio.playDiscover(true));
-combat.on('hero_hit', (ev) => gameAudio.playHit(ev.strength ?? 0.65));
-combat.on('lysis', () => gameAudio.playLysis());
-combat.on('telegraph', () => gameAudio.playTelegraph());
-combat.on('edna_pickup', () => gameAudio.playScanTick(0.85));
-combat.on('sister_transfer', () => gameAudio.playDivide());
+combat.on('engulf_digest', () => gameAudio.playEngulfResolve('digest'));
+combat.on('engulf_dissect', () => {
+  gameAudio.playEngulfResolve('dissect');
+  livingPulse.trigger('discover');
+});
+combat.on('engulf_keep', () => {
+  gameAudio.playEngulfResolve('keep');
+  livingPulse.trigger('evolve');
+});
+combat.on('hero_hit', (ev) => {
+  gameAudio.playHit(ev.strength ?? 0.65);
+  livingPulse.trigger('hero_hit');
+});
+combat.on('lysis', () => {
+  gameAudio.playLysis();
+  livingPulse.trigger('lysis');
+});
+combat.on('telegraph', (ev) => {
+  let pan = 0;
+  const pos = ev?.agent?.position;
+  if (pos) {
+    camera.updateMatrixWorld();
+    _camRight.setFromMatrixColumn(camera.matrixWorld, 0).normalize();
+    _toTelegraph.subVectors(pos, hero.group.position);
+    const dist = Math.max(_toTelegraph.length(), 0.5);
+    pan = THREE.MathUtils.clamp(_toTelegraph.dot(_camRight) / dist, -0.9, 0.9);
+  }
+  gameAudio.playTelegraph(pan);
+});
+combat.on('telegraph_broken', () => {
+  gameAudio.playTumble(true);
+  livingPulse.trigger('tumble_break');
+});
+combat.on('edna_pickup', () => gameAudio.playEdnaPickup());
+combat.on('low_energy', () => {
+  gameAudio.playUiTick('hover');
+  hud.wakeDock(1.2);
+});
+combat.on('need_pili', () => {
+  gameAudio.playUiTick('hover');
+  hud.wakeDock(1.2);
+});
+combat.on('sister_transfer', () => {
+  gameAudio.playDivide();
+  livingPulse.trigger('divide');
+  livingPulse.triggerBlink(0.62, 1.5);
+});
 combat.on('hero_death', () => {
   gameAudio.playLysis();
+  livingPulse.trigger('hero_hit');
+  livingPulse.triggerBlink(0.85, 1.2);
   if (evolutionUI.isOpen()) evolutionUI.close();
   if (discoveryUI.isOpen()) discoveryUI.close();
   syncModalPause();
@@ -477,83 +614,298 @@ combat.on('respawn', () => {
   syncModalPause();
 });
 
-discovery.on('scan', () => gameAudio.playDiscover(false));
-discovery.on('sequence', () => gameAudio.playDiscover(true));
-discovery.on('photo', () => gameAudio.playDiscover(false));
+discovery.on('sight', () => gameAudio.playSight());
+discovery.on('scan', () => {
+  gameAudio.playDiscover(false);
+  livingPulse.trigger('discover');
+  hud.wakeDock(1.8);
+});
+discovery.on('sequence', () => {
+  gameAudio.playDiscover(true);
+  livingPulse.trigger('discover');
+  hud.wakeDock(1.8);
+});
+discovery.on('photo', () => gameAudio.playUiTick('select'));
+
+// ----------------------------------------------------------------------------- Smart Context Action (R / Enter)
+let smartEngulfHeld = false;
+let smartActionConsumedR = false;
+let prevFoodSealWindow = false;
+const _feedKeys = {
+  has(code) {
+    if (code === 'KeyR') {
+      return (player.keys.has('KeyR') && !smartActionConsumedR) || smartEngulfHeld;
+    }
+    return player.keys.has(code);
+  },
+};
+const _smartAnchor = new THREE.Vector3();
+const _smartPrompt = { key: 'R', label: '', anchor: _smartAnchor, sealWindow: 0 };
+
+function handleSmartContextPress(code) {
+  // Priority 1: Engulf food clump or weakened/edible live organism (supports hold-release Clean Seal).
+  const hasEngulfAction = Boolean(
+    feeding.state.prompt ||
+      combat.state.engulfTarget ||
+      feeding.state.engulfing ||
+      combat.state.engulfActive,
+  );
+  if (hasEngulfAction) {
+    smartEngulfHeld = true;
+    smartActionConsumedR = false;
+    // Direct organism engulf fallback if feeding has no food prompt active yet.
+    if (!feeding.state.prompt && combat.state.engulfTarget && !combat.state.engulfActive) {
+      combat.tryEngulfOrganism(evolution.stats, { holdSeal: true });
+    }
+    return true;
+  }
+
+  // Priority 2: Toggle or latch Type IV Pili Grapple (live prey or dew structure ahead).
+  // (Cell division stays dedicated cleanly to U so R never accidentally divides mid-grapple.)
+  const aim = getAimDir();
+  if (combat.state.grappleActive || combat.getGrapplePreview(evolution.stats, aim)) {
+    if (code === 'KeyR') smartActionConsumedR = true;
+    combat.tryGrapple(evolution.stats, aim);
+    return true;
+  }
+
+  // Priority 3: Tap-to-lock Optical Scan on specimen currently in the optical reticle.
+  if (discovery._updateResult?.lockedTarget?.active) {
+    if (code === 'KeyR') smartActionConsumedR = true;
+    discovery.triggerClickScan();
+    return true;
+  }
+
+  return false;
+}
+
+function updateSmartActionIndicator() {
+  const sealWindow = Math.max(feeding.state.sealWindow || 0, combat.state.sealWindow || 0);
+  _hudExtra.sealWindow = sealWindow;
+
+  if (modalOpen || combat.state.dead || player.inspect) {
+    hud.setSmartActionPrompt(null);
+    return;
+  }
+
+  // Active Clean Seal window (food or live organism): drive brass-gold contraction ring directly on the pocket.
+  if (sealWindow > 0.05) {
+    const orgPos = combat.state.sealWindow > 0.05 ? combat.state.engulfActive?.agent?.position : null;
+    if (orgPos) {
+      _smartAnchor.copy(orgPos);
+      _smartPrompt.anchor = _smartAnchor;
+    } else if (feeding.vesicleTag?.visible) {
+      _smartPrompt.anchor = feeding.vesicleTag;
+    } else if (feeding.state.promptAnchor) {
+      _smartPrompt.anchor = feeding.state.promptAnchor;
+    } else {
+      _smartPrompt.anchor = hero.group;
+    }
+    _smartPrompt.key = 'R';
+    _smartPrompt.label = 'engulf';
+    _smartPrompt.sealWindow = sealWindow;
+    hud.setSmartActionPrompt(_smartPrompt);
+    return;
+  }
+
+  // Priority 1 (Engulf) lets Hud fall back directly to feeding.state.prompt / promptAnchor.
+  if (feeding.state.prompt || combat.state.engulfTarget) {
+    hud.setSmartActionPrompt(null);
+    return;
+  }
+
+  // Priority 2 (Grapple preview): show a delicate diegetic ring on the grappleable target ahead.
+  if (!combat.state.grappleActive) {
+    const preview = combat.getGrapplePreview(evolution.stats, getAimDir());
+    if (preview && preview.point) {
+      _smartAnchor.copy(preview.point);
+      _smartPrompt.key = 'R';
+      _smartPrompt.label = 'grapple';
+      _smartPrompt.anchor = _smartAnchor;
+      _smartPrompt.sealWindow = 0;
+      hud.setSmartActionPrompt(_smartPrompt);
+      return;
+    }
+  }
+  hud.setSmartActionPrompt(null);
+}
 
 // ----------------------------------------------------------------------------- Coordinated Keyboard Dispatch
+// Capture-phase authoritative Escape stack so Hud's probe listener never races with exiting Tab Inspect,
+// and Escape on <input type="range"> (clock slider) cleanly closes & blurs the Time/Optics popover.
+addEventListener(
+  'keydown',
+  (e) => {
+    if (e.code !== 'Escape' || intro?.active) return;
+    const tag = e.target?.tagName;
+    const isRange = tag === 'INPUT' && e.target?.type === 'range';
+    if (!isRange && (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.target?.isContentEditable)) return;
+    if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
+
+    if (evolutionUI.isOpen()) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      evolutionUI.close();
+    } else if (discoveryUI.isOpen()) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      discoveryUI.close();
+    } else if (combat.state.dead) {
+      return; // Autopsy uses Enter / Space (Continue) or T (Genome)
+    } else if (hud.closeTimePopover()) {
+      // Handles both Time/Optics popover (blurring range slider) AND unpinning a locked Probe organelle.
+      if (isRange) e.target?.blur?.();
+      e.preventDefault();
+      e.stopImmediatePropagation();
+    } else if (player.inspect) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      player.inspect = false;
+    }
+  },
+  true,
+);
+
 addEventListener('keydown', (e) => {
-  if (intro?.active) return;
   const tag = e.target?.tagName;
   if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.target?.isContentEditable) return;
   if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
 
+  // Global mute toggle works seamlessly during both live play and opening / First Morning replay.
+  if (e.code === 'KeyM') {
+    const nextMuted = gameAudio.toggleMute();
+    intro?.audio?.setMuted?.(nextMuted);
+    return;
+  }
+
+  if (intro?.active) return;
+
   switch (e.code) {
-    case 'KeyM':
-      gameAudio.toggleMute();
-      return;
     case 'KeyT':
       e.preventDefault();
       if (discoveryUI.isOpen()) discoveryUI.close();
       evolutionUI.toggle();
+      hud.wakeDock(1.8);
       return;
     case 'KeyJ':
     case 'KeyK':
       e.preventDefault();
       if (evolutionUI.isOpen()) evolutionUI.close();
       discoveryUI.toggle();
-      return;
-    case 'Escape':
-      if (evolutionUI.isOpen()) {
-        e.preventDefault();
-        evolutionUI.close();
-      } else if (discoveryUI.isOpen()) {
-        e.preventDefault();
-        discoveryUI.close();
-      } else if (combat.state.dead) {
-        return; // Autopsy requires explicit Respawn (or Genome button)
-      } else if (hud.closeTimePopover()) {
-        e.preventDefault();
-      }
+      hud.wakeDock(1.8);
       return;
     default:
       break;
   }
 
-  if (modalOpen || combat.state.dead) return;
+  // Mouseless keyboard respawn on Lysis Autopsy veil (Continue · Enter / Space).
+  if (combat.state.dead && !evolutionUI.isOpen() && !discoveryUI.isOpen()) {
+    if (e.code === 'Enter' || e.code === 'Space') {
+      e.preventDefault();
+      combat.respawn();
+      syncModalPause();
+    }
+    return;
+  }
+
+  if (modalOpen || combat.state.dead || player.inspect) return;
 
   switch (e.code) {
+    case 'KeyR':
+    case 'Enter':
+      if (e.code === 'Enter') e.preventDefault();
+      handleSmartContextPress(e.code);
+      return;
+    case 'KeyV':
+      discovery.triggerClickScan();
+      return;
     case 'KeyX':
-      combat.fireWeapon();
+      combat.fireWeapon(getAimDir());
       return;
     case 'KeyG':
-      combat.tryGrapple(evolution.stats);
+      combat.tryGrapple(evolution.stats, getAimDir());
       return;
     case 'KeyB':
       evolution.cycleWeapon();
+      hud.wakeDock(1.6);
       return;
     case 'KeyU':
       if (evolution.state.canDivide) evolution.divide();
       return;
     case 'Digit1':
-      if (combat.state.choicePending) combat.chooseEngulfAction('digest');
+      if (combat.state.choiceModalActive) combat.chooseEngulfAction('digest');
       else if (evolution.stats.canShapeShift) evolution.setForm('rod');
       return;
     case 'Digit2':
-      if (combat.state.choicePending) combat.chooseEngulfAction('dissect');
-      else if (evolution.stats.canShapeShift) evolution.setForm('sphere');
+      if (combat.state.choiceModalActive) {
+        if (combat.state.choicePending?.canDissect) combat.chooseEngulfAction('dissect');
+      } else if (evolution.stats.canShapeShift) {
+        evolution.setForm('sphere');
+      }
       return;
     case 'Digit3':
-      if (combat.state.choicePending) combat.chooseEngulfAction('keep');
-      else if (evolution.stats.canShapeShift) evolution.setForm('sheet');
+      if (combat.state.choiceModalActive) {
+        if (combat.state.choicePending?.canKeep) combat.chooseEngulfAction('keep');
+      } else if (evolution.stats.canShapeShift) {
+        evolution.setForm('sheet');
+      }
       return;
     case 'Digit4':
-      if (!combat.state.choicePending && evolution.stats.canShapeShift) evolution.setForm('tendril');
+      if (!combat.state.choiceModalActive && evolution.stats.canShapeShift) evolution.setForm('tendril');
       return;
     default:
       break;
   }
 });
+
+addEventListener('keyup', (e) => {
+  if (e.code === 'KeyR' || e.code === 'Enter') {
+    if (smartEngulfHeld || e.code === 'KeyR') {
+      combat.releaseEngulfSeal();
+    }
+    smartEngulfHeld = false;
+    if (e.code === 'KeyR') smartActionConsumedR = false;
+  }
+});
+
+addEventListener('blur', () => {
+  smartEngulfHeld = false;
+  smartActionConsumedR = false;
+});
+
+// ----------------------------------------------------------------------------- Ecological Telemetry (Zero GC)
+const _ecoTelemetry = { threat: 0, biolum: 0 };
+function sampleEcosystemTelemetry(dayState) {
+  let threat = 0;
+  let biolum = 0;
+  const hp = hero.group.position;
+  const agents = ecosystem.agents;
+
+  if (evolution.stats.hasQuorumLux && dayState.night > 0.35) {
+    biolum = 0.85 * dayState.night;
+  }
+
+  for (let i = 0; i < agents.length; i++) {
+    const a = agents[i];
+    if (!a.alive || a.engulfed || a.isSister) continue;
+    const d2 = a.position.distanceToSquared(hp);
+    if (a.species.threat > 0 && d2 < 225) {
+      const dist = Math.sqrt(d2);
+      let tVal = THREE.MathUtils.clamp((13 - dist) / 10, 0, 1) * a.species.threat;
+      if (a.telegraph > 0) tVal = Math.max(tVal, 0.72 + 0.28 * Math.min(1, a.telegraph));
+      else if (a.targetHero) tVal = Math.max(tVal, 0.55);
+      if (tVal > threat) threat = tVal;
+    }
+    if (dayState.night > 0.35 && a.speciesId === 'vibrio_lux' && d2 < 256) {
+      const glow = THREE.MathUtils.clamp((16 - Math.sqrt(d2)) / 12, 0, 1) * (a.flockGlow ?? 0.5) * dayState.night;
+      if (glow > biolum) biolum = glow;
+    }
+  }
+
+  _ecoTelemetry.threat = THREE.MathUtils.clamp(threat, 0, 1);
+  _ecoTelemetry.biolum = THREE.MathUtils.clamp(biolum, 0, 1);
+  return _ecoTelemetry;
+}
 
 // ----------------------------------------------------------------------------- Automatic Ecological Phenomena Detection
 let phenomenaWait = 0.4;
@@ -677,45 +1029,204 @@ function checkDewSequencing(dt, dayState) {
   }
 }
 
+// ----------------------------------------------------------------------------- Shot 8, Watcher Rhythm & Post-Intro World Emergence
+const WORLD_REVEAL_DUR = 1.8;
+let worldReveal = 1; // 0..1 smooth misty depth emergence after intro handoff (1 immediately on ?nointro/?frames)
+const _revealDir = new THREE.Vector3();
+const _baseFogDensity = LOOK.cellEnvironment.fogDensity;
+
+const shot8 = {
+  shown: false,
+  swimSec: 0,
+  initialGlucose: metabolism.ledger.made.glucose,
+  firstBlinkTimer: -1,
+  ambientBlinkTimer: 82 + Math.random() * 28,
+};
+
+function stepWorldReveal(real) {
+  if (worldReveal >= 1) return;
+  worldReveal = Math.min(1, worldReveal + real / WORLD_REVEAL_DUR);
+  const inv = 1 - worldReveal;
+  const easeOut = inv * inv * inv; // cubic ease-out into resting place
+  dewWorld.group.position.copy(_revealDir).multiplyScalar(24 * easeOut);
+  ecosystem.group.position.copy(_revealDir).multiplyScalar(18 * easeOut);
+  const fogD = _baseFogDensity + 0.036 * easeOut;
+  water.setFogDensity(fogD);
+  cellPass.setEnvironment({ fogDensity: fogD });
+  if (worldReveal >= 1) {
+    dewWorld.group.position.set(0, 0, 0);
+    ecosystem.group.position.set(0, 0, 0);
+    water.setFogDensity(_baseFogDensity);
+    cellPass.setEnvironment({ fogDensity: _baseFogDensity });
+  }
+}
+
+function stepShot8AndWatcher(real, dayState) {
+  if (maxFrames < Infinity || modalOpen || combat.state.dead) return;
+
+  // Shot 8 ("First Play"): pure etched wordmark emerges 9 µm ahead after first meaningful act.
+  if (!shot8.shown) {
+    if (player.speed > 0.35) shot8.swimSec += real;
+    const ateGlucose = metabolism.ledger.made.glucose > shot8.initialGlucose;
+    if (shot8.swimSec >= 2.5 || ateGlucose) {
+      shot8.shown = true;
+      hud.showShot8Title(hero, camera);
+      shot8.firstBlinkTimer = 12.0;
+    }
+    return;
+  }
+
+  // First Blink: 12 s after Shot 8, the child's shadow sweeps gently overhead across the meniscus.
+  if (shot8.firstBlinkTimer > 0) {
+    shot8.firstBlinkTimer -= real;
+    if (shot8.firstBlinkTimer <= 0) {
+      shot8.firstBlinkTimer = -1;
+      livingPulse.triggerBlink(0.52, 3.2);
+      shot8.ambientBlinkTimer = 75 + Math.random() * 35;
+    }
+    return;
+  }
+
+  // Daylight ambient watcher rhythm: every 75–110 s during sunlit hours, a quiet shadow pass drifts overhead.
+  if (dayState.night < 0.45) {
+    shot8.ambientBlinkTimer -= real;
+    if (shot8.ambientBlinkTimer <= 0) {
+      livingPulse.triggerBlink(0.42, 4.0);
+      shot8.ambientBlinkTimer = 75 + Math.random() * 35;
+    }
+  }
+}
+
 // ----------------------------------------------------------------------------- Pre-Allocated Frame Scratch Objects (Zero GC)
 const _envSample = { light: 1, uv: 0, inShade: 0, oxygen: 1, tempC: 18, nutrients: 0 };
 const _discoverableGroups = [null, null];
-const _playerOpts = { evoStats: evolution.stats, dewWorld, combat };
+const _playerOpts = { evoStats: evolution.stats, dewWorld, ecosystem, combat };
 const _metabOpts = { thrust: 0, oxygen: 1, light: 1, evoStats: evolution.stats };
-const _feedOpts = { keys: player.keys, inspect: false, oxygen: 1, evoStats: evolution.stats, evolution, combat, ecosystem };
+const _feedOpts = { keys: _feedKeys, inspect: false, oxygen: 1, evoStats: evolution.stats, evolution, combat, ecosystem };
 const _ecoOpts = { hero, player, feeding, dewWorld, dayState: envState, evolution, evoStats: evolution.stats, combat, camera };
 const _combatOpts = { hero, player, metabolism, ecosystem, evolution, evoStats: evolution.stats, feeding, dewWorld, look, discovery, dayState: envState };
 const _discOpts = { camera, heroPos: hero.group.position, discoverables: _discoverableGroups, scanning: false, evoStats: evolution.stats, timePhase: 'Morning' };
 const _discUiOpts = { inspect: false, hidden: false };
-const _audioOpts = { speed: 0, bursting: false, night: 0, scanning: false, scanProgress: 0 };
-const _hudExtra = { dayNight, dayState: envState, evolution, combat, discovery, ecosystem, perf, audio: gameAudio };
+const _pulseInputs = {
+  hour: 10,
+  night: 0,
+  pmfFraction: 0.75,
+  atp: 0.7,
+  atpPerSec: 0,
+  oxygen: 1,
+  speed: 0,
+  bursting: false,
+  scanning: false,
+  uvStress: 0,
+  inShade: false,
+  threat: 0,
+  integrityFrac: 1,
+  biolum: 0,
+  modalOpen: false,
+  inspect: false,
+  choiceSlow: false,
+  disableTimeDip: false,
+};
+const _audioOpts = {
+  speed: 0,
+  bursting: false,
+  night: 0,
+  hour: 10,
+  scanning: false,
+  scanProgress: 0,
+  pulse: livingPulse.state,
+  oxygen: 1,
+  metabMode: 'respiration',
+  uvStress: 0,
+  inShade: false,
+  threat: 0,
+  wonder: 0.5,
+  biolum: 0,
+  inspect: false,
+  modalOpen: false,
+};
+const _hudExtra = { dayNight, dayState: envState, evolution, combat, discovery, ecosystem, perf, audio: gameAudio, pulse: livingPulse.state, sealWindow: 0 };
+const _modalIdleDrive = { thrust: 0, bundle: 0.55, omega: 4.2 };
 
-// ----------------------------------------------------------------------------- Main Animation Loop
+// ----------------------------------------------------------------------------- Intro & First Morning Lifecycle
 let frames = 0;
 let gameAudioPrewarmed = false;
 const timer = new THREE.Timer();
 let t = 0;
 
-function completeIntroHandoff() {
+function hideGameplayForOpening() {
+  dewWorld.group.visible = false;
+  ecosystem.setVisible(false);
+  if (combat.group) combat.group.visible = false;
+  discoveryHost.style.display = 'none';
+  hud.show(false, 0);
+  look.setDofEnabled(false);
+}
+
+function completeIntroHandoff({ preserveWorld = introPreserveWorld } = {}) {
   if (introHandedOff) return;
   introHandedOff = true;
+  introPreserveWorld = false;
+  prevFoodSealWindow = false;
+
+  if (intro?.audio) lastIntroAudio = intro.audio;
+
+  // Carry any held swim/orbit keys cleanly across the opening-to-gameplay seam (zero stall).
+  const heldKeys = intro?.getHeldKeys?.() || intro?.keys;
+  if (heldKeys) player.seedHeldKeys?.(heldKeys);
+
+  // Seamless shared-context audio handoff: zero ambience dropout across the crossing/glide.
   gameAudio.enabled = true;
   if (!gameAudio.on) {
     const sharedCtx = intro?.audio?.getSharedContext?.();
     if (sharedCtx) {
-      gameAudio.attachContext(sharedCtx, intro.audio);
-    } else {
-      intro?.audio?.releaseAmbience?.(1.2);
+      gameAudio.attachContext(sharedCtx, intro.audio, { deferHandoff: true });
     }
   }
+  if (gameAudio.on) {
+    if (gameAudio.master && !gameAudio.muted) {
+      const now = gameAudio.now;
+      gameAudio.master.gain.setTargetAtTime(0.82, now, 0.35);
+    }
+    if (intro?.audio && gameAudio._introAudio !== intro.audio) {
+      intro.audio.retire?.(1.4);
+    }
+    gameAudio.activateHandoff(1.8);
+  } else {
+    intro?.audio?.releaseAmbience?.(1.4);
+  }
+
+  // Smoothly crossfade from Intro Morning (9.5h) into live clock unless returning to preserved world or pinned ?hour.
+  if (!preserveWorld && !params.has('hour') && maxFrames === Infinity) {
+    dayNight.transitionFrom(9.5, 3.5);
+  } else {
+    dayNight.update(0);
+  }
+
+  // Smooth 1.8 s misty depth emergence on fresh intro handoff; instant visibility on replay/headless.
+  if (!preserveWorld && maxFrames === Infinity) {
+    camera.getWorldDirection(_revealDir);
+    ecosystem.scatter(camera);
+    worldReveal = 0;
+    dewWorld.group.position.copy(_revealDir).multiplyScalar(24);
+    ecosystem.group.position.copy(_revealDir).multiplyScalar(18);
+    water.setFogDensity(_baseFogDensity + 0.036);
+    cellPass.setEnvironment({ fogDensity: _baseFogDensity + 0.036 });
+  } else {
+    worldReveal = 1;
+    dewWorld.group.position.set(0, 0, 0);
+    ecosystem.group.position.set(0, 0, 0);
+  }
+
   dewWorld.group.visible = true;
   ecosystem.setVisible(true);
   if (combat.group) combat.group.visible = true;
   discoveryHost.style.display = '';
+  look.setDofEnabled(true);
   hud.show(true, 0.8);
-  dayNight.update(0);
   syncModalPause();
-  // Reset governor after intro so any transition work never causes an immediate post-handoff tier drop.
+
+  // Reset governor after opening so transition work never triggers an immediate post-handoff tier drop.
   governor.ema = 1 / 60;
   governor.cooldown = 2.0;
   governor.wait = 2.0;
@@ -723,6 +1234,64 @@ function completeIntroHandoff() {
   perf.fps = 60;
 }
 
+// Mid-game Codex replay of The First Morning (preserves live camera, hero, and world pose cleanly).
+function startFirstMorningReplay() {
+  if (intro?.active || morningLoading) return;
+  morningLoading = true;
+  if (evolutionUI.isOpen()) evolutionUI.close();
+  if (discoveryUI.isOpen()) discoveryUI.close();
+  hud.closePopovers();
+  player.inspect = false;
+  syncModalPause();
+
+  introHandedOff = false;
+  introPreserveWorld = true;
+  gameAudioPrewarmed = false;
+
+  // Softly fade live gameplay audio down while The First Morning plays its own dawn score.
+  gameAudio.enabled = false;
+  if (gameAudio.on && gameAudio.master) {
+    gameAudio.master.gain.setTargetAtTime(0, gameAudio.now, 0.22);
+  }
+  hideGameplayForOpening();
+
+  import('./morning.js')
+    .then(({ playFirstMorning }) => {
+      morningLoading = false;
+      intro = playFirstMorning({
+        renderer,
+        composer,
+        look,
+        scene,
+        camera,
+        controls,
+        cellPass,
+        water,
+        hero,
+        neighbours,
+        player,
+        hud,
+        feeding,
+        params,
+        iconUrl,
+        preroll: false,
+        autoDive: false,
+        replay: true,
+        preserveWorld: true,
+        audio: lastIntroAudio,
+        onFinish: () => completeIntroHandoff({ preserveWorld: true }),
+      });
+      intro.audio?.setMuted?.(gameAudio.muted);
+      window.codon.intro = intro;
+    })
+    .catch((err) => {
+      morningLoading = false;
+      console.warn('First Morning failed to load; returning to drop.', err);
+      completeIntroHandoff({ preserveWorld: true });
+    });
+}
+
+// ----------------------------------------------------------------------------- Main Animation Loop
 function frame(now) {
   timer.update(now);
   const raw = timer.getDelta();
@@ -737,12 +1306,12 @@ function frame(now) {
   }
 
   let opening = Boolean(intro?.active);
-  const dt = opening ? real * intro.timeScale : modalOpen ? 0 : real * (player.inspect ? 0.25 : 1);
-  t += dt;
-  clock.uTime.value = t;
-  if (lens.uniforms.uTime) lens.uniforms.uTime.value = t;
-
   if (opening) {
+    const dtOpening = real * intro.timeScale;
+    t += dtOpening;
+    clock.uTime.value = t;
+    if (lens.uniforms.uTime) lens.uniforms.uTime.value = t;
+
     intro.update(real);
     if (!intro.active && !introHandedOff) {
       completeIntroHandoff();
@@ -751,28 +1320,66 @@ function frame(now) {
   }
 
   if (opening) {
-    // Pre-warm GameAudio's procedural noise & Brownian water buffers on an idle tick during the
-    // final MicroIntro glide (~2 s before handoff) so Frame 1 of gameplay stays stall-free.
+    // Pre-warm GameAudio's procedural aquatic reverb & Brownian water buffers on an idle tick during
+    // the final MicroIntro glide (~2 s before handoff) with deferHandoff so intro tide never drops out.
     if (!gameAudioPrewarmed && intro.state === 'micro' && intro.micro?.glideAt != null && intro.audio?.on) {
       gameAudioPrewarmed = true;
       const warmAudio = () => {
         if (gameAudio.on) return;
         const sharedCtx = intro?.audio?.getSharedContext?.();
-        if (sharedCtx) gameAudio.attachContext(sharedCtx, intro.audio);
+        if (sharedCtx) gameAudio.attachContext(sharedCtx, intro.audio, { deferHandoff: true });
       };
       if (typeof requestIdleCallback === 'function') requestIdleCallback(warmAudio, { timeout: 200 });
       else setTimeout(warmAudio, 16);
     }
     if (!intro.inGarden) {
-      neighbours.update(dt);
+      const dtMicro = real * intro.timeScale;
+      neighbours.update(dtMicro);
       water.update(camera, intro.focus ?? camera.position.distanceTo(hero.group.position));
       hud.update(real, camera, player, metabolism.state, feeding.state);
     }
   } else {
     const dayState = dayNight.update(real);
     const env = dayNight.sampleAt(hero.group.position, dewWorld, ecosystem, _envSample);
+    const ecoTel = sampleEcosystemTelemetry(dayState);
+    const discResPrev = discovery._updateResult;
+
+    // Step unified Living Pulse & viscous time-dilation envelope before world simulation.
+    _pulseInputs.hour = dayState.hour;
+    _pulseInputs.night = dayState.night;
+    _pulseInputs.pmfFraction = metabolism.state.pmfFraction ?? 0.75;
+    _pulseInputs.atp = metabolism.state.atp ?? 0.7;
+    _pulseInputs.atpPerSec = metabolism.state.rates?.atpPerSec ?? 0;
+    _pulseInputs.oxygen = env.oxygen;
+    _pulseInputs.speed = modalOpen ? 0 : player.speed;
+    _pulseInputs.bursting = !modalOpen && player.bursting;
+    _pulseInputs.scanning = !modalOpen && Boolean(discResPrev?.scanning);
+    _pulseInputs.uvStress = combat.state.uvStress ?? 0;
+    _pulseInputs.inShade = Boolean(combat.state.inShade);
+    _pulseInputs.threat = ecoTel.threat;
+    _pulseInputs.integrityFrac = combat.state.integrity / Math.max(1, combat.state.maxIntegrity || 100);
+    _pulseInputs.biolum = ecoTel.biolum;
+    _pulseInputs.modalOpen = modalOpen;
+    _pulseInputs.inspect = player.inspect;
+    _pulseInputs.choiceSlow = Boolean(combat.state.choiceModalActive);
+    _pulseInputs.disableTimeDip = maxFrames < Infinity;
+
+    const pulseStep = livingPulse.update(real, _pulseInputs);
+    const dt =
+      maxFrames < Infinity
+        ? (modalOpen ? 0 : real * (player.inspect ? 0.25 : 1))
+        : pulseStep.simDt;
+
+    t += dt;
+    clock.uTime.value = t;
+    if (lens.uniforms.uTime) lens.uniforms.uTime.value = t;
+
+    stepWorldReveal(real);
+    stepShot8AndWatcher(real, dayState);
+    water.setShade(livingPulse.state.blink, livingPulse.state.blinkDir);
 
     if (!modalOpen) {
+      _playerOpts.dewWorld = worldReveal >= 1 ? dewWorld : null;
       const drive = player.update(dt, _playerOpts);
       _metabOpts.thrust = player.requested;
       _metabOpts.oxygen = env.oxygen;
@@ -784,40 +1391,84 @@ function frame(now) {
       _feedOpts.inspect = player.inspect;
       _feedOpts.oxygen = env.oxygen;
       feeding.update(dt, _feedOpts);
+      const foodSealNow = (feeding.state.sealWindow || 0) > 0.05;
+      if (foodSealNow && !prevFoodSealWindow) gameAudio.playSealWindowReady();
+      prevFoodSealWindow = foodSealNow;
       neighbours.update(dt);
 
       dewWorld.update(dt, hero.group.position, dayState);
+      const worldSettled = worldReveal >= 0.95;
       _ecoOpts.dayState = dayState;
+      _ecoOpts.combat = worldSettled ? combat : null;
       ecosystem.update(dt, _ecoOpts);
-      _combatOpts.dayState = dayState;
-      combat.update(dt, _combatOpts);
+      if (!worldSettled) {
+        // Hold predator hero-locks during the 1.8 s post-intro misty emergence.
+        const agents = ecosystem.agents;
+        for (let i = 0; i < agents.length; i++) {
+          agents[i].targetHero = false;
+          agents[i].telegraph = 0;
+        }
+      } else {
+        _combatOpts.dayState = dayState;
+        combat.update(dt, _combatOpts);
+      }
 
       player.follow(real);
       hud.zoom(real, camera, controls.target, player.inspect);
       controls.update();
-      checkPhenomena(real, dayState, env);
-      checkDewSequencing(real, dayState);
+      if (worldSettled) {
+        checkPhenomena(real, dayState, env);
+        checkDewSequencing(real, dayState);
+      }
+    } else if (dt > 0) {
+      // Serene 0.05× living suspension behind Genome/Codex optical glass (zero lethal combat ticks).
+      hero.update(dt, _modalIdleDrive);
+      dewWorld.update(dt, hero.group.position, dayState);
+      neighbours.update(dt);
     }
 
-    _discoverableGroups[0] = ecosystem.getDiscoverables();
-    _discoverableGroups[1] = dewWorld.getDiscoverables();
-    _discOpts.scanning = !modalOpen && player.keys.has('KeyV');
+    const discActive = !modalOpen && worldReveal >= 0.9;
+    _discoverableGroups[0] = discActive ? ecosystem.getDiscoverables() : null;
+    _discoverableGroups[1] = discActive ? dewWorld.getDiscoverables() : null;
+    _discOpts.scanning = discActive && !player.inspect && player.keys.has('KeyV');
     _discOpts.timePhase = dayState.phase;
-    const discState = discovery.update(modalOpen ? 0 : real, _discOpts);
+    const discState = discovery.update(discActive ? real : 0, _discOpts);
     _discUiOpts.inspect = player.inspect;
-    _discUiOpts.hidden = modalOpen;
+    _discUiOpts.hidden = modalOpen || player.inspect || worldReveal < 0.9;
     discoveryUI.update(discState, _discUiOpts);
 
+    updateSmartActionIndicator();
+
+    // Rich biological & musical telemetry into GameAudio
+    gameAudio.setModalDamp(modalOpen);
+    gameAudio.setInspect(player.inspect);
     _audioOpts.speed = modalOpen ? 0 : player.speed;
     _audioOpts.bursting = !modalOpen && player.bursting;
     _audioOpts.night = dayState.night;
+    _audioOpts.hour = dayState.hour;
     _audioOpts.scanning = Boolean(discState.scanning);
     _audioOpts.scanProgress = discState.scanProgress || 0;
+    _audioOpts.pulse = livingPulse.state;
+    _audioOpts.oxygen = env.oxygen;
+    _audioOpts.metabMode = metabolism.state.mode || 'respiration';
+    _audioOpts.uvStress = combat.state.uvStress ?? 0;
+    _audioOpts.inShade = Boolean(combat.state.inShade);
+    _audioOpts.threat = ecoTel.threat;
+    _audioOpts.wonder = livingPulse.state.wonder;
+    _audioOpts.biolum = ecoTel.biolum;
+    _audioOpts.inspect = player.inspect;
+    _audioOpts.modalOpen = modalOpen;
     gameAudio.update(real, _audioOpts);
 
-    water.update(camera, camera.position.distanceTo(hero.group.position));
+    // Sync water focus & Microscope Optical DoF depth/focus distance
+    const focusDist = camera.position.distanceTo(hero.group.position);
+    water.update(camera, focusDist);
+    look.setDepthTexture(look.scenePass.depthTexture, camera.near, camera.far);
+    look.setFocusDistance(focusDist, player.inspect ? 1.15 : 1.6);
+
     hud.setNight(dayState.night);
     _hudExtra.dayState = dayState;
+    _hudExtra.pulse = livingPulse.state;
     hud.update(real, camera, player, metabolism.state, feeding.state, _hudExtra);
   }
 
@@ -843,6 +1494,7 @@ window.codon = {
   look,
   renderer,
   intro,
+  livingPulse,
   governor,
   perf,
   dayNight,
@@ -858,16 +1510,46 @@ window.codon = {
   gameAudio,
   hud,
   setQualityTier,
+  playFirstMorning: startFirstMorningReplay,
 };
 
-// Boot: lazy-load Intro only when first-launch or explicitly requested (?intro).
-if (playIntro) {
-  dewWorld.group.visible = false;
-  ecosystem.setVisible(false);
-  if (combat.group) combat.group.visible = false;
-  discoveryHost.style.display = 'none';
-  hud.show(false, 0);
-
+// Boot: lazy-load Opening (?morning or first-launch / ?intro) only when requested.
+if (playMorning) {
+  hideGameplayForOpening();
+  import('./morning.js')
+    .then(({ playFirstMorning }) => {
+      intro = playFirstMorning({
+        renderer,
+        composer,
+        look,
+        scene,
+        camera,
+        controls,
+        cellPass,
+        water,
+        hero,
+        neighbours,
+        player,
+        hud,
+        feeding,
+        params,
+        iconUrl,
+        preroll: maxFrames === Infinity,
+        autoDive: false,
+        replay: true,
+        onFinish: () => completeIntroHandoff(),
+      });
+      intro.audio?.setMuted?.(gameAudio.muted);
+      window.codon.intro = intro;
+      renderer.setAnimationLoop(frame);
+    })
+    .catch((err) => {
+      console.warn('First Morning failed to load; starting gameplay directly.', err);
+      completeIntroHandoff({ preserveWorld: true });
+      renderer.setAnimationLoop(frame);
+    });
+} else if (playIntro) {
+  hideGameplayForOpening();
   import('./intro.js')
     .then(({ Intro }) => {
       intro = new Intro({
@@ -886,18 +1568,15 @@ if (playIntro) {
         feeding,
         params,
         iconUrl,
+        onFinish: () => completeIntroHandoff(),
       });
+      intro.audio?.setMuted?.(gameAudio.muted);
       window.codon.intro = intro;
       renderer.setAnimationLoop(frame);
     })
     .catch((err) => {
       console.warn('Intro failed to load; starting gameplay directly.', err);
-      gameAudio.enabled = true;
-      dewWorld.group.visible = true;
-      ecosystem.setVisible(true);
-      if (combat.group) combat.group.visible = true;
-      discoveryHost.style.display = '';
-      hud.show(true, 0);
+      completeIntroHandoff({ preserveWorld: true });
       renderer.setAnimationLoop(frame);
     });
 } else {
