@@ -1,5 +1,5 @@
-// Visual-first dark-field microscopy UI for Codon's Evolution Trees & Living Codon Wheel.
-// Pure DOM + inline procedural SVG (zero external libraries, zero backdrop-filter blur, zero per-frame work when closed).
+// Etched Glass & Light optical UI for Codon's Living Codon Wheel & Evolution Trees.
+// Pure DOM + inline procedural SVG (zero external libraries, zero backdrop-filter, zero work when closed).
 
 import {
   SUBDOMAINS,
@@ -25,21 +25,23 @@ const STYLE_ID = 'codon-evo-styles';
 const TREE_W = 900;
 const TREE_H = 520;
 const COL_PCT = [17.5, 50, 82.5];
-const TIER_PCT = [12.5, 37, 61.5, 86];
+const TIER_PCT = [13, 37.5, 62, 86.5];
 
-// Coordinates on a 720x620 SVG canvas for the radial Living Codon Wheel overview.
+// Coordinates on a 720x600 SVG canvas for the radial Living Codon Wheel overview.
 const WHEEL_W = 720;
-const WHEEL_H = 620;
+const WHEEL_H = 600;
 const WHEEL_CX = 360;
-const WHEEL_CY = 310;
-const WHEEL_RADII = [106, 144, 182, 220];
+const WHEEL_CY = 300;
+const WHEEL_RADII = [104, 141, 178, 215];
 
-// Curated visual effect delta bars for all 48 evolution nodes (green +, amber -, cyan feature).
+const TAB_ORDER = ['wheel', ...SUBDOMAINS.map((s) => s.id)];
+
+// Curated visual effect delta bars for all 48 evolution nodes (updated for 6-DOF ergonomic controls).
 const NODE_DELTAS = Object.freeze({
   // Movement
   flagellar_bundle: [
-    { label: 'Swim & Burst', val: 'RMB', pct: 68, kind: 'feat' },
-    { label: 'Tumble', val: 'F', pct: 55, kind: 'feat' },
+    { label: 'Proton Burst', val: 'Shift', pct: 68, kind: 'feat' },
+    { label: 'Evade Tumble', val: 'F', pct: 55, kind: 'feat' },
     { label: 'Unbraced Stators', val: 'slow', pct: 42, kind: 'neg' },
   ],
   motor_array: [
@@ -48,11 +50,11 @@ const NODE_DELTAS = Object.freeze({
     { label: 'Detection', val: '+20%', pct: 48, kind: 'neg' },
   ],
   shape_program: [
-    { label: 'Live Morph Forms', val: '1–4', pct: 88, kind: 'feat' },
+    { label: 'Morph Forms', val: '1–4', pct: 88, kind: 'feat' },
     { label: 'Stance Trade-offs', val: 'active', pct: 45, kind: 'neg' },
   ],
   pili_grapple: [
-    { label: 'Grapple Tether', val: '12 µm', pct: 76, kind: 'feat' },
+    { label: 'Grapple Tether', val: 'G · 12 µm', pct: 76, kind: 'feat' },
     { label: 'Pull Force', val: '110 pN', pct: 68, kind: 'pos' },
     { label: 'ATP per Pull', val: 'spend', pct: 38, kind: 'neg' },
   ],
@@ -82,7 +84,7 @@ const NODE_DELTAS = Object.freeze({
   // Membrane
   naked_jelly: [
     { label: 'Flexible Morph', val: 'enabled', pct: 74, kind: 'feat' },
-    { label: 'Endocytosis', val: 'R', pct: 66, kind: 'feat' },
+    { label: 'Engulf / Action', val: 'R', pct: 66, kind: 'feat' },
     { label: 'Rigid Armour', val: '0%', pct: 56, kind: 'neg' },
   ],
   excess_membrane: [
@@ -166,43 +168,43 @@ const NODE_DELTAS = Object.freeze({
 
   // Weapons
   secreted_hydrolase: [
-    { label: 'Enzyme Cloud', val: '18 dmg', pct: 52, kind: 'pos' },
+    { label: 'Enzyme Cloud', val: 'X · 18 dmg', pct: 52, kind: 'pos' },
     { label: 'Pulse Range', val: '4.5 µm', pct: 58, kind: 'feat' },
     { label: 'Public Good', val: 'shared', pct: 44, kind: 'neg' },
   ],
   tethered_hydrolase: [
-    { label: 'Contact Dmg', val: '24 dmg', pct: 64, kind: 'pos' },
+    { label: 'Contact Strike', val: 'X · 24 dmg', pct: 64, kind: 'pos' },
     { label: 'Sugar Uptake', val: '+20%', pct: 58, kind: 'pos' },
     { label: 'Strike Bonus', val: '+15%', pct: 50, kind: 'pos' },
     { label: 'Short Reach', val: '2.8 µm', pct: 44, kind: 'neg' },
   ],
   t6ss_spear: [
-    { label: 'Lance Impact', val: '42 dmg', pct: 88, kind: 'pos' },
+    { label: 'Lance Impact', val: 'X · 42 dmg', pct: 88, kind: 'pos' },
     { label: 'Front Spear', val: '3.6 µm', pct: 62, kind: 'feat' },
     { label: 'Reload Cost', val: '7 ATP', pct: 52, kind: 'neg' },
   ],
   colicin_cloud: [
-    { label: 'Toxin Plume', val: '30 dmg', pct: 72, kind: 'pos' },
+    { label: 'Toxin Plume', val: 'X · 30 dmg', pct: 72, kind: 'pos' },
     { label: 'Corrosive Area', val: '5.5 µm', pct: 70, kind: 'feat' },
     { label: 'Energy & Alert', val: '8 ATP', pct: 56, kind: 'neg' },
   ],
   vesicle_decoys: [
-    { label: 'Hijacks Locks', val: 'lure', pct: 84, kind: 'feat' },
+    { label: 'Hijacks Locks', val: 'X · lure', pct: 84, kind: 'feat' },
     { label: 'Decoy Radius', val: '6.5 µm', pct: 72, kind: 'feat' },
     { label: 'Direct Damage', val: '6 dmg', pct: 32, kind: 'neg' },
   ],
   tailocin_dart: [
-    { label: 'Ballistic Dart', val: '34 dmg', pct: 78, kind: 'pos' },
+    { label: 'Ballistic Dart', val: 'X · 34 dmg', pct: 78, kind: 'pos' },
     { label: 'Range & Stall', val: '11 µm', pct: 86, kind: 'feat' },
     { label: 'Aimed Shot', val: '8 ATP', pct: 50, kind: 'neg' },
   ],
   ros_burst: [
-    { label: '360° Shockwave', val: '38 dmg', pct: 82, kind: 'pos' },
+    { label: '360° Shockwave', val: 'X · 38 dmg', pct: 82, kind: 'pos' },
     { label: 'Repels Swarms', val: '6.2 µm', pct: 76, kind: 'feat' },
     { label: 'Heavy H⁺ Drain', val: '12 PMF', pct: 68, kind: 'neg' },
   ],
   flagellar_harpoon: [
-    { label: 'Harpoon Dmg', val: '44 dmg', pct: 92, kind: 'pos' },
+    { label: 'Harpoon Strike', val: 'X · 44 dmg', pct: 92, kind: 'pos' },
     { label: 'Reel & Skewer', val: '16 µm', pct: 94, kind: 'feat' },
     { label: 'Proteome Load', val: '11P', pct: 60, kind: 'neg' },
   ],
@@ -294,12 +296,12 @@ const NODE_DELTAS = Object.freeze({
   ],
 });
 
-// Outer RNA nucleotide quadrants & codon ticks for the Living Codon Wheel.
+// Outer RNA nucleotide quadrants & codon ticks for the Living Codon Wheel (harmonized optical palette).
 const RNA_QUADRANTS = Object.freeze([
-  { base: 'A', color: '#4ce0c0', startDeg: -86, endDeg: -4, labelDeg: -45, codons: ['AUG', 'AAC', 'AGG'] },
-  { base: 'U', color: '#f2ba49', startDeg: 4, endDeg: 86, labelDeg: 45, codons: ['UGG', 'UUC', 'UAC'] },
-  { base: 'G', color: '#45d6f0', startDeg: 94, endDeg: 176, labelDeg: 135, codons: ['GCA', 'GGU', 'GAU'] },
-  { base: 'C', color: '#b78bfa', startDeg: 184, endDeg: 266, labelDeg: 225, codons: ['CAG', 'CUC', 'CGA'] },
+  { base: 'A', color: '#6ad4bc', startDeg: -86, endDeg: -4, labelDeg: -45, codons: ['AUG', 'AAC', 'AGG'] },
+  { base: 'U', color: '#e5ba62', startDeg: 4, endDeg: 86, labelDeg: 45, codons: ['UGG', 'UUC', 'UAC'] },
+  { base: 'G', color: '#72cfe3', startDeg: 94, endDeg: 176, labelDeg: 135, codons: ['GCA', 'GGU', 'GAU'] },
+  { base: 'C', color: '#b394e6', startDeg: 184, endDeg: 266, labelDeg: 225, codons: ['CAG', 'CUC', 'CGA'] },
 ]);
 
 function esc(str) {
@@ -334,482 +336,303 @@ function arcPath(cx, cy, r, startDeg, endDeg) {
   return `M ${p1.x.toFixed(1)} ${p1.y.toFixed(1)} A ${r} ${r} 0 ${large} 1 ${p2.x.toFixed(1)} ${p2.y.toFixed(1)}`;
 }
 
-function firstSentence(text, maxLen = 116) {
-  const clean = String(text || '').trim();
-  if (clean.length <= maxLen) return clean;
-  const idx = clean.indexOf('.');
-  if (idx > 24 && idx <= maxLen) return clean.slice(0, idx + 1);
-  return `${clean.slice(0, maxLen - 1).trimEnd()}…`;
+// Player-facing optical honesty label (strips internal meta phrases like "Codon staging").
+function displayHonestyLabel(node, badge) {
+  if (node.honesty === 'Codon staging') return 'Scaled';
+  if (node.honesty === 'Codon invention') {
+    if (node.honestySub && /^road not taken/i.test(node.honestySub)) return 'Road not taken';
+    return 'Invention';
+  }
+  return badge?.label || 'Established';
 }
 
-function renderMiniRing(frac, color, size = 24, strokeWidth = 2.6, track = 'rgba(130, 224, 212, 0.16)') {
-  const r = (size - strokeWidth) / 2;
-  const c = 2 * Math.PI * r;
-  const clamped = Math.max(0, Math.min(1, frac));
-  const dash = `${(c * clamped).toFixed(1)} ${c.toFixed(1)}`;
-  const half = size / 2;
-  return `<svg class="evo-mini-ring" width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" aria-hidden="true">
-    <circle cx="${half}" cy="${half}" r="${r.toFixed(1)}" fill="none" stroke="${track}" stroke-width="${strokeWidth}"/>
-    <circle cx="${half}" cy="${half}" r="${r.toFixed(1)}" fill="none" stroke="${color}" stroke-width="${strokeWidth}" stroke-linecap="round" stroke-dasharray="${dash}" transform="rotate(-90 ${half} ${half})"/>
-  </svg>`;
-}
-
-function renderRadialGauge(label, valueText, frac, color) {
-  const size = 48;
-  const r = 19;
-  const c = 2 * Math.PI * r;
-  const clamped = Math.max(0.04, Math.min(1, frac));
-  const dash = `${(c * clamped).toFixed(1)} ${c.toFixed(1)}`;
-  return `<div class="evo-gauge">
-    <div class="evo-gauge-ring">
-      <svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" aria-hidden="true">
-        <circle cx="24" cy="24" r="${r}" fill="rgba(7, 17, 26, 0.72)" stroke="rgba(130, 224, 212, 0.14)" stroke-width="3"/>
-        <circle cx="24" cy="24" r="${r}" fill="none" stroke="${color}" stroke-width="3" stroke-linecap="round" stroke-dasharray="${dash}" transform="rotate(-90 24 24)"/>
-      </svg>
-      <strong class="evo-gauge-val">${esc(valueText)}</strong>
-    </div>
-    <span class="evo-gauge-lbl">${esc(label)}</span>
-  </div>`;
+// Hide dev placeholder date stamps ("age unknown", "invented") while keeping meaningful deep-time stamps.
+function visibleDateStamp(stamp) {
+  const s = String(stamp || '').trim();
+  if (!s) return '';
+  if (/^(age unknown|invented)$/i.test(s)) return '';
+  return s.replace(/;\s*age unknown/i, '').trim();
 }
 
 function injectStyles() {
   if (typeof document === 'undefined' || document.getElementById(STYLE_ID)) return;
   const style = document.createElement('style');
   style.id = STYLE_ID;
-  style.textContent = `
+  style.textContent = /* css */ `
 .evo-overlay {
-  --evo-bg: linear-gradient(155deg, rgba(10, 22, 32, 0.96), rgba(6, 14, 22, 0.98));
-  --evo-surface: rgba(13, 27, 39, 0.92);
-  --evo-surface-2: rgba(18, 36, 50, 0.88);
-  --evo-stage-bg: radial-gradient(circle at 50% 48%, rgba(22, 54, 68, 0.42), rgba(7, 16, 24, 0.92) 72%);
-  --evo-backdrop: rgba(4, 10, 16, 0.68);
-  --evo-border: rgba(130, 224, 212, 0.17);
-  --evo-border-strong: rgba(130, 224, 212, 0.32);
-  --evo-ink: #eaf4f6;
-  --evo-ink-soft: #94b6be;
-  --evo-ink-muted: #658690;
-  --evo-mint: #4ce0c0;
-  --evo-mint-deep: #1fb595;
-  --evo-cyan: #45d6f0;
-  --evo-plum: #b78bfa;
-  --evo-gold: #f2ba49;
-  --evo-gold-bg: rgba(242, 186, 73, 0.15);
-  --evo-warn: #f2934b;
-  --evo-warn-bg: rgba(242, 147, 75, 0.16);
-  --evo-rose: #f06a7a;
-  --evo-rose-bg: rgba(240, 106, 122, 0.16);
-  --evo-shadow: 0 28px 80px rgba(0, 0, 0, 0.62), inset 0 1px 0 rgba(168, 240, 232, 0.12);
+  --e-ink: var(--ink, #e6f0ee);
+  --e-dim: var(--ink-dim, #9ab2b6);
+  --e-quiet: var(--ink-quiet, #6b838a);
+  --e-line: var(--hairline, rgba(214, 236, 232, 0.16));
+  --e-line-hi: var(--hairline-hi, rgba(214, 236, 232, 0.48));
+  --e-plate: var(--plate, rgba(6, 13, 19, 0.90));
+  --e-plate-deep: color-mix(in srgb, var(--plate, rgba(6, 13, 19, 0.90)) 94%, #02060a);
+  --e-atp: var(--accent-atp, #6ad4bc);
+  --e-dna: var(--accent-dna, #e5ba62);
+  --e-pmf: var(--accent-pmf, #b394e6);
+  --e-danger: var(--accent-danger, #e06c75);
+  --e-cyan: var(--accent-cyan, #72cfe3);
+  --e-font: var(--font, "Avenir Next", "Helvetica Neue", Inter, "DejaVu Sans", sans-serif);
+  --e-serif: var(--serif, "Iowan Old Style", Georgia, "Times New Roman", serif);
+  --e-mono: var(--mono, ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace);
+  --e-ease: cubic-bezier(0.22, 1, 0.36, 1);
+
   position: fixed;
   inset: 0;
   z-index: 70;
   display: none;
   align-items: center;
   justify-content: center;
-  padding: 14px;
+  padding: 16px;
   box-sizing: border-box;
-  background: var(--evo-backdrop);
-  color: var(--evo-ink);
-  font-family: var(--font, "Avenir Next", "Helvetica Neue", Inter, sans-serif);
+  background: var(--plate-veil, rgba(4, 9, 14, 0.74));
+  color: var(--e-ink);
+  font-family: var(--e-font);
+  font-weight: 400;
   user-select: none;
-}
-
-:root[data-theme="dusk"] .evo-overlay {
-  --evo-bg: linear-gradient(155deg, rgba(18, 20, 32, 0.96), rgba(11, 13, 22, 0.98));
-  --evo-border: rgba(235, 190, 152, 0.20);
-  --evo-stage-bg: radial-gradient(circle at 50% 48%, rgba(56, 38, 52, 0.34), rgba(10, 14, 22, 0.94) 72%);
-}
-
-:root[data-theme="night"] .evo-overlay {
-  --evo-bg: linear-gradient(155deg, rgba(8, 17, 27, 0.97), rgba(4, 10, 18, 0.99));
-  --evo-backdrop: rgba(2, 7, 13, 0.76);
 }
 
 .evo-overlay.is-open { display: flex; }
 
 .evo-shell {
-  width: min(1240px, 100%);
-  height: min(760px, 100%);
+  width: min(1220px, 100%);
+  height: min(748px, 100%);
   display: flex;
   flex-direction: column;
-  background: var(--evo-bg);
-  border: 1px solid var(--evo-border);
-  border-radius: 18px;
-  box-shadow: var(--evo-shadow);
+  background: var(--e-plate);
+  border: 1px solid var(--e-line);
+  border-radius: 2px;
   overflow: hidden;
 }
 
-/* --- Top Instrument Bar --- */
+/* --- Single 44px Hairline Header Bar --- */
 .evo-topbar {
+  height: 44px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding: 10px 16px;
-  border-bottom: 1px solid var(--evo-border);
-  background: rgba(10, 21, 31, 0.88);
+  gap: 14px;
+  padding: 0 16px;
+  border-bottom: 1px solid var(--e-line);
+  background: var(--e-plate-deep);
   flex: none;
 }
 
 .evo-brand {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 9px;
   min-width: 0;
 }
 
-.evo-brand-emblem {
-  width: 30px;
-  height: 30px;
-  border-radius: 50%;
-  display: grid;
-  place-items: center;
-  background: rgba(76, 224, 192, 0.10);
-  border: 1px solid rgba(76, 224, 192, 0.28);
-  flex: none;
-}
-
-.evo-title-wrap {
-  display: flex;
-  flex-direction: column;
-  line-height: 1.15;
-}
-
-.evo-title {
-  font-size: 14.5px;
-  font-weight: 700;
-  letter-spacing: 0.02em;
-  color: var(--evo-ink);
-}
-
-.evo-subtitle {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
+.evo-kicker {
   font-size: 11px;
-  color: var(--evo-ink-soft);
+  font-weight: 500;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--e-ink);
+}
+
+.evo-dot-sep {
+  color: var(--e-quiet);
+  font-size: 11px;
+}
+
+.evo-gen-meta {
+  font-family: var(--e-mono);
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--e-dim);
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .evo-sym-dots {
   display: inline-flex;
   align-items: center;
   gap: 3px;
+  margin-left: 4px;
 }
 
 .evo-sym-dot {
-  width: 7px;
-  height: 7px;
+  width: 5px;
+  height: 5px;
   border-radius: 50%;
-  background: #2ee098;
-  box-shadow: 0 0 6px rgba(46, 224, 152, 0.75);
+  background: var(--e-atp);
 }
 
 .evo-meters {
   display: flex;
   align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
+  gap: 14px;
 }
 
-.evo-meter-pill {
+.evo-inline-stat {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
-  padding: 4px 11px 4px 7px;
-  border-radius: 999px;
-  background: var(--evo-surface-2);
-  border: 1px solid var(--evo-border);
-  font-size: 12px;
+  gap: 6px;
+  font-family: var(--e-mono);
+  font-size: 11.5px;
   font-variant-numeric: tabular-nums;
-  color: var(--evo-ink);
+  color: var(--e-ink);
 }
 
-.evo-dna-orb {
-  width: 24px;
-  height: 24px;
-  border-radius: 50%;
-  display: grid;
-  place-items: center;
-  background: radial-gradient(circle at 35% 30%, rgba(242, 186, 73, 0.34), rgba(242, 186, 73, 0.08));
-  border: 1px solid rgba(242, 186, 73, 0.48);
-  color: var(--evo-gold);
+.evo-inline-stat em {
+  font-style: normal;
+  font-family: var(--e-font);
+  font-size: 10px;
+  font-weight: 400;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--e-quiet);
 }
 
-.evo-meter-pill strong {
-  font-weight: 700;
-  font-size: 13px;
-  color: var(--evo-ink);
+.evo-inline-stat--dna {
+  color: var(--e-dna);
 }
 
-.evo-meter-pill span {
-  font-size: 10.5px;
-  color: var(--evo-ink-soft);
+.evo-inline-stat--prot {
+  color: var(--e-dim);
 }
 
-.evo-proteome-pill.is-over {
-  background: var(--evo-warn-bg);
-  border-color: rgba(242, 147, 75, 0.55);
+.evo-inline-stat--prot.is-over {
+  color: var(--e-danger);
 }
 
-.evo-proteome-pill.is-over strong,
-.evo-proteome-pill.is-over span {
-  color: var(--evo-warn);
+.evo-prot-track {
+  width: 34px;
+  height: 2px;
+  background: var(--e-line);
+  overflow: hidden;
+  display: inline-block;
 }
 
-.evo-mini-ring {
-  flex: none;
+.evo-prot-track i {
   display: block;
+  height: 100%;
+  background: var(--e-pmf);
+}
+
+.evo-inline-stat--prot.is-over .evo-prot-track i {
+  background: var(--e-danger);
+}
+
+.evo-vdiv {
+  width: 1px;
+  height: 14px;
+  background: var(--e-line);
 }
 
 .evo-divide-btn {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
-  padding: 4px 12px 4px 6px;
-  border-radius: 999px;
-  border: 1px solid var(--evo-border);
-  background: var(--evo-surface-2);
-  color: var(--evo-ink-soft);
-  font: 600 11.5px/1 var(--font, sans-serif);
-  font-variant-numeric: tabular-nums;
-  cursor: default;
-  transition: transform 0.14s ease, border-color 0.2s ease, background 0.2s ease, color 0.2s ease;
-}
-
-.evo-divide-btn.is-ready {
-  background: linear-gradient(135deg, rgba(31, 181, 149, 0.92), rgba(76, 224, 192, 0.88));
-  border-color: #8ff5e0;
-  color: #05181c;
+  gap: 5px;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 2px;
+  border: 1px solid var(--e-atp);
+  background: rgba(106, 212, 188, 0.12);
+  color: var(--e-atp);
+  font: 500 11px/1 var(--e-font);
+  letter-spacing: 0.04em;
   cursor: pointer;
-  animation: evoDividePulse 2s ease-in-out infinite;
+  transition: background 0.18s var(--e-ease), color 0.18s var(--e-ease);
 }
 
-.evo-divide-btn.is-ready:hover {
-  transform: translateY(-1px);
-}
-
-@keyframes evoDividePulse {
-  0%, 100% { box-shadow: 0 0 0 0 rgba(76, 224, 192, 0.46); }
-  50% { box-shadow: 0 0 0 7px rgba(76, 224, 192, 0); }
+.evo-divide-btn:hover {
+  background: rgba(106, 212, 188, 0.22);
+  color: var(--e-ink);
 }
 
 .evo-close-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 6px 11px;
-  border-radius: 10px;
-  border: 1px solid var(--evo-border);
-  background: rgba(18, 36, 50, 0.55);
-  color: var(--evo-ink);
-  font: 600 11.5px/1 var(--font, sans-serif);
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: 2px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--e-dim);
+  font: 300 19px/1 var(--e-font);
   cursor: pointer;
-  transition: border-color 0.15s ease, background 0.15s ease;
+  transition: color 0.16s var(--e-ease), border-color 0.16s var(--e-ease);
 }
 
 .evo-close-btn:hover {
-  background: var(--evo-surface-2);
-  border-color: var(--evo-border-strong);
+  color: var(--e-ink);
+  border-color: var(--e-line);
 }
 
-.evo-kbd {
-  display: inline-block;
-  padding: 2px 5px;
-  border-radius: 5px;
-  background: rgba(7, 17, 26, 0.72);
-  border: 1px solid var(--evo-border);
-  font-size: 10px;
-  font-weight: 700;
-  color: var(--evo-mint);
-}
-
-/* --- Visual-First Form & Weapon Chip Strip --- */
-.evo-controls {
+/* --- Slim Hairline Underline Tabs (32px) --- */
+.evo-tabs {
+  height: 32px;
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 6px 16px;
-  border-bottom: 1px solid var(--evo-border);
-  background: rgba(8, 18, 27, 0.76);
-  flex-wrap: nowrap;
+  align-items: stretch;
+  gap: 2px;
+  padding: 0 14px;
+  border-bottom: 1px solid var(--e-line);
+  background: rgba(5, 11, 17, 0.85);
   overflow-x: auto;
-  overflow-y: hidden;
   scrollbar-width: none;
   flex: none;
 }
 
-.evo-controls::-webkit-scrollbar { display: none; }
-
-.evo-ctrl-group {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  flex-wrap: nowrap;
-  flex: none;
-}
-
-.evo-ctrl-label {
-  font-size: 10px;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.12em;
-  color: var(--evo-ink-muted);
-  margin-right: 2px;
-  white-space: nowrap;
-}
-
-.evo-chip {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 4px 9px 4px 7px;
-  border-radius: 999px;
-  border: 1px solid var(--evo-border);
-  background: rgba(15, 31, 44, 0.85);
-  color: var(--evo-ink);
-  font: 600 11px/1 var(--font, sans-serif);
-  white-space: nowrap;
-  flex: none;
-  cursor: pointer;
-  transition: border-color 0.15s ease, background 0.15s ease, transform 0.12s ease;
-}
-
-.evo-chip--icon-only {
-  padding: 4px 7px;
-}
-
-.evo-chip .ui-glyph {
-  display: block;
-  flex: none;
-}
-
-.evo-chip-key {
-  display: inline-grid;
-  place-items: center;
-  min-width: 15px;
-  height: 15px;
-  padding: 0 3px;
-  border-radius: 4px;
-  background: rgba(7, 17, 26, 0.72);
-  border: 1px solid rgba(130, 224, 212, 0.22);
-  font-size: 9.5px;
-  font-weight: 700;
-  color: var(--evo-ink-soft);
-}
-
-.evo-chip:hover:not(:disabled) {
-  border-color: var(--evo-mint);
-  transform: translateY(-1px);
-}
-
-.evo-chip.is-active {
-  background: rgba(76, 224, 192, 0.18);
-  border-color: var(--evo-mint);
-  color: #dffef7;
-  box-shadow: 0 0 14px rgba(76, 224, 192, 0.22);
-}
-
-.evo-chip.is-active .evo-chip-key {
-  background: var(--evo-mint);
-  border-color: var(--evo-mint);
-  color: #06181c;
-}
-
-.evo-chip--weapon:hover:not(:disabled) {
-  border-color: var(--evo-rose);
-}
-
-.evo-chip--weapon.is-active {
-  background: rgba(240, 106, 122, 0.18);
-  border-color: var(--evo-rose);
-  color: #ffe5ea;
-  box-shadow: 0 0 14px rgba(240, 106, 122, 0.24);
-}
-
-.evo-chip.is-wall-on {
-  background: rgba(183, 139, 250, 0.22);
-  border-color: var(--evo-plum);
-  color: #f3e8ff;
-  box-shadow: 0 0 14px rgba(183, 139, 250, 0.25);
-}
-
-.evo-chip:disabled {
-  opacity: 0.36;
-  cursor: not-allowed;
-}
-
-.evo-chip-hint {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  font-size: 11px;
-  color: var(--evo-ink-muted);
-}
-
-/* --- Subdomain Emblem Tabs --- */
-.evo-tabs {
-  display: flex;
-  align-items: center;
-  gap: 3px;
-  padding: 5px 14px 0;
-  border-bottom: 1px solid var(--evo-border);
-  background: rgba(11, 23, 34, 0.88);
-  overflow-x: auto;
-  flex: none;
-}
+.evo-tabs::-webkit-scrollbar { display: none; }
 
 .evo-tab {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
-  padding: 7px 11px 9px;
+  gap: 6px;
+  padding: 0 10px;
   border: none;
-  border-bottom: 2.5px solid transparent;
+  border-bottom: 1.5px solid transparent;
   background: transparent;
-  color: var(--evo-ink-soft);
-  font: 600 12px/1 var(--font, sans-serif);
+  color: var(--e-quiet);
+  font: 400 11.5px/1 var(--e-font);
+  letter-spacing: 0.03em;
   cursor: pointer;
   white-space: nowrap;
-  transition: color 0.15s ease, border-color 0.15s ease;
+  transition: color 0.16s var(--e-ease), border-color 0.16s var(--e-ease);
 }
 
 .evo-tab .ui-glyph {
   display: block;
   flex: none;
-  opacity: 0.78;
+  opacity: 0.62;
+  transition: opacity 0.16s var(--e-ease);
 }
 
 .evo-tab:hover {
-  color: var(--evo-ink);
+  color: var(--e-dim);
 }
 
 .evo-tab:hover .ui-glyph,
 .evo-tab.is-active .ui-glyph {
-  opacity: 1;
+  opacity: 0.96;
 }
 
 .evo-tab.is-active {
-  color: var(--evo-ink);
-  border-bottom-color: var(--tab-c, var(--evo-mint));
+  color: var(--e-ink);
+  font-weight: 500;
+  border-bottom-color: var(--tab-c, var(--e-atp));
 }
 
 .evo-tab-count {
-  font-size: 10.5px;
-  font-weight: 600;
-  color: var(--evo-ink-muted);
+  font-family: var(--e-mono);
+  font-size: 10px;
+  color: var(--e-quiet);
   font-variant-numeric: tabular-nums;
 }
 
 .evo-tab.is-active .evo-tab-count {
-  color: var(--tab-c, var(--evo-mint));
+  color: var(--tab-c, var(--e-atp));
 }
 
-/* --- Split Body: Canvas + Slim 292px Visual Focus Drawer --- */
+/* --- Split Body: Sculptural Stage + Slim 286px Inspector --- */
 .evo-body {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 292px;
+  grid-template-columns: minmax(0, 1fr) 286px;
   flex: 1 1 auto;
   min-height: 0;
 }
@@ -820,33 +643,9 @@ function injectStyles() {
   flex-direction: column;
   min-width: 0;
   min-height: 0;
-  padding: 10px 16px 12px;
-  background: var(--evo-stage-bg);
+  padding: 8px 16px 8px;
+  background: radial-gradient(circle at 50% 48%, rgba(16, 36, 46, 0.34), rgba(4, 10, 15, 0.92) 74%);
   overflow: hidden;
-}
-
-.evo-stage-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  margin-bottom: 6px;
-  flex: none;
-}
-
-.evo-stage-title {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  font-size: 13px;
-  font-weight: 700;
-  letter-spacing: 0.02em;
-  color: var(--evo-ink);
-}
-
-.evo-stage-hint {
-  font-size: 11px;
-  color: var(--evo-ink-muted);
 }
 
 .evo-canvas-wrap {
@@ -856,7 +655,129 @@ function injectStyles() {
   width: 100%;
 }
 
-/* --- Subdomain Tree: Biological Medallions + Animated Bézier Energy Edges --- */
+/* --- Docked Slim Form / Wall / Weapon Hairline Bar (Wheel & Tree Footer) --- */
+.evo-dock-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 24px;
+  padding-top: 6px;
+  margin-top: 4px;
+  border-top: 1px solid rgba(214, 236, 232, 0.08);
+  flex: none;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.evo-dock-bar::-webkit-scrollbar { display: none; }
+
+.evo-dock-controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: nowrap;
+}
+
+.evo-dock-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+
+.evo-dock-lbl {
+  font-size: 9.5px;
+  font-weight: 500;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--e-quiet);
+  margin-right: 3px;
+}
+
+.evo-dock-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: 2px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--e-dim);
+  font: 400 10.5px/1 var(--e-font);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: border-color 0.15s var(--e-ease), color 0.15s var(--e-ease), background 0.15s var(--e-ease);
+}
+
+.evo-dock-btn .ui-glyph {
+  display: block;
+  flex: none;
+}
+
+.evo-dock-btn:hover:not(:disabled) {
+  color: var(--e-ink);
+  border-color: var(--e-line);
+}
+
+.evo-dock-btn.is-active {
+  color: var(--e-ink);
+  border-color: var(--e-atp);
+  background: rgba(106, 212, 188, 0.10);
+}
+
+.evo-dock-btn--weapon.is-active {
+  color: var(--e-ink);
+  border-color: var(--e-danger);
+  background: rgba(224, 108, 117, 0.12);
+}
+
+.evo-dock-btn.is-wall-on {
+  color: var(--e-ink);
+  border-color: var(--e-pmf);
+  background: rgba(179, 148, 230, 0.14);
+}
+
+.evo-dock-btn:disabled {
+  opacity: 0.34;
+  cursor: not-allowed;
+}
+
+.evo-dock-key {
+  font-family: var(--e-mono);
+  font-size: 9.5px;
+  color: var(--e-quiet);
+}
+
+.evo-dock-btn.is-active .evo-dock-key {
+  color: var(--e-atp);
+}
+
+.evo-wheel-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 11px;
+  margin-left: auto;
+  font-size: 10px;
+  color: var(--e-quiet);
+  white-space: nowrap;
+}
+
+.evo-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.evo-legend-swatch {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  box-sizing: border-box;
+}
+
+/* --- Subdomain Tree: Etched Medallions + Hairline Branches --- */
 .evo-tree-svg {
   position: absolute;
   inset: 0;
@@ -868,42 +789,35 @@ function injectStyles() {
 
 .evo-edge {
   fill: none;
-  stroke: rgba(130, 224, 212, 0.20);
-  stroke-width: 2;
-  stroke-dasharray: 4 5;
+  stroke: rgba(214, 236, 232, 0.14);
+  stroke-width: 1.2;
+  stroke-dasharray: 3 5;
   vector-effect: non-scaling-stroke;
 }
 
 .evo-edge.is-met {
-  stroke: rgba(76, 224, 192, 0.45);
-  stroke-width: 2.2;
+  stroke: rgba(214, 236, 232, 0.30);
+  stroke-width: 1.4;
   stroke-dasharray: none;
 }
 
 .evo-edge.is-ready-flow {
-  stroke: var(--evo-mint);
-  stroke-width: 2.6;
-  stroke-dasharray: 8 10;
-  opacity: 0.92;
-  animation: evoEdgeFlow 1.6s linear infinite;
-}
-
-.evo-edge.is-both-glow {
-  stroke: var(--sub-c, var(--evo-mint));
-  stroke-width: 6;
-  stroke-dasharray: none;
-  opacity: 0.20;
+  stroke: var(--e-atp);
+  stroke-width: 1.65;
+  stroke-dasharray: 7 9;
+  opacity: 0.88;
+  animation: evoEdgeFlow 1.8s linear infinite;
 }
 
 .evo-edge.is-both {
-  stroke: var(--sub-c, var(--evo-mint));
-  stroke-width: 2.6;
+  stroke: var(--sub-c, var(--e-atp));
+  stroke-width: 1.75;
   stroke-dasharray: none;
-  opacity: 0.96;
+  opacity: 0.86;
 }
 
 @keyframes evoEdgeFlow {
-  from { stroke-dashoffset: 36; }
+  from { stroke-dashoffset: 32; }
   to { stroke-dashoffset: 0; }
 }
 
@@ -917,36 +831,35 @@ function injectStyles() {
   padding: 0;
   border: none;
   background: transparent;
-  color: var(--evo-ink);
+  color: var(--e-ink);
   cursor: pointer;
   z-index: 2;
   outline: none;
 }
 
 .evo-medallion-slot:focus-visible .evo-medallion-disc {
-  box-shadow: 0 0 0 3px rgba(76, 224, 192, 0.55);
+  outline: 1px solid var(--e-ink);
+  outline-offset: 4px;
 }
 
 .evo-medallion-disc {
   position: relative;
-  width: 66px;
-  height: 66px;
+  width: 64px;
+  height: 64px;
   border-radius: 50%;
   display: grid;
   place-items: center;
-  background: radial-gradient(circle at 38% 32%, rgba(22, 46, 62, 0.96), rgba(9, 20, 30, 0.98));
-  border: 2px solid rgba(130, 224, 212, 0.24);
-  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.08);
-  transition: transform 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+  background: rgba(7, 15, 22, 0.92);
+  border: 1.25px solid var(--e-line);
+  transition: transform 0.18s var(--e-ease), border-color 0.18s var(--e-ease), background 0.18s var(--e-ease);
 }
 
 .evo-medallion-slot.is-keystone .evo-medallion-disc {
-  width: 78px;
-  height: 78px;
+  width: 76px;
+  height: 76px;
   border-radius: 0;
   border: none;
   background: transparent;
-  box-shadow: none;
 }
 
 .evo-hex-frame {
@@ -962,65 +875,45 @@ function injectStyles() {
   z-index: 2;
   display: grid;
   place-items: center;
-  transition: transform 0.16s ease, filter 0.16s ease, opacity 0.16s ease;
+  transition: transform 0.18s var(--e-ease), opacity 0.18s var(--e-ease);
 }
 
 .evo-medallion-slot:hover .evo-medallion-disc {
-  transform: scale(1.06);
+  transform: scale(1.04);
 }
 
-.evo-medallion-slot:hover .evo-medallion-art {
-  transform: scale(1.05);
-}
-
-/* Medallion States */
 .evo-medallion-slot:not(.is-keystone).is-locked .evo-medallion-disc {
   border-style: dashed;
-  border-color: rgba(148, 182, 190, 0.24);
-  background: rgba(10, 20, 29, 0.88);
+  border-color: rgba(214, 236, 232, 0.15);
+  background: rgba(6, 13, 19, 0.86);
 }
 
 .evo-medallion-slot.is-locked .evo-medallion-art {
-  filter: grayscale(1) brightness(0.76);
-  opacity: 0.42;
+  filter: grayscale(1) brightness(0.75);
+  opacity: 0.36;
 }
 
 .evo-medallion-slot:not(.is-keystone).is-insufficient .evo-medallion-disc {
-  border-color: rgba(130, 224, 212, 0.28);
+  border-color: rgba(214, 236, 232, 0.24);
+}
+
+.evo-medallion-slot.is-insufficient .evo-medallion-art {
+  opacity: 0.72;
 }
 
 .evo-medallion-slot:not(.is-keystone).is-ready .evo-medallion-disc {
-  border-color: var(--evo-mint);
-  background: radial-gradient(circle at 42% 35%, rgba(28, 68, 72, 0.96), rgba(10, 26, 34, 0.98));
-  animation: evoReadyBreath 2.2s ease-in-out infinite;
-}
-
-.evo-medallion-slot.is-keystone.is-ready .evo-medallion-disc {
-  animation: none;
-  filter: drop-shadow(0 0 11px rgba(76, 224, 192, 0.56));
-}
-
-@keyframes evoReadyBreath {
-  0%, 100% { box-shadow: 0 0 0 2px rgba(76, 224, 192, 0.26), 0 0 18px rgba(76, 224, 192, 0.28); }
-  50% { box-shadow: 0 0 0 5px rgba(76, 224, 192, 0.12), 0 0 26px rgba(76, 224, 192, 0.48); }
+  border-color: var(--e-atp);
+  background: rgba(14, 34, 38, 0.92);
 }
 
 .evo-medallion-slot:not(.is-keystone).is-unlocked .evo-medallion-disc {
-  border-color: var(--sub-c, var(--evo-mint));
-  background: radial-gradient(circle at 38% 30%, color-mix(in srgb, var(--sub-c, #4ce0c0) 28%, #102634), rgba(9, 22, 32, 0.98));
-  box-shadow: 0 0 18px color-mix(in srgb, var(--sub-c, #4ce0c0) 32%, transparent), inset 0 0 12px color-mix(in srgb, var(--sub-c, #4ce0c0) 18%, transparent);
-}
-
-.evo-medallion-slot.is-keystone.is-unlocked .evo-medallion-disc {
-  filter: drop-shadow(0 0 10px color-mix(in srgb, var(--sub-c, #4ce0c0) 48%, transparent));
+  border-color: var(--sub-c, var(--e-atp));
+  background: color-mix(in srgb, var(--sub-c, #6ad4bc) 12%, rgba(7, 15, 22, 0.94));
 }
 
 .evo-medallion-slot:not(.is-keystone).is-selected .evo-medallion-disc {
-  box-shadow: 0 0 0 3px #ffffff, 0 0 22px color-mix(in srgb, var(--sub-c, #4ce0c0) 55%, transparent);
-}
-
-.evo-medallion-slot.is-keystone.is-selected .evo-medallion-disc {
-  filter: drop-shadow(0 0 10px color-mix(in srgb, var(--sub-c, #4ce0c0) 65%, transparent));
+  border-color: var(--e-ink);
+  box-shadow: 0 0 0 3px var(--e-plate), 0 0 0 4.2px var(--e-line-hi);
 }
 
 .evo-ring-overlay {
@@ -1032,122 +925,59 @@ function injectStyles() {
   z-index: 3;
 }
 
-.evo-corner-gem {
-  position: absolute;
-  top: -3px;
-  right: -3px;
-  width: 18px;
-  height: 18px;
-  border-radius: 50%;
-  display: grid;
-  place-items: center;
-  background: #081520;
-  border: 1px solid rgba(130, 224, 212, 0.26);
-  z-index: 4;
-}
-
-.evo-obs-pip {
-  position: absolute;
-  top: -5px;
-  left: -9px;
-  padding: 2px 5px;
-  border-radius: 999px;
-  background: #221908;
-  border: 1px solid var(--evo-gold);
-  color: var(--evo-gold);
-  font-size: 9px;
-  font-weight: 800;
-  letter-spacing: 0.02em;
-  z-index: 4;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
-}
-
-.evo-status-pip {
-  position: absolute;
-  bottom: -3px;
-  right: -3px;
-  min-width: 18px;
-  height: 18px;
-  padding: 0 4px;
-  border-radius: 999px;
-  display: inline-grid;
-  place-items: center;
-  background: var(--sub-c, var(--evo-mint));
-  color: #06181c;
-  border: 1.5px solid #07141f;
-  font-size: 10px;
-  font-weight: 800;
-  z-index: 4;
-}
-
-.evo-status-pip--weapon {
-  background: var(--evo-rose);
-  color: #ffffff;
-}
-
-.evo-status-pip--wall {
-  background: var(--evo-plum);
-  color: #ffffff;
-}
-
 .evo-medallion-cap {
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 1px;
-  max-width: 142px;
+  max-width: 146px;
   pointer-events: none;
 }
 
 .evo-medallion-name {
   font-size: 11px;
-  font-weight: 700;
-  line-height: 1.15;
-  color: var(--evo-ink);
-  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.85);
+  font-weight: 500;
+  line-height: 1.2;
+  letter-spacing: 0.01em;
+  color: var(--e-ink);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  max-width: 142px;
+  max-width: 146px;
 }
 
 .evo-medallion-slot.is-locked .evo-medallion-name {
-  color: var(--evo-ink-muted);
+  color: var(--e-quiet);
+  font-weight: 400;
 }
 
 .evo-medallion-cost {
+  min-height: 13px;
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  font-size: 10.5px;
-  font-weight: 700;
+  font-family: var(--e-mono);
+  font-size: 10px;
+  font-weight: 400;
   font-variant-numeric: tabular-nums;
-  color: var(--evo-ink-soft);
-}
-
-.evo-orb-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--evo-gold);
-  box-shadow: 0 0 6px rgba(242, 186, 73, 0.65);
+  color: var(--e-dim);
 }
 
 .evo-medallion-slot.is-ready .evo-medallion-cost {
-  color: var(--evo-mint);
+  color: var(--e-atp);
 }
 
 .evo-medallion-slot.is-observed:not(.is-unlocked) .evo-medallion-cost {
-  color: var(--evo-gold);
+  color: var(--e-dna);
 }
 
 .evo-medallion-slot.is-unlocked .evo-medallion-cost {
-  color: var(--sub-c, var(--evo-mint));
+  color: var(--sub-c, var(--e-atp));
 }
 
 .evo-cost-strike {
   text-decoration: line-through;
-  opacity: 0.55;
+  opacity: 0.5;
   margin-right: 2px;
 }
 
@@ -1163,8 +993,8 @@ function injectStyles() {
 .evo-wheel-svg {
   width: 100%;
   height: 100%;
-  max-width: 680px;
-  max-height: 550px;
+  max-width: 710px;
+  max-height: 595px;
 }
 
 .evo-wheel-svg svg {
@@ -1176,7 +1006,7 @@ function injectStyles() {
 }
 
 .evo-wheel-sector:hover .evo-wheel-sector-ring {
-  stroke-width: 2.6;
+  stroke: var(--e-line-hi);
 }
 
 .evo-wheel-node {
@@ -1184,41 +1014,18 @@ function injectStyles() {
 }
 
 .evo-wheel-node:hover .evo-wheel-node-rim {
-  stroke-width: 2.6;
+  stroke: var(--e-ink);
 }
 
-.evo-wheel-legend {
-  position: absolute;
-  left: 6px;
-  bottom: 2px;
-  display: flex;
-  align-items: center;
-  gap: 11px;
-  font-size: 10.5px;
-  color: var(--evo-ink-muted);
-}
-
-.evo-legend-item {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.evo-legend-swatch {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-}
-
-/* --- Slim Visual-First Focus Drawer (292px) --- */
+/* --- Slim Optical Focus Drawer (286px) --- */
 .evo-inspector {
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  gap: 6px;
-  padding: 9px 13px;
-  border-left: 1px solid var(--evo-border);
-  background: linear-gradient(180deg, rgba(12, 26, 38, 0.96), rgba(8, 18, 27, 0.98));
+  gap: 8px;
+  padding: 12px 14px 10px;
+  border-left: 1px solid var(--e-line);
+  background: var(--e-plate-deep);
   overflow-y: auto;
   min-height: 0;
 }
@@ -1226,27 +1033,25 @@ function injectStyles() {
 .evo-insp-main {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 10px;
 }
 
-/* Top Hero Showcase Stage */
 .evo-hero-stage {
   position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  min-height: 84px;
-  padding: 5px 9px 5px;
-  border-radius: 13px;
-  background: radial-gradient(circle at 50% 45%, color-mix(in srgb, var(--sub-c, #4ce0c0) 18%, #0d2230), rgba(7, 16, 24, 0.96) 76%);
-  border: 1px solid color-mix(in srgb, var(--sub-c, #4ce0c0) 30%, rgba(130, 224, 212, 0.14));
-  overflow: hidden;
+  min-height: 86px;
+  padding: 8px 10px;
+  border-radius: 2px;
+  background: radial-gradient(circle at 50% 48%, color-mix(in srgb, var(--sub-c, #6ad4bc) 10%, #061018), rgba(4, 10, 15, 0.96) 78%);
+  border: 1px solid var(--e-line);
 }
 
 .evo-hero-meta-top {
   position: absolute;
-  top: 6px;
+  top: 7px;
   left: 8px;
   right: 8px;
   display: flex;
@@ -1259,127 +1064,114 @@ function injectStyles() {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  font-size: 9.6px;
-  font-weight: 700;
+  font-family: var(--e-mono);
+  font-size: 9.5px;
+  font-weight: 500;
   text-transform: uppercase;
-  letter-spacing: 0.09em;
-  color: var(--sub-c, var(--evo-mint));
+  letter-spacing: 0.1em;
+  color: var(--sub-c, var(--e-atp));
 }
 
-.evo-honesty-chip {
+.evo-honesty-tag {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 2px 7px 2px 5px;
-  border-radius: 999px;
-  background: rgba(7, 17, 26, 0.78);
-  border: 1px solid rgba(130, 224, 212, 0.22);
-  font-size: 9.6px;
-  font-weight: 700;
-  color: var(--evo-ink-soft);
+  padding: 2px 6px 2px 5px;
+  border-radius: 2px;
+  background: rgba(6, 13, 19, 0.85);
+  border: 1px solid var(--e-line);
+  font-size: 9.5px;
+  font-weight: 500;
+  letter-spacing: 0.03em;
+  color: var(--e-dim);
   cursor: help;
 }
 
 .evo-hero-ring {
-  width: 66px;
-  height: 66px;
-  margin-top: 11px;
+  width: 60px;
+  height: 60px;
+  margin-top: 12px;
   border-radius: 50%;
   display: grid;
   place-items: center;
-  background: radial-gradient(circle at 40% 35%, rgba(20, 46, 62, 0.92), rgba(7, 17, 26, 0.98));
-  border: 1.5px solid color-mix(in srgb, var(--sub-c, #4ce0c0) 58%, transparent);
-  box-shadow: 0 0 22px color-mix(in srgb, var(--sub-c, #4ce0c0) 26%, transparent);
+  background: rgba(6, 13, 19, 0.92);
+  border: 1px solid color-mix(in srgb, var(--sub-c, #6ad4bc) 54%, var(--e-line));
 }
 
 .evo-hero-obs-tag {
   position: absolute;
   bottom: 5px;
-  right: 7px;
-  padding: 2px 6px;
-  border-radius: 999px;
-  background: rgba(242, 186, 73, 0.16);
-  border: 1px solid rgba(242, 186, 73, 0.55);
-  color: var(--evo-gold);
-  font-size: 9.2px;
-  font-weight: 700;
-}
-
-.evo-insp-head {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
+  right: 8px;
+  font-family: var(--e-mono);
+  font-size: 9.5px;
+  font-weight: 500;
+  color: var(--e-dna);
 }
 
 .evo-insp-name {
   margin: 0;
   font-size: 15.5px;
-  font-weight: 700;
-  line-height: 1.2;
-  color: var(--evo-ink);
+  font-weight: 500;
+  line-height: 1.24;
+  letter-spacing: 0.01em;
+  color: var(--e-ink);
 }
 
-.evo-insp-hook {
-  margin: 0;
-  font-size: 11.5px;
-  line-height: 1.38;
-  color: var(--evo-ink-soft);
-}
-
-/* Visual Effect Delta Bars */
+/* Visual Effect Delta Hairline Bars */
 .evo-deltas {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 6px;
 }
 
 .evo-delta-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 68px auto;
+  grid-template-columns: minmax(0, 1fr) 56px auto;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
   font-size: 11px;
 }
 
 .evo-delta-lbl {
-  color: var(--evo-ink-soft);
+  color: var(--e-dim);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
 .evo-delta-track {
-  height: 5px;
-  border-radius: 999px;
-  background: rgba(130, 224, 212, 0.11);
+  height: 2px;
+  border-radius: 1px;
+  background: var(--e-line);
   overflow: hidden;
 }
 
 .evo-delta-fill {
   height: 100%;
-  border-radius: 999px;
+  border-radius: 1px;
 }
 
-.evo-delta-row--pos .evo-delta-fill { background: var(--evo-mint); }
-.evo-delta-row--pos .evo-delta-val  { color: var(--evo-mint); }
-.evo-delta-row--neg .evo-delta-fill { background: var(--evo-warn); }
-.evo-delta-row--neg .evo-delta-val  { color: var(--evo-warn); }
-.evo-delta-row--feat .evo-delta-fill { background: var(--evo-cyan); }
-.evo-delta-row--feat .evo-delta-val  { color: var(--evo-cyan); }
+.evo-delta-row--pos .evo-delta-fill { background: var(--e-atp); }
+.evo-delta-row--pos .evo-delta-val  { color: var(--e-atp); }
+.evo-delta-row--neg .evo-delta-fill { background: var(--e-dna); }
+.evo-delta-row--neg .evo-delta-val  { color: var(--e-dna); }
+.evo-delta-row--feat .evo-delta-fill { background: var(--e-cyan); }
+.evo-delta-row--feat .evo-delta-val  { color: var(--e-cyan); }
 
 .evo-delta-val {
+  font-family: var(--e-mono);
   font-size: 10.5px;
-  font-weight: 700;
+  font-weight: 500;
   font-variant-numeric: tabular-nums;
   text-align: right;
-  min-width: 44px;
+  min-width: 48px;
 }
 
-/* Collapsible Biology Notes Disclosure */
+/* Collapsible Biology Notes */
 .evo-details {
-  border-radius: 10px;
-  border: 1px solid var(--evo-border);
-  background: rgba(8, 19, 28, 0.65);
+  border-radius: 2px;
+  border: 1px solid var(--e-line);
+  background: rgba(6, 13, 19, 0.55);
   overflow: hidden;
 }
 
@@ -1388,14 +1180,16 @@ function injectStyles() {
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-  padding: 5.5px 9px;
+  padding: 6px 9px;
   font-size: 11px;
-  font-weight: 600;
-  color: var(--evo-ink-soft);
+  font-weight: 500;
+  color: var(--e-dim);
   cursor: pointer;
   list-style: none;
+  transition: color 0.15s var(--e-ease);
 }
 
+.evo-details summary:hover { color: var(--e-ink); }
 .evo-details summary::-webkit-details-marker { display: none; }
 
 .evo-details-summary-l {
@@ -1405,88 +1199,77 @@ function injectStyles() {
 }
 
 .evo-details-stamp {
-  font-size: 10px;
-  color: var(--evo-ink-muted);
+  font-family: var(--e-mono);
+  font-size: 9.5px;
+  color: var(--e-quiet);
 }
 
 .evo-details-body {
-  padding: 0 9px 8px;
+  padding: 7px 9px 8px;
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  font-size: 11.2px;
-  line-height: 1.44;
-  color: var(--evo-ink-soft);
-  border-top: 1px solid rgba(130, 224, 212, 0.10);
-  padding-top: 7px;
+  gap: 5px;
+  font-size: 11px;
+  line-height: 1.48;
+  color: var(--e-dim);
+  border-top: 1px solid var(--e-line);
 }
 
 .evo-details-body p { margin: 0; }
-.evo-details-sub { font-style: italic; color: var(--evo-plum); font-size: 10.5px; }
-.evo-details-trade { color: var(--evo-warn); }
+.evo-details-sub { font-family: var(--e-serif); font-style: italic; color: var(--e-pmf); font-size: 11px; }
+.evo-details-trade { color: var(--e-dna); }
 
-/* DNA Cost + Segmented Proteome Bar */
+/* DNA Cost + Segmented Proteome Hairline Panel */
 .evo-cost-panel {
   display: flex;
   flex-direction: column;
   gap: 5px;
-  padding: 6.5px 9px;
-  border-radius: 10px;
-  background: rgba(16, 33, 46, 0.72);
-  border: 1px solid var(--evo-border);
+  padding: 7px 9px;
+  border-radius: 2px;
+  background: rgba(6, 13, 19, 0.65);
+  border: 1px solid var(--e-line);
 }
 
 .evo-cost-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  font-size: 11.5px;
+  font-size: 11px;
   font-variant-numeric: tabular-nums;
 }
 
 .evo-cost-left {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  color: var(--evo-ink-soft);
+  color: var(--e-quiet);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  font-size: 9.5px;
+  font-weight: 500;
 }
 
 .evo-cost-num {
-  font-weight: 700;
-  color: var(--evo-gold);
+  font-family: var(--e-mono);
+  font-weight: 500;
+  color: var(--e-dna);
 }
 
-.evo-cost-num.is-installed { color: var(--evo-mint); }
+.evo-cost-num.is-installed { color: var(--e-atp); }
+.evo-cost-prot { font-family: var(--e-mono); color: var(--e-dim); font-size: 10.5px; }
 
 .evo-seg-bar {
   position: relative;
-  height: 7px;
-  border-radius: 999px;
-  background: rgba(7, 16, 24, 0.85);
-  border: 1px solid rgba(130, 224, 212, 0.14);
+  height: 3px;
+  border-radius: 1px;
+  background: var(--e-line);
   overflow: hidden;
   display: flex;
 }
 
-.evo-seg-cur {
-  height: 100%;
-  background: var(--evo-plum);
-}
+.evo-seg-cur { height: 100%; background: var(--e-pmf); }
+.evo-seg-add { height: 100%; background: var(--e-cyan); }
+.evo-seg-add.is-over { background: var(--e-danger); }
+.evo-seg-add.is-cap { background: var(--e-atp); }
 
-.evo-seg-add {
-  height: 100%;
-  background: var(--evo-cyan);
-}
-
-.evo-seg-add.is-over {
-  background: var(--evo-warn);
-}
-
-.evo-seg-add.is-cap {
-  background: var(--evo-mint);
-}
-
-/* Prerequisite Mini-Chips */
+/* Prerequisite Hairline Chips */
 .evo-prereqs {
   display: flex;
   flex-wrap: wrap;
@@ -1494,160 +1277,130 @@ function injectStyles() {
   gap: 5px;
 }
 
-.evo-prereq-pill {
+.evo-prereq-chip {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 3px 8px 3px 5px;
-  border-radius: 999px;
-  border: 1px solid var(--evo-border);
-  background: rgba(14, 30, 42, 0.85);
-  color: var(--evo-ink-soft);
-  font: 600 10.5px/1 var(--font, sans-serif);
+  gap: 5px;
+  padding: 3px 7px 3px 5px;
+  border-radius: 2px;
+  border: 1px solid var(--e-line);
+  background: transparent;
+  color: var(--e-dim);
+  font: 400 10.5px/1 var(--e-font);
   cursor: pointer;
+  transition: border-color 0.15s var(--e-ease), color 0.15s var(--e-ease);
 }
 
-.evo-prereq-pill:hover {
-  border-color: var(--evo-cyan);
-  color: var(--evo-ink);
+.evo-prereq-chip:hover {
+  border-color: var(--e-line-hi);
+  color: var(--e-ink);
 }
 
-.evo-prereq-pill.is-met {
-  border-color: rgba(76, 224, 192, 0.45);
-  color: var(--evo-mint);
+.evo-prereq-chip.is-met {
+  border-color: rgba(106, 212, 188, 0.42);
+  color: var(--e-atp);
 }
 
-/* Primary & Secondary CTA Buttons */
+/* Sharp 2px Optical Action Buttons */
 .evo-action-stack {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 6px;
 }
 
 .evo-primary-btn {
   width: 100%;
   padding: 8px 11px;
-  border-radius: 10px;
-  border: 1px solid #8ff5e0;
-  background: linear-gradient(135deg, #1fb595, #4ce0c0);
-  color: #05181c;
-  font: 800 12px/1.1 var(--font, sans-serif);
-  letter-spacing: 0.02em;
+  border-radius: 2px;
+  border: 1px solid var(--e-atp);
+  background: rgba(106, 212, 188, 0.14);
+  color: var(--e-ink);
+  font: 500 11.5px/1.1 var(--e-font);
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
   cursor: pointer;
-  box-shadow: 0 6px 18px rgba(76, 224, 192, 0.25);
-  transition: transform 0.12s ease, box-shadow 0.15s ease;
+  transition: background 0.16s var(--e-ease), border-color 0.16s var(--e-ease);
 }
 
 .evo-primary-btn:hover:not(:disabled) {
-  transform: translateY(-1px);
-  box-shadow: 0 8px 22px rgba(76, 224, 192, 0.38);
+  background: rgba(106, 212, 188, 0.24);
 }
 
 .evo-primary-btn:disabled {
-  background: rgba(18, 36, 50, 0.72);
-  color: var(--evo-ink-muted);
-  border-color: var(--evo-border);
-  box-shadow: none;
+  background: transparent;
+  color: var(--e-quiet);
+  border-color: var(--e-line);
   cursor: not-allowed;
 }
 
 .evo-secondary-btn {
   width: 100%;
-  padding: 6.5px 10px;
-  border-radius: 9px;
-  border: 1px solid rgba(183, 139, 250, 0.48);
-  background: rgba(183, 139, 250, 0.10);
-  color: #e4d4ff;
-  font: 700 11.4px/1.1 var(--font, sans-serif);
+  padding: 7px 10px;
+  border-radius: 2px;
+  border: 1px solid var(--e-line);
+  background: transparent;
+  color: var(--e-dim);
+  font: 500 11px/1.1 var(--e-font);
+  letter-spacing: 0.04em;
   cursor: pointer;
-  transition: background 0.15s ease, border-color 0.15s ease;
+  transition: border-color 0.16s var(--e-ease), color 0.16s var(--e-ease), background 0.16s var(--e-ease);
 }
 
 .evo-secondary-btn:hover {
-  background: rgba(183, 139, 250, 0.22);
-  border-color: var(--evo-plum);
+  border-color: var(--e-line-hi);
+  color: var(--e-ink);
+  background: rgba(214, 236, 232, 0.05);
 }
 
 .evo-secondary-btn.is-active {
-  background: var(--evo-plum);
-  color: #0c0718;
+  border-color: var(--e-pmf);
+  background: rgba(179, 148, 230, 0.16);
+  color: var(--e-ink);
 }
 
-/* 4 Mini Radial Stat Gauges */
-.evo-gauges-footer {
-  padding-top: 7px;
-  border-top: 1px solid var(--evo-border);
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 4px;
-}
-
-.evo-gauge {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 2px;
-}
-
-.evo-gauge-ring {
-  position: relative;
-  width: 44px;
-  height: 44px;
-  display: grid;
-  place-items: center;
-}
-
-.evo-gauge-ring svg {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-}
-
-.evo-gauge-val {
-  position: relative;
-  z-index: 1;
-  font-size: 10.4px;
-  font-weight: 700;
+/* Sleek 1-Line Tabular Metrics Readout */
+.evo-metrics-line {
+  padding-top: 8px;
+  border-top: 1px solid var(--e-line);
+  font-family: var(--e-mono);
+  font-size: 10px;
+  font-weight: 400;
   font-variant-numeric: tabular-nums;
-  color: var(--evo-ink);
+  letter-spacing: 0.03em;
+  color: var(--e-dim);
+  text-align: center;
+  white-space: nowrap;
 }
 
-.evo-gauge-lbl {
-  font-size: 9px;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-  color: var(--evo-ink-muted);
+.evo-metrics-line strong {
+  font-weight: 500;
+  color: var(--e-ink);
+}
+
+.evo-metrics-line i {
+  font-style: normal;
+  color: var(--e-quiet);
+  margin: 0 3px;
 }
 
 @media (max-width: 960px), (max-height: 620px) {
   .evo-overlay { padding: 8px; }
-  .evo-topbar { padding: 7px 10px; gap: 8px; flex-wrap: wrap; }
-  .evo-controls {
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    padding: 5px 10px;
-    scrollbar-width: thin;
-  }
-  .evo-ctrl-group { flex-wrap: nowrap; flex: none; }
-  .evo-chip { white-space: nowrap; flex: none; }
-  .evo-tabs { padding: 4px 10px 0; scrollbar-width: thin; }
+  .evo-topbar { padding: 0 10px; gap: 8px; }
+  .evo-tabs { padding: 0 8px; }
   .evo-body {
     grid-template-columns: 1fr;
     grid-template-rows: auto auto;
     overflow-y: auto;
   }
-  .evo-stage { min-height: 300px; padding: 8px 10px 10px; overflow: visible; }
+  .evo-stage { min-height: 310px; padding: 8px 10px; overflow: visible; }
   .evo-canvas-wrap { min-height: 280px; }
   .evo-canvas-wrap--tree { min-height: 360px; }
   .evo-wheel-svg { max-height: 310px; }
-  .evo-wheel-legend { position: static; justify-content: center; flex-wrap: wrap; margin-top: 6px; }
   .evo-medallion-disc { width: 54px; height: 54px; }
   .evo-medallion-slot.is-keystone .evo-medallion-disc { width: 64px; height: 64px; }
   .evo-inspector {
     border-left: none;
-    border-top: 1px solid var(--evo-border);
+    border-top: 1px solid var(--e-line);
     overflow-y: visible;
   }
 }
@@ -1689,21 +1442,12 @@ export class EvolutionUI {
     };
     this._onRootClick = (e) => this._handleClick(e);
     this._onRootDblClick = (e) => this._handleDblClick(e);
-    this._onKeyDown = (e) => {
-      if (!this.bindEsc || !this.visible) return;
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        e.stopPropagation();
-        this.close();
-      }
-    };
+    this._onKeyDown = (e) => this._handleKeyDown(e);
 
     this.root.addEventListener('click', this._onBackdropClick);
     this.root.addEventListener('click', this._onRootClick);
     this.root.addEventListener('dblclick', this._onRootDblClick);
-    if (this.bindEsc) {
-      window.addEventListener('keydown', this._onKeyDown);
-    }
+    window.addEventListener('keydown', this._onKeyDown);
 
     const mount = container || document.body;
     mount.appendChild(this.root);
@@ -1715,6 +1459,10 @@ export class EvolutionUI {
     for (const ev of ['unlock', 'dna', 'biomass', 'divide', 'form', 'wall', 'weapon', 'knowledge', 'symbiont', 'crispr']) {
       this._unsubs.push(this.evolution.on(ev, refreshIfOpen));
     }
+  }
+
+  setAudio(audio) {
+    this.audio = audio || null;
   }
 
   isOpen() {
@@ -1735,9 +1483,13 @@ export class EvolutionUI {
     const changed = !this.visible;
     this.visible = true;
     this.root.classList.add('is-open');
+    if (typeof document !== 'undefined' && document.activeElement && !this.root.contains(document.activeElement)) {
+      document.activeElement.blur?.();
+    }
     this.render();
-    if (changed && typeof this.onToggle === 'function') {
-      this.onToggle(true);
+    if (changed) {
+      this.audio?.playUiTick?.('open');
+      if (typeof this.onToggle === 'function') this.onToggle(true);
     }
   }
 
@@ -1745,6 +1497,7 @@ export class EvolutionUI {
     if (this._disposed || !this.root || !this.visible) return;
     this.visible = false;
     this.root.classList.remove('is-open');
+    this.audio?.playUiTick?.('close');
     if (typeof this.onToggle === 'function') {
       this.onToggle(false);
     }
@@ -1758,6 +1511,7 @@ export class EvolutionUI {
 
   selectTab(tabId) {
     if (tabId !== 'wheel' && !SUBDOMAIN_MAP[tabId]) return;
+    const changed = this.activeTab !== tabId;
     this.activeTab = tabId;
     if (tabId !== 'wheel') {
       const cur = EVOLUTION_NODE_MAP[this.selectedNodeId];
@@ -1765,16 +1519,19 @@ export class EvolutionUI {
         this._selectBestNodeInSubdomain(tabId);
       }
     }
+    if (changed) this.audio?.playUiTick?.('select');
     if (this.visible) this.render();
   }
 
   selectNode(nodeId) {
     const node = EVOLUTION_NODE_MAP[nodeId];
     if (!node) return;
+    const changed = this.selectedNodeId !== nodeId;
     this.selectedNodeId = nodeId;
     if (this.activeTab !== 'wheel' && this.activeTab !== node.subdomain) {
       this.activeTab = node.subdomain;
     }
+    if (changed) this.audio?.playUiTick?.('select');
     if (this.visible) this.render();
   }
 
@@ -1800,6 +1557,103 @@ export class EvolutionUI {
       return true;
     }
     return false;
+  }
+
+  _handleKeyDown(e) {
+    if (!this.visible) return;
+    const tag = e.target?.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || e.target?.isContentEditable) return;
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+
+    if (e.key === 'Escape' && this.bindEsc) {
+      e.preventDefault();
+      e.stopPropagation();
+      this.close();
+      return;
+    }
+
+    if (e.key === '[' || e.key === ']') {
+      e.preventDefault();
+      const idx = TAB_ORDER.indexOf(this.activeTab);
+      const step = e.key === ']' ? 1 : -1;
+      const next = TAB_ORDER[(idx + step + TAB_ORDER.length) % TAB_ORDER.length];
+      this.selectTab(next);
+      return;
+    }
+
+    if (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+      e.preventDefault();
+      this._navigateArrow(e.key);
+      return;
+    }
+
+    if (e.key === 'Enter') {
+      const inModal = Boolean(this.root && this.root.contains(e.target));
+      // Allow native clicks ONLY when the user specifically focused a non-medallion button INSIDE the modal
+      if (tag === 'BUTTON' && inModal && !e.target.dataset.node) return;
+      if (!inModal && typeof e.target?.blur === 'function') {
+        e.target.blur();
+      }
+      e.preventDefault();
+      e.stopPropagation();
+      const node = EVOLUTION_NODE_MAP[this.selectedNodeId];
+      if (!node) return;
+      if (this.evolution.canUnlock(node.id)) {
+        this._tryExpressNode(node.id);
+      } else if (this.evolution.isUnlocked(node.id)) {
+        if (node.id === 'rebuild_wall') {
+          const next = this.evolution.toggleWall();
+          this.audio?.playFormShift?.();
+          this.onAction?.('wall', { wallActive: next });
+        } else if (node.weaponId && this.evolution.state.equippedWeapon !== node.weaponId) {
+          if (this.evolution.equipWeapon(node.weaponId)) {
+            this.audio?.playUiTick?.('select');
+            this.onAction?.('weapon', { weaponId: node.weaponId });
+          }
+        }
+      }
+    }
+  }
+
+  _navigateArrow(key) {
+    if (this.activeTab === 'wheel') {
+      const idx = EVOLUTION_NODES.findIndex((n) => n.id === this.selectedNodeId);
+      const step = (key === 'ArrowRight' || key === 'ArrowDown') ? 1 : -1;
+      const next = EVOLUTION_NODES[(idx < 0 ? 0 : idx + step + EVOLUTION_NODES.length) % EVOLUTION_NODES.length];
+      if (next) this.selectNode(next.id);
+      return;
+    }
+
+    const nodes = this.evolution.getNodesBySubdomain(this.activeTab);
+    if (!nodes.length) return;
+    const cur = nodes.find((n) => n.id === this.selectedNodeId) || nodes[0];
+    const dxWant = key === 'ArrowRight' ? 1 : key === 'ArrowLeft' ? -1 : 0;
+    const dyWant = key === 'ArrowDown' ? 1 : key === 'ArrowUp' ? -1 : 0;
+
+    let best = null;
+    let bestScore = Infinity;
+    for (let i = 0; i < nodes.length; i++) {
+      const n = nodes[i];
+      if (n.id === cur.id) continue;
+      const dx = n.col - cur.col;
+      const dy = n.tier - cur.tier;
+      if (dxWant !== 0 && Math.sign(dx) !== dxWant) continue;
+      if (dyWant !== 0 && Math.sign(dy) !== dyWant) continue;
+      const primary = dxWant !== 0 ? Math.abs(dx) : Math.abs(dy);
+      const ortho = dxWant !== 0 ? Math.abs(dy) : Math.abs(dx);
+      const score = primary * 2.2 + ortho * 3.5;
+      if (score < bestScore) {
+        bestScore = score;
+        best = n;
+      }
+    }
+
+    if (!best) {
+      const idx = nodes.indexOf(cur);
+      const step = (key === 'ArrowRight' || key === 'ArrowDown') ? 1 : -1;
+      best = nodes[(idx + step + nodes.length) % nodes.length];
+    }
+    if (best) this.selectNode(best.id);
   }
 
   _handleDblClick(e) {
@@ -1839,6 +1693,7 @@ export class EvolutionUI {
 
       if (this.selectedNodeId !== id) {
         this.selectedNodeId = id;
+        this.audio?.playUiTick?.();
         this.render();
       }
       return;
@@ -1868,6 +1723,7 @@ export class EvolutionUI {
     if (action === 'equip-weapon') {
       const wid = target.dataset.weapon;
       if (this.evolution.equipWeapon(wid)) {
+        this.audio?.playUiTick?.();
         this.onAction?.('weapon', { weaponId: wid });
       }
       return;
@@ -1881,6 +1737,72 @@ export class EvolutionUI {
     }
   }
 
+  _renderDockedControls(includeLegend = false) {
+    const evo = this.evolution;
+    const st = evo.state;
+    const hasForms = evo.isUnlocked('shape_program');
+    const hasWall = evo.isUnlocked('rebuild_wall');
+    const unlockedWeapons = evo.getUnlockedWeapons();
+
+    const showFormsGroup = hasForms || hasWall;
+    const showWeaponsGroup = unlockedWeapons.length > 0;
+
+    if (!showFormsGroup && !showWeaponsGroup && !includeLegend) return '';
+
+    const formsHtml = showFormsGroup
+      ? `<div class="evo-dock-group">
+          <span class="evo-dock-lbl">Form</span>
+          ${hasForms
+            ? FORMS.map((f) => {
+                const allowed = evo.canUseForm(f.id);
+                const active = st.form === f.id;
+                return `<button type="button" class="evo-dock-btn ${active ? 'is-active' : ''}" data-action="set-form" data-form="${f.id}" ${allowed ? '' : 'disabled'} title="${esc(`${f.name} (${f.key})`)}">
+                  ${getFormGlyph(f.id, 14)}
+                  <span class="evo-dock-key">${f.key}</span>
+                </button>`;
+              }).join('')
+            : ''}
+          ${hasWall
+            ? `<button type="button" class="evo-dock-btn ${st.wallActive ? 'is-wall-on' : ''}" data-action="toggle-wall" title="Toggle Peptidoglycan Wall">
+                ${getHudGlyph('wall', 13)}
+                <span>${st.wallActive ? 'Wall On' : 'Wall'}</span>
+              </button>`
+            : ''}
+        </div>`
+      : '';
+
+    const weaponsHtml = showWeaponsGroup
+      ? `<div class="evo-dock-group">
+          <span class="evo-dock-lbl">X</span>
+          ${unlockedWeapons.map((w) => {
+            const active = st.equippedWeapon === w.id;
+            return `<button type="button" class="evo-dock-btn evo-dock-btn--weapon ${active ? 'is-active' : ''}" data-action="equip-weapon" data-weapon="${w.id}" aria-label="${esc(w.shortName)}" title="${esc(w.name)}">
+              ${getNodeGlyph(w.id, 14)}
+              ${active ? `<span>${esc(w.shortName)}</span>` : ''}
+            </button>`;
+          }).join('')}
+        </div>`
+      : '';
+
+    const legendHtml = includeLegend
+      ? `<div class="evo-wheel-legend">
+          <span class="evo-legend-item"><i class="evo-legend-swatch" style="background:var(--e-atp)"></i>Expressed</span>
+          <span class="evo-legend-item"><i class="evo-legend-swatch" style="border:1.5px solid var(--e-atp)"></i>Ready</span>
+          <span class="evo-legend-item"><i class="evo-legend-swatch" style="border:1.5px dashed var(--e-dna)"></i>Observed</span>
+          <span class="evo-legend-item"><i class="evo-legend-swatch" style="border:1px solid var(--e-quiet)"></i>Locked</span>
+        </div>`
+      : '';
+
+    return `<div class="evo-dock-bar">
+      <div class="evo-dock-controls">
+        ${formsHtml}
+        ${showFormsGroup && showWeaponsGroup ? '<span class="evo-vdiv"></span>' : ''}
+        ${weaponsHtml}
+      </div>
+      ${legendHtml}
+    </div>`;
+  }
+
   render() {
     if (!this.root || !this.visible) return;
     const evo = this.evolution;
@@ -1889,10 +1811,6 @@ export class EvolutionUI {
 
     const proteomeFrac = Math.min(1, st.proteomeUsed / Math.max(1, st.proteomeCap));
     const overTaxPct = Math.round(stats.proteomePenalty * 100);
-    const bioPct = Math.round(st.biomass);
-    const bioFrac = Math.min(1, st.biomass / 100);
-    const unlockedWeapons = evo.getUnlockedWeapons();
-    const hasWallNode = evo.isUnlocked('rebuild_wall');
 
     const symDots = st.endosymbionts.length > 0
       ? `<span class="evo-sym-dots" title="${st.endosymbionts.length} living endosymbiont(s)">${st.endosymbionts.map(() => '<i class="evo-sym-dot"></i>').join('')}</span>`
@@ -1902,86 +1820,47 @@ export class EvolutionUI {
       <div class="evo-shell">
         <header class="evo-topbar">
           <div class="evo-brand">
-            <div class="evo-brand-emblem">${getSubdomainGlyph('wheel', 22)}</div>
-            <div class="evo-title-wrap">
-              <span class="evo-title">Genome &amp; Evolution</span>
-              <span class="evo-subtitle">Gen ${st.generation} · ${st.unlockedCount}/${st.totalNodes} expressed ${symDots}</span>
-            </div>
+            <span class="evo-kicker">Genome</span>
+            <span class="evo-dot-sep">·</span>
+            <span class="evo-gen-meta">Gen ${st.generation} (${st.unlockedCount}/${st.totalNodes})</span>
+            ${symDots}
           </div>
 
           <div class="evo-meters">
-            <div class="evo-meter-pill" title="Available genetic material for expressing genes">
-              <span class="evo-dna-orb">${getHudGlyph('dna', 14)}</span>
-              <strong>${st.dna}</strong>
-              <span>DNA</span>
-            </div>
+            <span class="evo-inline-stat evo-inline-stat--dna" title="Available DNA">
+              ${st.dna} <em>DNA</em>
+            </span>
 
-            <div class="evo-meter-pill evo-proteome-pill ${st.overcharmed ? 'is-over' : ''}" title="Ribosome proteome budget. Exceeding cap applies a mild growth and speed tax.">
-              ${renderMiniRing(proteomeFrac, st.overcharmed ? '#f2934b' : '#b78bfa', 24, 2.6)}
-              <strong>${st.proteomeUsed}/${st.proteomeCap}P</strong>
-              ${st.overcharmed ? `<span>${overTaxPct > 0 ? `−${overTaxPct}%` : 'Over'}</span>` : '<span>Proteome</span>'}
-            </div>
+            <span class="evo-vdiv"></span>
 
-            <button type="button" class="evo-divide-btn ${st.canDivide ? 'is-ready' : ''}" data-action="divide" ${st.canDivide ? '' : 'disabled'} title="${st.canDivide ? 'Divide into a cooperative sister clone (+30 DNA)' : 'Reach 100% biomass to divide'}">
-              ${st.canDivide
-                ? getHudGlyph('divide', 18)
-                : renderMiniRing(bioFrac, '#4ce0c0', 22, 2.5)}
-              <span>${st.canDivide ? 'Divide · +30 DNA' : `${bioPct}% Biomass`}</span>
-            </button>
+            <span class="evo-inline-stat evo-inline-stat--prot ${st.overcharmed ? 'is-over' : ''}" title="Ribosome proteome budget">
+              <span>${st.proteomeUsed}/${st.proteomeCap}P</span>
+              <span class="evo-prot-track"><i style="width:${(proteomeFrac * 100).toFixed(1)}%"></i></span>
+              ${st.overcharmed && overTaxPct > 0 ? `<span>−${overTaxPct}%</span>` : '<em>Proteome</em>'}
+            </span>
 
-            <button type="button" class="evo-close-btn" data-action="close">
-              Close <span class="evo-kbd">T</span>
-            </button>
+            ${st.canDivide
+              ? `<span class="evo-vdiv"></span>
+                 <button type="button" class="evo-divide-btn" data-action="divide" title="Divide into a cooperative sister clone (+30 DNA)">
+                   Divide · +30
+                 </button>`
+              : ''}
+
+            <button type="button" class="evo-close-btn" data-action="close" aria-label="Close Genome" title="Close (T / Esc)">×</button>
           </div>
         </header>
 
-        <div class="evo-controls">
-          <div class="evo-ctrl-group">
-            <span class="evo-ctrl-label">Form</span>
-            ${FORMS.map((f) => {
-              const allowed = evo.canUseForm(f.id);
-              const active = st.form === f.id;
-              const reason = !allowed
-                ? (st.wallActive ? 'Shed Peptidoglycan Wall to shift form' : 'Express Morphological Forms to shift shape')
-                : `${f.name}: ${f.gain}`;
-              return `<button type="button" class="evo-chip ${active ? 'is-active' : ''}" data-action="set-form" data-form="${f.id}" ${allowed ? '' : 'disabled'} title="${esc(reason)}">
-                ${getFormGlyph(f.id, 18)}
-                <span>${esc(f.name)}</span>
-                <span class="evo-chip-key">${f.key}</span>
-              </button>`;
-            }).join('')}
-            ${hasWallNode ? `<button type="button" class="evo-chip ${st.wallActive ? 'is-wall-on' : ''}" data-action="toggle-wall" title="Toggle peptidoglycan cell wall">
-              ${getHudGlyph('wall', 16)}
-              <span>Wall ${st.wallActive ? 'On' : 'Off'}</span>
-            </button>` : ''}
-          </div>
-
-          <div class="evo-ctrl-group">
-            <span class="evo-ctrl-label">Weapon · X</span>
-            ${unlockedWeapons.length === 0
-              ? `<span class="evo-chip-hint">${getHudGlyph('weapon_none', 15)}<span>Express in Weapons</span></span>`
-              : unlockedWeapons.map((w) => {
-                  const active = st.equippedWeapon === w.id;
-                  const compact = unlockedWeapons.length > 3 && !active;
-                  return `<button type="button" class="evo-chip evo-chip--weapon ${active ? 'is-active' : ''} ${compact ? 'evo-chip--icon-only' : ''}" data-action="equip-weapon" data-weapon="${w.id}" aria-label="${esc(w.shortName)}" title="${esc(`${w.name} — ${w.effectText}`)}">
-                    ${getNodeGlyph(w.id, 18)}
-                    ${compact ? '' : `<span>${esc(w.shortName)}</span>`}
-                  </button>`;
-                }).join('')}
-          </div>
-        </div>
-
         <nav class="evo-tabs" role="tablist">
-          <button type="button" role="tab" class="evo-tab ${this.activeTab === 'wheel' ? 'is-active' : ''}" style="--tab-c:var(--evo-mint)" data-action="tab" data-tab="wheel">
-            ${getSubdomainGlyph('wheel', 18)}
-            <span>All Wheel</span>
+          <button type="button" role="tab" class="evo-tab ${this.activeTab === 'wheel' ? 'is-active' : ''}" style="--tab-c:var(--e-atp)" data-action="tab" data-tab="wheel" aria-selected="${this.activeTab === 'wheel'}">
+            ${getSubdomainGlyph('wheel', 14)}
+            <span>Wheel</span>
             <span class="evo-tab-count">${st.unlockedCount}/${st.totalNodes}</span>
           </button>
           ${SUBDOMAINS.map((sub) => {
             const prog = evo.getSubdomainProgress(sub.id);
             const active = this.activeTab === sub.id;
-            return `<button type="button" role="tab" class="evo-tab ${active ? 'is-active' : ''}" style="--tab-c:${sub.color}" data-action="tab" data-tab="${sub.id}">
-              ${getSubdomainGlyph(sub.id, 18)}
+            return `<button type="button" role="tab" class="evo-tab ${active ? 'is-active' : ''}" style="--tab-c:${sub.color}" data-action="tab" data-tab="${sub.id}" aria-selected="${active}">
+              ${getSubdomainGlyph(sub.id, 14)}
               <span>${esc(sub.shortName)}</span>
               <span class="evo-tab-count">${prog.unlocked}/${prog.total}</span>
             </button>`;
@@ -2019,30 +1898,29 @@ export class EvolutionUI {
       posMap.set(node.id, { x: p.x, y: p.y, angleDeg, r: WHEEL_RADII[node.tier] });
     }
 
-    // 2. Outer RNA Nucleotide Ring (A/U/G/C quadrants + subtle codon ticks)
+    // 2. Outer RNA Nucleotide Ring (etched thin A/U/G/C arcs + delicate codon ticks)
     let rnaMarkup = '';
-    const rnaR = 256;
+    const rnaR = 250;
     for (let i = 0; i < RNA_QUADRANTS.length; i++) {
       const q = RNA_QUADRANTS[i];
-      rnaMarkup += `<path d="${arcPath(WHEEL_CX, WHEEL_CY, rnaR, q.startDeg, q.endDeg)}" fill="none" stroke="${q.color}" stroke-width="5" stroke-linecap="round" opacity="0.28"/>`;
-      const lp = polarToXY(WHEEL_CX, WHEEL_CY, rnaR + 16, q.labelDeg);
-      rnaMarkup += `<text x="${lp.x.toFixed(1)}" y="${lp.y.toFixed(1)}" text-anchor="middle" dominant-baseline="middle" fill="${q.color}" font-size="11.5" font-weight="800" opacity="0.86">${q.base}</text>`;
+      rnaMarkup += `<path d="${arcPath(WHEEL_CX, WHEEL_CY, rnaR, q.startDeg, q.endDeg)}" fill="none" stroke="${q.color}" stroke-width="2.2" stroke-linecap="butt" opacity="0.34"/>`;
+      const lp = polarToXY(WHEEL_CX, WHEEL_CY, rnaR + 15, q.labelDeg);
+      rnaMarkup += `<text x="${lp.x.toFixed(1)}" y="${lp.y.toFixed(1)}" text-anchor="middle" dominant-baseline="middle" fill="${q.color}" font-size="10.5" font-weight="500" opacity="0.78">${q.base}</text>`;
 
-      // Subtle codon triplet ticks spaced inside each quadrant away from sector clasps
       const offsets = [16, 41, 66];
       for (let k = 0; k < q.codons.length; k++) {
         const tDeg = q.startDeg + offsets[k];
-        const pIn = polarToXY(WHEEL_CX, WHEEL_CY, rnaR - 4, tDeg);
-        const pOut = polarToXY(WHEEL_CX, WHEEL_CY, rnaR + 4, tDeg);
-        const pTxt = polarToXY(WHEEL_CX, WHEEL_CY, rnaR - 13, tDeg);
-        rnaMarkup += `<line x1="${pIn.x.toFixed(1)}" y1="${pIn.y.toFixed(1)}" x2="${pOut.x.toFixed(1)}" y2="${pOut.y.toFixed(1)}" stroke="${q.color}" stroke-width="1.2" opacity="0.45"/>`;
-        rnaMarkup += `<text x="${pTxt.x.toFixed(1)}" y="${pTxt.y.toFixed(1)}" text-anchor="middle" dominant-baseline="middle" fill="${q.color}" font-size="7.2" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" opacity="0.42">${q.codons[k]}</text>`;
+        const pIn = polarToXY(WHEEL_CX, WHEEL_CY, rnaR - 3.5, tDeg);
+        const pOut = polarToXY(WHEEL_CX, WHEEL_CY, rnaR + 3.5, tDeg);
+        const pTxt = polarToXY(WHEEL_CX, WHEEL_CY, rnaR - 12, tDeg);
+        rnaMarkup += `<line x1="${pIn.x.toFixed(1)}" y1="${pIn.y.toFixed(1)}" x2="${pOut.x.toFixed(1)}" y2="${pOut.y.toFixed(1)}" stroke="${q.color}" stroke-width="0.9" opacity="0.38"/>`;
+        rnaMarkup += `<text x="${pTxt.x.toFixed(1)}" y="${pTxt.y.toFixed(1)}" text-anchor="middle" dominant-baseline="middle" fill="${q.color}" font-size="7" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" opacity="0.38">${q.codons[k]}</text>`;
       }
     }
 
     // 3. Concentric optical reticle guide rings
     const ringsMarkup = WHEEL_RADII.map((r) =>
-      `<circle cx="${WHEEL_CX}" cy="${WHEEL_CY}" r="${r}" fill="none" stroke="rgba(130, 224, 212, 0.11)" stroke-width="1" stroke-dasharray="2 5"/>`,
+      `<circle cx="${WHEEL_CX}" cy="${WHEEL_CY}" r="${r}" fill="none" stroke="rgba(214, 236, 232, 0.08)" stroke-width="0.9" stroke-dasharray="2 5"/>`,
     ).join('');
 
     // 4. Sector radial dividers + clickable Subdomain Emblem clasps mounted on the RNA ring
@@ -2050,31 +1928,30 @@ export class EvolutionUI {
     for (let i = 0; i < SUBDOMAINS.length; i++) {
       const sub = SUBDOMAINS[i];
       const divDeg = -90 + i * sectorDeg - sectorDeg / 2;
-      const d1 = polarToXY(WHEEL_CX, WHEEL_CY, 90, divDeg);
-      const d2 = polarToXY(WHEEL_CX, WHEEL_CY, 250, divDeg);
-      sectorMarkup += `<line x1="${d1.x.toFixed(1)}" y1="${d1.y.toFixed(1)}" x2="${d2.x.toFixed(1)}" y2="${d2.y.toFixed(1)}" stroke="rgba(130, 224, 212, 0.13)" stroke-width="1"/>`;
+      const d1 = polarToXY(WHEEL_CX, WHEEL_CY, 86, divDeg);
+      const d2 = polarToXY(WHEEL_CX, WHEEL_CY, 244, divDeg);
+      sectorMarkup += `<line x1="${d1.x.toFixed(1)}" y1="${d1.y.toFixed(1)}" x2="${d2.x.toFixed(1)}" y2="${d2.y.toFixed(1)}" stroke="rgba(214, 236, 232, 0.10)" stroke-width="0.9"/>`;
 
       const midDeg = -90 + i * sectorDeg;
-      const sp = polarToXY(WHEEL_CX, WHEEL_CY, 258, midDeg);
+      const sp = polarToXY(WHEEL_CX, WHEEL_CY, 252, midDeg);
       const prog = evo.getSubdomainProgress(sub.id);
       const progFrac = prog.total > 0 ? prog.unlocked / prog.total : 0;
-      const badgeR = 16;
+      const badgeR = 15;
       const badgeC = 2 * Math.PI * badgeR;
       const badgeDash = `${(badgeC * progFrac).toFixed(1)} ${badgeC.toFixed(1)}`;
-      const emblemSvg = embedSvg(getSubdomainGlyph(sub.id, 20), sp.x - 10, sp.y - 10);
+      const emblemSvg = embedSvg(getSubdomainGlyph(sub.id, 18), sp.x - 9, sp.y - 9);
 
-      // Compact sector label cleanly outside the emblem clasp
-      const lblR = midDeg === -90 || midDeg === 90 ? 290 : 286;
+      const lblR = midDeg === -90 || midDeg === 90 ? 282 : 278;
       const lblP = polarToXY(WHEEL_CX, WHEEL_CY, lblR, midDeg);
       const anchor = Math.cos((midDeg * Math.PI) / 180) > 0.25 ? 'start' : Math.cos((midDeg * Math.PI) / 180) < -0.25 ? 'end' : 'middle';
 
       sectorMarkup += `<g class="evo-wheel-sector" data-action="tab" data-tab="${sub.id}">
-        <title>Open ${esc(sub.name)} (${prog.unlocked}/${prog.total})</title>
-        <circle cx="${sp.x.toFixed(1)}" cy="${sp.y.toFixed(1)}" r="${badgeR + 3}" fill="#07121c"/>
-        <circle cx="${sp.x.toFixed(1)}" cy="${sp.y.toFixed(1)}" r="${badgeR}" fill="#0c1e2b" stroke="rgba(130, 224, 212, 0.22)" stroke-width="1.6" class="evo-wheel-sector-ring"/>
-        <circle cx="${sp.x.toFixed(1)}" cy="${sp.y.toFixed(1)}" r="${badgeR}" fill="none" stroke="${sub.color}" stroke-width="2.4" stroke-linecap="round" stroke-dasharray="${badgeDash}" transform="rotate(-90 ${sp.x.toFixed(1)} ${sp.y.toFixed(1)})"/>
+        <title>${esc(sub.name)} (${prog.unlocked}/${prog.total})</title>
+        <circle cx="${sp.x.toFixed(1)}" cy="${sp.y.toFixed(1)}" r="${badgeR + 2.5}" fill="#050c12"/>
+        <circle cx="${sp.x.toFixed(1)}" cy="${sp.y.toFixed(1)}" r="${badgeR}" fill="#08131c" stroke="rgba(214, 236, 232, 0.16)" stroke-width="1" class="evo-wheel-sector-ring"/>
+        <circle cx="${sp.x.toFixed(1)}" cy="${sp.y.toFixed(1)}" r="${badgeR}" fill="none" stroke="${sub.color}" stroke-width="1.6" stroke-linecap="butt" stroke-dasharray="${badgeDash}" transform="rotate(-90 ${sp.x.toFixed(1)} ${sp.y.toFixed(1)})"/>
         ${emblemSvg}
-        <text x="${lblP.x.toFixed(1)}" y="${lblP.y.toFixed(1)}" text-anchor="${anchor}" dominant-baseline="middle" fill="${sub.color}" font-size="11" font-weight="700" letter-spacing="0.03em">${esc(sub.shortName)} ${prog.unlocked}/${prog.total}</text>
+        <text x="${lblP.x.toFixed(1)}" y="${lblP.y.toFixed(1)}" text-anchor="${anchor}" dominant-baseline="middle" fill="${sub.color}" font-size="10.5" font-weight="500" letter-spacing="0.04em">${esc(sub.shortName)} ${prog.unlocked}/${prog.total}</text>
       </g>`;
     }
 
@@ -2098,19 +1975,18 @@ export class EvolutionUI {
         const d = `M ${from.x.toFixed(1)} ${from.y.toFixed(1)} Q ${ctrl.x.toFixed(1)} ${ctrl.y.toFixed(1)} ${to.x.toFixed(1)} ${to.y.toFixed(1)}`;
 
         if (fromUnlocked && toUnlocked) {
-          edgesMarkup += `<path d="${d}" fill="none" stroke="${sub.color}" stroke-width="4.5" opacity="0.18"/>`;
-          edgesMarkup += `<path d="${d}" fill="none" stroke="${sub.color}" stroke-width="2.2" opacity="0.92"/>`;
+          edgesMarkup += `<path d="${d}" fill="none" stroke="${sub.color}" stroke-width="1.6" opacity="0.82"/>`;
         } else if (fromUnlocked && toReady) {
-          edgesMarkup += `<path d="${d}" fill="none" stroke="#4ce0c0" stroke-width="2" stroke-dasharray="5 5" opacity="0.9"/>`;
+          edgesMarkup += `<path d="${d}" fill="none" stroke="#6ad4bc" stroke-width="1.4" stroke-dasharray="4 4" opacity="0.85"/>`;
         } else if (fromUnlocked) {
-          edgesMarkup += `<path d="${d}" fill="none" stroke="rgba(76, 224, 192, 0.42)" stroke-width="1.6"/>`;
+          edgesMarkup += `<path d="${d}" fill="none" stroke="rgba(214, 236, 232, 0.28)" stroke-width="1.15"/>`;
         } else {
-          edgesMarkup += `<path d="${d}" fill="none" stroke="rgba(130, 224, 212, 0.16)" stroke-width="1.2" stroke-dasharray="2.5 3.5"/>`;
+          edgesMarkup += `<path d="${d}" fill="none" stroke="rgba(214, 236, 232, 0.12)" stroke-width="0.95" stroke-dasharray="2 3.5"/>`;
         }
       }
     }
 
-    // 6. All 48 radial nodes showing miniature unique glyphs inside glowing rings
+    // 6. All 48 radial nodes showing miniature unique glyphs inside engraved rings
     let nodesMarkup = '';
     for (let i = 0; i < EVOLUTION_NODES.length; i++) {
       const node = EVOLUTION_NODES[i];
@@ -2118,43 +1994,42 @@ export class EvolutionUI {
       const sub = SUBDOMAIN_MAP[node.subdomain];
       const info = evo.getUnlockStatus(node.id);
       const selected = node.id === this.selectedNodeId;
-      const r = node.keystone ? 14.5 : 12.2;
-      const glyphSize = node.keystone ? 19 : 16;
+      const r = node.keystone ? 14 : 11.8;
+      const glyphSize = node.keystone ? 18 : 15;
 
-      let fill = '#0b1b28';
-      let stroke = 'rgba(130, 224, 212, 0.22)';
-      let strokeW = 1.4;
-      let glyphOpacity = 0.34;
+      let fill = '#071018';
+      let stroke = 'rgba(214, 236, 232, 0.16)';
+      let strokeW = 1.05;
+      let glyphOpacity = 0.30;
       let extraRings = '';
 
       if (info.status === 'unlocked') {
-        fill = '#102c38';
+        fill = '#0a1b24';
         stroke = sub.color;
-        strokeW = 2.1;
-        glyphOpacity = 1;
-        extraRings += `<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="${(r + 2.6).toFixed(1)}" fill="none" stroke="${sub.color}" stroke-width="1" opacity="0.35"/>`;
-      } else if (info.status === 'ready') {
-        fill = '#113038';
-        stroke = '#4ce0c0';
-        strokeW = 2.2;
+        strokeW = 1.45;
         glyphOpacity = 0.96;
-        extraRings += `<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="${(r + 3.4).toFixed(1)}" fill="none" stroke="#4ce0c0" stroke-width="1.3" opacity="0.45"/>`;
+      } else if (info.status === 'ready') {
+        fill = '#0c2026';
+        stroke = '#6ad4bc';
+        strokeW = 1.5;
+        glyphOpacity = 0.92;
+        extraRings += `<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="${(r + 3).toFixed(1)}" fill="none" stroke="#6ad4bc" stroke-width="0.9" opacity="0.48"/>`;
       } else if (info.status === 'insufficient_dna') {
-        fill = '#0c202e';
-        stroke = 'rgba(130, 224, 212, 0.30)';
-        strokeW = 1.4;
-        glyphOpacity = 0.78;
+        fill = '#08141e';
+        stroke = 'rgba(214, 236, 232, 0.24)';
+        strokeW = 1.05;
+        glyphOpacity = 0.72;
         const affFrac = info.cost > 0 ? Math.min(1, st.dna / info.cost) : 1;
         const c = 2 * Math.PI * r;
-        extraRings += `<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="${r}" fill="none" stroke="${sub.color}" stroke-width="2" stroke-dasharray="${(c * affFrac).toFixed(1)} ${c.toFixed(1)}" transform="rotate(-90 ${p.x.toFixed(1)} ${p.y.toFixed(1)})"/>`;
+        extraRings += `<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="${r}" fill="none" stroke="${sub.color}" stroke-width="1.5" stroke-dasharray="${(c * affFrac).toFixed(1)} ${c.toFixed(1)}" transform="rotate(-90 ${p.x.toFixed(1)} ${p.y.toFixed(1)})"/>`;
       }
 
       if (info.observed && info.status !== 'unlocked') {
-        extraRings += `<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="${(r + 4.4).toFixed(1)}" fill="none" stroke="#f2ba49" stroke-width="1.4" stroke-dasharray="2.5 2.5"/>`;
+        extraRings += `<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="${(r + 3.8).toFixed(1)}" fill="none" stroke="#e5ba62" stroke-width="1.05" stroke-dasharray="3 3" opacity="0.86"/>`;
       }
 
       if (selected) {
-        extraRings += `<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="${(r + 5.8).toFixed(1)}" fill="none" stroke="#ffffff" stroke-width="1.8" opacity="0.95"/>`;
+        extraRings += `<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="${(r + 5.2).toFixed(1)}" fill="none" stroke="#e6f0ee" stroke-width="1.35" opacity="0.94"/>`;
       }
 
       const glyphSvg = embedSvg(getNodeGlyph(node.id, glyphSize), p.x - glyphSize / 2, p.y - glyphSize / 2);
@@ -2168,25 +2043,21 @@ export class EvolutionUI {
       </g>`;
     }
 
-    // 7. Center Living Cell Portrait inside dual Proteome (inner) + Biomass (outer) rings
-    const bioR = 82;
+    // 7. Center Living Cell Portrait inside razor-thin Biomass + Proteome hairline rings
+    const bioR = 79;
     const bioC = 2 * Math.PI * bioR;
     const bioDash = `${(bioC * Math.min(1, st.biomass / 100)).toFixed(1)} ${bioC.toFixed(1)}`;
-    const protR = 73;
+    const protR = 72;
     const protC = 2 * Math.PI * protR;
     const protDash = `${(protC * Math.min(1, st.proteomeUsed / Math.max(1, st.proteomeCap))).toFixed(1)} ${protC.toFixed(1)}`;
-    const portraitSize = 130;
+    const portraitSize = 116;
     const portraitSvg = embedSvg(
       buildCellPortraitSvg(st, stats, portraitSize),
       WHEEL_CX - portraitSize / 2,
-      WHEEL_CY - portraitSize / 2,
+      WHEEL_CY - portraitSize / 2 - 7,
     );
 
     return `
-      <div class="evo-stage-head">
-        <span class="evo-stage-title">${getSubdomainGlyph('wheel', 16)}<span>Living Codon Wheel</span></span>
-        <span class="evo-stage-hint">Click any medallion to inspect · Double-click ready gene to express · Click sector emblem for tree</span>
-      </div>
       <div class="evo-canvas-wrap">
         <div class="evo-wheel-wrap">
           <svg class="evo-wheel-svg" viewBox="0 0 ${WHEEL_W} ${WHEEL_H}" role="img" aria-label="Living Codon Genome Wheel">
@@ -2195,27 +2066,21 @@ export class EvolutionUI {
             ${sectorMarkup}
             ${edgesMarkup}
 
-            <circle cx="${WHEEL_CX}" cy="${WHEEL_CY}" r="${bioR}" fill="none" stroke="rgba(76, 224, 192, 0.14)" stroke-width="4"/>
-            <circle cx="${WHEEL_CX}" cy="${WHEEL_CY}" r="${bioR}" fill="none" stroke="#4ce0c0" stroke-width="4" stroke-linecap="round" stroke-dasharray="${bioDash}" transform="rotate(-90 ${WHEEL_CX} ${WHEEL_CY})"/>
+            <circle cx="${WHEEL_CX}" cy="${WHEEL_CY}" r="${bioR}" fill="none" stroke="rgba(106, 212, 188, 0.14)" stroke-width="1.6"/>
+            <circle cx="${WHEEL_CX}" cy="${WHEEL_CY}" r="${bioR}" fill="none" stroke="#6ad4bc" stroke-width="1.8" stroke-linecap="butt" stroke-dasharray="${bioDash}" transform="rotate(-90 ${WHEEL_CX} ${WHEEL_CY})"/>
 
-            <circle cx="${WHEEL_CX}" cy="${WHEEL_CY}" r="${protR}" fill="none" stroke="rgba(183, 139, 250, 0.16)" stroke-width="4.5"/>
-            <circle cx="${WHEEL_CX}" cy="${WHEEL_CY}" r="${protR}" fill="none" stroke="${st.overcharmed ? '#f2934b' : '#b78bfa'}" stroke-width="4.5" stroke-linecap="round" stroke-dasharray="${protDash}" transform="rotate(-90 ${WHEEL_CX} ${WHEEL_CY})"/>
+            <circle cx="${WHEEL_CX}" cy="${WHEEL_CY}" r="${protR}" fill="none" stroke="rgba(179, 148, 230, 0.15)" stroke-width="1.8"/>
+            <circle cx="${WHEEL_CX}" cy="${WHEEL_CY}" r="${protR}" fill="none" stroke="${st.overcharmed ? '#e06c75' : '#b394e6'}" stroke-width="2" stroke-linecap="butt" stroke-dasharray="${protDash}" transform="rotate(-90 ${WHEEL_CX} ${WHEEL_CY})"/>
 
             ${portraitSvg}
 
-            <rect x="${WHEEL_CX - 46}" y="${WHEEL_CY + 42}" width="92" height="17" rx="8.5" fill="rgba(6, 15, 24, 0.86)" stroke="rgba(130, 224, 212, 0.22)" stroke-width="1"/>
-            <text x="${WHEEL_CX}" y="${WHEEL_CY + 51}" text-anchor="middle" dominant-baseline="middle" fill="#eaf4f6" font-size="9" font-weight="700" letter-spacing="0.06em">${esc(st.form.toUpperCase())} · ${st.proteomeUsed}/${st.proteomeCap}P</text>
+            <text x="${WHEEL_CX}" y="${WHEEL_CY + 51}" text-anchor="middle" dominant-baseline="middle" fill="#9ab2b6" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="8.5" font-weight="500" letter-spacing="0.09em">${esc(st.form.toUpperCase())} · ${st.proteomeUsed}/${st.proteomeCap}P</text>
 
             ${nodesMarkup}
           </svg>
         </div>
-        <div class="evo-wheel-legend">
-          <span class="evo-legend-item"><i class="evo-legend-swatch" style="background:#4ce0c0"></i>Expressed</span>
-          <span class="evo-legend-item"><i class="evo-legend-swatch" style="border:2px solid #4ce0c0"></i>Ready</span>
-          <span class="evo-legend-item"><i class="evo-legend-swatch" style="border:2px dashed #f2ba49"></i>Observed −25%</span>
-          <span class="evo-legend-item"><i class="evo-legend-swatch" style="border:1.5px solid rgba(130,224,212,0.3)"></i>Locked</span>
-        </div>
       </div>
+      ${this._renderDockedControls(true)}
     `;
   }
 
@@ -2225,12 +2090,12 @@ export class EvolutionUI {
     const sub = SUBDOMAIN_MAP[subdomainId];
     const nodes = evo.getNodesBySubdomain(subdomainId);
 
-    // 1. Organic curved SVG Bézier connectors with animated energy flow for ready/expressed links
+    // 1. Etched SVG Bézier connectors
     let paths = '';
     for (let i = 0; i < nodes.length; i++) {
       const node = nodes[i];
       const x2 = (COL_PCT[node.col] / 100) * TREE_W;
-      const y2 = (TIER_PCT[node.tier] / 100) * TREE_H - (node.keystone ? 42 : 38);
+      const y2 = (TIER_PCT[node.tier] / 100) * TREE_H - (node.keystone ? 42 : 36);
       const toUnlocked = evo.isUnlocked(node.id);
       const toReady = evo.canUnlock(node.id);
 
@@ -2238,13 +2103,12 @@ export class EvolutionUI {
         const req = EVOLUTION_NODE_MAP[node.requires[j]];
         if (!req || req.subdomain !== subdomainId) continue;
         const x1 = (COL_PCT[req.col] / 100) * TREE_W;
-        const y1 = (TIER_PCT[req.tier] / 100) * TREE_H + (req.keystone ? 58 : 54);
+        const y1 = (TIER_PCT[req.tier] / 100) * TREE_H + (req.keystone ? 54 : 50);
         const fromUnlocked = evo.isUnlocked(req.id);
         const midY = (y1 + y2) * 0.5;
         const d = `M ${x1.toFixed(1)} ${y1.toFixed(1)} C ${x1.toFixed(1)} ${midY.toFixed(1)}, ${x2.toFixed(1)} ${midY.toFixed(1)}, ${x2.toFixed(1)} ${y2.toFixed(1)}`;
 
         if (fromUnlocked && toUnlocked) {
-          paths += `<path class="evo-edge is-both-glow" style="--sub-c:${sub.color}" d="${d}"/>`;
           paths += `<path class="evo-edge is-both" style="--sub-c:${sub.color}" d="${d}"/>`;
         } else if (fromUnlocked && toReady) {
           paths += `<path class="evo-edge is-met" style="--sub-c:${sub.color}" d="${d}"/>`;
@@ -2257,13 +2121,12 @@ export class EvolutionUI {
       }
     }
 
-    // 2. Sculpted circular / hexagonal Biological Medallions
+    // 2. Clean Engraved Biological Medallions (zero corner Honesty Gems, zero -25% pills, zero duplicate checks)
     const medallions = nodes.map((node) => {
       const info = evo.getUnlockStatus(node.id);
-      const badge = HONESTY_BADGES[node.honesty] || HONESTY_BADGES.Established;
       const selected = node.id === this.selectedNodeId;
       const isKeystone = Boolean(node.keystone);
-      const glyphSize = isKeystone ? 48 : 42;
+      const glyphSize = isKeystone ? 44 : 38;
 
       const cls = [
         'evo-medallion-slot',
@@ -2276,98 +2139,64 @@ export class EvolutionUI {
         info.observed ? 'is-observed' : '',
       ].filter(Boolean).join(' ');
 
-      // Sculpted SVG hexagonal frame for keystones (with crisp outer hex ring when selected)
       let hexFrame = '';
       if (isKeystone) {
         const hexStroke = info.status === 'unlocked'
           ? sub.color
           : info.status === 'ready'
-            ? '#4ce0c0'
+            ? '#6ad4bc'
             : info.status === 'insufficient_dna'
-              ? sub.color
-              : 'rgba(148, 182, 190, 0.34)';
+              ? 'rgba(214, 236, 232, 0.30)'
+              : 'rgba(214, 236, 232, 0.16)';
         const hexFill = info.status === 'unlocked'
-          ? 'rgba(18, 46, 56, 0.96)'
+          ? 'rgba(12, 26, 34, 0.94)'
           : info.status === 'ready'
-            ? 'rgba(18, 54, 58, 0.96)'
-            : 'rgba(10, 22, 32, 0.94)';
-        const hexDash = info.status === 'locked' ? 'stroke-dasharray="4 3"' : '';
+            ? 'rgba(13, 30, 34, 0.94)'
+            : 'rgba(6, 13, 19, 0.92)';
+        const hexDash = info.status === 'locked' ? 'stroke-dasharray="3 3"' : '';
         hexFrame = `<svg class="evo-hex-frame" viewBox="0 0 84 84" aria-hidden="true">
-          ${selected ? '<polygon points="42,2 78,22.5 78,61.5 42,82 6,61.5 6,22.5" fill="none" stroke="#ffffff" stroke-width="2.4" stroke-linejoin="round"/>' : ''}
-          <polygon points="42,6 74,24 74,60 42,78 10,60 10,24" fill="${hexFill}" stroke="${hexStroke}" stroke-width="2.4" stroke-linejoin="round" ${hexDash}/>
-          <polygon points="42,11 69,26.5 69,57.5 42,73 15,57.5 15,26.5" fill="none" stroke="${hexStroke}" stroke-width="0.9" opacity="0.34" stroke-linejoin="round"/>
+          ${selected ? '<polygon points="42,2 78,22.5 78,61.5 42,82 6,61.5 6,22.5" fill="none" stroke="#e6f0ee" stroke-width="1.35" stroke-linejoin="miter"/>' : ''}
+          <polygon points="42,6 74,24 74,60 42,78 10,60 10,24" fill="${hexFill}" stroke="${hexStroke}" stroke-width="1.4" stroke-linejoin="miter" ${hexDash}/>
+          <polygon points="42,11 69,26.5 69,57.5 42,73 15,57.5 15,26.5" fill="none" stroke="${hexStroke}" stroke-width="0.7" opacity="0.28" stroke-linejoin="miter"/>
         </svg>`;
       }
 
-      // Overlay SVG rings: DNA affordability arc + golden orbital spore ring for observed nodes
+      // Overlay SVG rings: affordability arc + thin brass-gold outer arc for observed Knowledge Gate discount
       let ringSvgInner = '';
       if (info.status === 'insufficient_dna' && info.cost > 0) {
         const frac = Math.min(1, st.dna / info.cost);
-        const r = 36;
+        const r = 35;
         const c = 2 * Math.PI * r;
-        ringSvgInner += `<circle cx="40" cy="40" r="${r}" fill="none" stroke="${sub.color}" stroke-width="2.6" stroke-linecap="round" stroke-dasharray="${(c * frac).toFixed(1)} ${c.toFixed(1)}" transform="rotate(-90 40 40)"/>`;
+        ringSvgInner += `<circle cx="40" cy="40" r="${r}" fill="none" stroke="${sub.color}" stroke-width="1.6" stroke-linecap="butt" stroke-dasharray="${(c * frac).toFixed(1)} ${c.toFixed(1)}" transform="rotate(-90 40 40)"/>`;
       }
       if (info.observed && info.status !== 'unlocked') {
-        ringSvgInner += `
-          <circle cx="40" cy="40" r="38" fill="none" stroke="#f2ba49" stroke-width="1.5" stroke-dasharray="4 4" opacity="0.88"/>
-          <circle cx="40" cy="2" r="2.2" fill="#f2ba49"/>
-          <circle cx="78" cy="40" r="1.8" fill="#ffe49c"/>
-          <circle cx="40" cy="78" r="2" fill="#f2ba49"/>
-        `;
+        const r = 38;
+        const c = 2 * Math.PI * r;
+        ringSvgInner += `<circle cx="40" cy="40" r="${r}" fill="none" stroke="#e5ba62" stroke-width="1.15" stroke-dasharray="${(c * 0.72).toFixed(1)} ${(c * 0.28).toFixed(1)}" transform="rotate(-135 40 40)" opacity="0.88"/>`;
       }
       const ringOverlay = ringSvgInner
         ? `<svg class="evo-ring-overlay" viewBox="0 0 80 80" aria-hidden="true">${ringSvgInner}</svg>`
         : '';
 
-      // Corner Honesty micro-gem
-      const gemTooltip = `${badge.label} (${node.dateStamp})${node.honestySub ? ` · ${node.honestySub}` : ''}`;
-      const gemHtml = `<span class="evo-corner-gem" title="${esc(gemTooltip)}">${getHonestyGem(badge.tone, 12)}</span>`;
-
-      // Observed -25% golden rim pip
-      const obsPip = info.observed && info.status !== 'unlocked'
-        ? '<span class="evo-obs-pip">−25%</span>'
-        : '';
-
-      // Expressed / Equipped / Wall Active rim pip
-      let statusPip = '';
-      if (info.status === 'unlocked') {
-        if (node.id === 'rebuild_wall' && st.wallActive) {
-          statusPip = '<span class="evo-status-pip evo-status-pip--wall" title="Wall Active">W</span>';
-        } else if (node.weaponId && st.equippedWeapon === node.weaponId) {
-          statusPip = '<span class="evo-status-pip evo-status-pip--weapon" title="Equipped on X">X</span>';
-        } else {
-          statusPip = '<span class="evo-status-pip" title="Expressed">✓</span>';
-        }
-      }
-
-      // Minimal 1-line cost / status line beneath short label
+      // Single crisp caption line beneath short name (zero duplicate checkmarks!)
       let costLine = '';
       if (info.status === 'unlocked') {
         if (node.id === 'rebuild_wall') {
-          costLine = st.wallActive ? 'Wall On' : '✓ Off';
+          costLine = st.wallActive ? 'Wall On' : 'Wall Off';
         } else if (node.weaponId && st.equippedWeapon === node.weaponId) {
-          costLine = 'Equipped X';
-        } else {
-          costLine = '✓';
+          costLine = 'Active · X';
         }
       } else if (info.observed && info.baseCost > info.cost) {
-        costLine = `<i class="evo-orb-dot"></i><span class="evo-cost-strike">${info.baseCost}</span>${info.cost}`;
+        costLine = `<span class="evo-cost-strike">${info.baseCost}</span>${info.cost}`;
       } else {
-        costLine = `<i class="evo-orb-dot"></i>${info.cost}`;
+        costLine = `${info.cost}`;
       }
 
-      const slotTitle = info.status === 'ready'
-        ? `${node.name} · ${info.cost} DNA (double-click to express)`
-        : `${node.name} · ${info.status === 'unlocked' ? 'Expressed' : `${info.cost} DNA`}`;
-
-      return `<button type="button" class="${cls}" style="left:${COL_PCT[node.col]}%;top:${TIER_PCT[node.tier]}%;--sub-c:${sub.color}" data-action="select-node" data-node="${node.id}" title="${esc(slotTitle)}">
+      return `<button type="button" class="${cls}" style="left:${COL_PCT[node.col]}%;top:${TIER_PCT[node.tier]}%;--sub-c:${sub.color}" data-action="select-node" data-node="${node.id}" title="${esc(node.name)}">
         <div class="evo-medallion-disc">
           ${hexFrame}
           ${ringOverlay}
           <span class="evo-medallion-art">${getNodeGlyph(node.id, glyphSize)}</span>
-          ${obsPip}
-          ${gemHtml}
-          ${statusPip}
         </div>
         <div class="evo-medallion-cap">
           <span class="evo-medallion-name">${esc(node.shortName)}</span>
@@ -2377,16 +2206,13 @@ export class EvolutionUI {
     }).join('');
 
     return `
-      <div class="evo-stage-head">
-        <span class="evo-stage-title" style="color:${sub.color}">${getSubdomainGlyph(sub.id, 18)}<span>${esc(sub.name)}</span></span>
-        <span class="evo-stage-hint">Double-click a glowing ready medallion to express</span>
-      </div>
       <div class="evo-canvas-wrap evo-canvas-wrap--tree">
         <svg class="evo-tree-svg" viewBox="0 0 ${TREE_W} ${TREE_H}" preserveAspectRatio="none" aria-hidden="true">
           ${paths}
         </svg>
         ${medallions}
       </div>
+      ${this._renderDockedControls(false)}
     `;
   }
 
@@ -2399,6 +2225,8 @@ export class EvolutionUI {
     const info = evo.getUnlockStatus(node.id);
     const badge = HONESTY_BADGES[node.honesty] || HONESTY_BADGES.Established;
     const deltas = NODE_DELTAS[node.id] || [];
+    const honestyDisplay = displayHonestyLabel(node, badge);
+    const stampText = visibleDateStamp(node.dateStamp);
 
     // Segmented Proteome projection bar
     const isCapBoost = node.id === 'ribosome_fleet';
@@ -2431,17 +2259,15 @@ export class EvolutionUI {
     if (info.status === 'unlocked') {
       if (node.toggleable && node.id === 'rebuild_wall') {
         actionsHtml += `<button type="button" class="evo-secondary-btn ${st.wallActive ? 'is-active' : ''}" data-action="toggle-wall">
-          ${st.wallActive ? 'Shed Wall · Unlock Forms & R' : 'Rebuild Wall · +42% Armour'}
+          ${st.wallActive ? 'Shed Wall' : 'Rebuild Wall · +42% ARM'}
         </button>`;
       } else if (node.weaponId) {
         const equipped = st.equippedWeapon === node.weaponId;
         actionsHtml += `<button type="button" class="evo-primary-btn" data-action="equip-weapon" data-weapon="${node.weaponId}" ${equipped ? 'disabled' : ''}>
-          ${equipped ? 'Equipped on X' : 'Equip Weapon (X)'}
+          ${equipped ? 'Active · X' : 'Equip · X'}
         </button>`;
-      } else if (node.id === 'shape_program') {
-        actionsHtml += '<button type="button" class="evo-primary-btn" disabled>Expressed · Keys 1–4</button>';
       } else {
-        actionsHtml += '<button type="button" class="evo-primary-btn" disabled>Gene Expressed ✓</button>';
+        actionsHtml += '<button type="button" class="evo-primary-btn" disabled>Expressed</button>';
       }
     } else if (info.status === 'ready') {
       actionsHtml += `<button type="button" class="evo-primary-btn" data-action="unlock-node" data-node="${node.id}">
@@ -2450,7 +2276,7 @@ export class EvolutionUI {
     } else if (info.status === 'insufficient_dna') {
       const deficit = info.cost - st.dna;
       actionsHtml += `<button type="button" class="evo-primary-btn" disabled>
-        Need ${deficit} more DNA
+        Need ${deficit} DNA
       </button>`;
     } else {
       const firstMissing = EVOLUTION_NODE_MAP[info.missingRequires[0]];
@@ -2471,14 +2297,14 @@ export class EvolutionUI {
           ${node.requires.map((reqId) => {
             const req = EVOLUTION_NODE_MAP[reqId];
             const met = evo.isUnlocked(reqId);
-            return `<button type="button" class="evo-prereq-pill ${met ? 'is-met' : ''}" data-action="jump-node" data-node="${reqId}" title="Jump to prerequisite">
-              ${getNodeGlyph(reqId, 14)}
-              <span>${met ? '✓ ' : ''}${esc(req ? req.shortName : reqId)}</span>
+            return `<button type="button" class="evo-prereq-chip ${met ? 'is-met' : ''}" data-action="jump-node" data-node="${reqId}">
+              ${getNodeGlyph(reqId, 13)}
+              <span>${esc(req ? req.shortName : reqId)}</span>
             </button>`;
           }).join('')}
         </div>`;
 
-    const honestyTitle = `${badge.label} · ${node.dateStamp}${node.honestySub ? `\n${node.honestySub}` : ''}\n${badge.meaning}`;
+    const honestyTitle = `${honestyDisplay}${stampText ? ` · ${stampText}` : ''}${node.honestySub ? `\n${node.honestySub}` : ''}\n${badge.meaning}`;
     const dnaCostHtml = info.status === 'unlocked'
       ? '<span class="evo-cost-num is-installed">Expressed</span>'
       : info.observed && info.baseCost > info.cost
@@ -2489,22 +2315,19 @@ export class EvolutionUI {
       <div class="evo-insp-main" style="--sub-c:${sub.color}">
         <div class="evo-hero-stage">
           <div class="evo-hero-meta-top">
-            <span class="evo-hero-tier">${getSubdomainGlyph(sub.id, 13)}<span>T${node.tier}${node.keystone ? ' · Keystone' : ''}</span></span>
-            <span class="evo-honesty-chip" title="${esc(honestyTitle)}">
+            <span class="evo-hero-tier">${getSubdomainGlyph(sub.id, 12)}<span>T${node.tier}${node.keystone ? ' · Keystone' : ''}</span></span>
+            <span class="evo-honesty-tag" title="${esc(honestyTitle)}">
               ${getHonestyGem(badge.tone, 11)}
-              <span>${esc(badge.label)}</span>
+              <span>${esc(honestyDisplay)}</span>
             </span>
           </div>
           <div class="evo-hero-ring">
-            ${getNodeGlyph(node.id, 46)}
+            ${getNodeGlyph(node.id, 40)}
           </div>
-          ${info.observed && info.status !== 'unlocked' ? '<span class="evo-hero-obs-tag">Observed · −25%</span>' : ''}
+          ${info.observed && info.status !== 'unlocked' ? '<span class="evo-hero-obs-tag">−25% observed</span>' : ''}
         </div>
 
-        <div class="evo-insp-head">
-          <h2 class="evo-insp-name">${esc(node.name)}</h2>
-          <p class="evo-insp-hook">${esc(firstSentence(node.effectText))}</p>
-        </div>
+        <h2 class="evo-insp-name">${esc(node.name)}</h2>
 
         <div class="evo-deltas">
           ${deltas.map((d) => `
@@ -2518,24 +2341,24 @@ export class EvolutionUI {
 
         <details class="evo-details">
           <summary>
-            <span class="evo-details-summary-l">${getHudGlyph('info', 13)}<span>Biology &amp; notes</span></span>
-            <span class="evo-details-stamp">${esc(node.dateStamp)}</span>
+            <span class="evo-details-summary-l">${getHudGlyph('info', 12)}<span>Notes</span></span>
+            ${stampText ? `<span class="evo-details-stamp">${esc(stampText)}</span>` : ''}
           </summary>
           <div class="evo-details-body">
             ${node.honestySub ? `<p class="evo-details-sub">${esc(node.honestySub)}</p>` : ''}
             <p>${esc(node.summary)}</p>
-            <p class="evo-details-trade"><strong>Trade-off:</strong> ${esc(node.tradeoff)}</p>
+            <p class="evo-details-trade">Trade-off: ${esc(node.tradeoff)}</p>
           </div>
         </details>
 
         <div class="evo-cost-panel">
           <div class="evo-cost-row">
-            <span class="evo-cost-left">${getHudGlyph('dna', 13)}<span>Cost</span></span>
+            <span class="evo-cost-left">Cost</span>
             ${dnaCostHtml}
           </div>
           <div class="evo-cost-row">
-            <span class="evo-cost-left"><span>Proteome</span></span>
-            <span>${esc(proteomeLabel)}</span>
+            <span class="evo-cost-left">Proteome</span>
+            <span class="evo-cost-prot">${esc(proteomeLabel)}</span>
           </div>
           <div class="evo-seg-bar" title="Proteome load: ${st.proteomeUsed}/${st.proteomeCap}P">
             <div class="evo-seg-cur" style="width:${curPct.toFixed(1)}%"></div>
@@ -2550,11 +2373,8 @@ export class EvolutionUI {
         </div>
       </div>
 
-      <div class="evo-gauges-footer" title="Live cell metrics including active form and proteome load">
-        ${renderRadialGauge('Speed', mulLabel(stats.speedMul), stats.speedMul / 1.8, '#4ce0c0')}
-        ${renderRadialGauge('Armour', pct(stats.armour), stats.armour / 0.85, '#45d6f0')}
-        ${renderRadialGauge('Reach', mulLabel(stats.reachMul), stats.reachMul / 2.0, '#b78bfa')}
-        ${renderRadialGauge('Uptake', mulLabel(stats.uptakeMul), stats.uptakeMul / 2.2, '#f2ba49')}
+      <div class="evo-metrics-line" title="Live cell metrics">
+        <strong>${esc(mulLabel(stats.speedMul))}</strong> SPD<i>·</i><strong>${esc(pct(stats.armour))}</strong> ARM<i>·</i><strong>${esc(mulLabel(stats.reachMul))}</strong> RCH<i>·</i><strong>${esc(mulLabel(stats.uptakeMul))}</strong> UPT
       </div>
     `;
   }
@@ -2574,7 +2394,7 @@ export class EvolutionUI {
       this.root.remove();
       this.root = null;
     }
-    if (typeof window !== 'undefined' && this._onKeyDown && this.bindEsc) {
+    if (typeof window !== 'undefined' && this._onKeyDown) {
       window.removeEventListener('keydown', this._onKeyDown);
     }
   }

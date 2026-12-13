@@ -1,805 +1,859 @@
 import * as THREE from 'three';
 import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
-import { BRAND, ORGANELLE, METABOLITE } from './palette.js';
-import { LOOK, sceneColor } from './lens.js';
 import { keepClear } from './water.js';
-import { getOrganelleGlyph, getHudGlyph, getFormGlyph, getNodeGlyph } from './ui-glyphs.js';
+import { envState } from './env-state.js';
+import {
+  getOrganelleGlyph,
+  getHudGlyph,
+  getFormGlyph,
+  getNodeGlyph,
+} from './ui-glyphs.js';
 
-// Codon's optical instrument HUD & Optical Focal Probe.
-// Around the cell: two crisp SDF arcs for energy (ATP on the left, Δp on the right), a true 1 µm
-// scale bar at the cell's depth, and a concise physiological alert only when stressed.
-// Close-up & Inspect (Tab) use an intelligent single-target Optical Focal Probe: zero simultaneous
-// textbook callout pins — moving the pointer illuminates subtle focal glints within a cursor
-// optical torch and locks a hairline autofocus reticle onto ONE organelle at a time, paired with a
-// compact dark-glass Optical Specimen Lens showing a biological SVG illustration, live activity,
-// and visual stoichiometry.
+// Codon Optical Cinema HUD — "Etched Glass & Light"
+//
+// In-water SDF instrumentation (1.15px optical filaments for ATP/Δp/Integrity that dim at calm rest
+// and Zeiss 1 µm hairline caliper below the cell) paired with frameless corner optical hairlines,
+// an opt-in Zeiss Optical Focal Probe (Tab), Shot 8 pure wordmark emergence, and an austere
+// obsidian Lysis Autopsy veil. Zero backdrop-filter, zero 999px pill clutter, zero open-screen key guide.
 
-const RING = 1.3; // µm from the cell's centre to the arcs (the cell is 2 µm long)
-const RING_MIN_PX = 140; // ...but never tighter than this on screen
-const CLEAR_PX = 22; // and always this far outside the cell's outline
-const SPAN = 1.9; // radians of circle each arc covers
-const REACH = Math.sin(SPAN / 2); // how far up and down an arc reaches, as a fraction of its radius
-const INSPECT_DISTANCE = 3.6; // µm from the camera to the cell while inspecting
-const PROBE_AUTO_ZOOM_DEPTH = 4.2; // µm: silently arms Optical Focal Probe when user zooms in close
-const PROBE_TORCH_PX = 140; // px radius around cursor where subtle ambient focal glints glimmer
-const PROBE_CAPTURE_PX = 56; // px magnetic focus capture radius
-const PROBE_HYSTERESIS_PX = 12; // px extra hold radius on currently focused organelle
-const GLINT_POOL_SIZE = 12;
-const CODEX_RING_R = 11.5;
+const RING = 1.6;
+const RING_MIN_PX = 96;
+const CLEAR_PX = 16;
+const SPAN = THREE.MathUtils.degToRad(136);
+const REACH = Math.sin(SPAN / 2);
+const INSPECT_DISTANCE = 3.25;
+const PLAQUE = { w: 880, h: 240, ppu: 210 };
+const MINUS = '\u2212';
+
+const PROBE_CAPTURE_PX = 50;
+const PROBE_HYSTERESIS_PX = 16;
+const PROBE_TORCH_PX = 135;
+const PROBE_AUTO_ZOOM_DEPTH = 4.15;
+const GLINT_POOL_SIZE = 10;
+
+const CODEX_RING_R = 10.5;
 const CODEX_RING_CIRC = 2 * Math.PI * CODEX_RING_R;
-const FONT = '"Avenir Next", "Futura", "Century Gothic", "Helvetica Neue", Inter, "DejaVu Sans", sans-serif';
 
-// Priority order for keyboard stepping ([ / ]) and tie-breaking when two anchors overlap.
-const PRIORITY = [
-  'atpSynthase', 'nucleoid', 'envelope', 'motor', 'complexI', 'oxidase', 'glycolysis', 'tca',
-  'polysome', 'pts', 'pdh', 'protons', 'receptors', 'plasmid', 'glycogen', 'polyP', 'flagellum',
-  'vesicle', 'endosymbionts', 'thylakoids', 'carboxysomes', 'spear', 'pili', 'gasVesicles',
-  'magnetosomes', 'protein', 'glycogenFood', 'glucose',
+const SUBDOMAIN_IDS = ['movement', 'membrane', 'organelles', 'weapons', 'senses', 'defence'];
+const QUALITY_TIERS = [
+  { id: 'auto', label: 'Auto' },
+  { id: 'high', label: 'High' },
+  { id: 'balanced', label: 'Balanced' },
+  { id: 'eco', label: 'Eco' },
+  { id: 'potato', label: 'Minimal' },
 ];
+const FORM_LABELS = { rod: 'Rod', sphere: 'Sphere', sheet: 'Sheet', tendril: 'Tendril' };
 
-// Display colours calibrated for rich wet-mount optical water by day and dark-field water by night.
+// Calibrated optical-instrument palette (restrained sea-glass, warm brass, muted amethyst, vermilion)
 const HEX = {
-  atp: [0x4be0be, 0xa8fff0],
-  pmf: [0xc298ff, 0xeadcff],
-  warn: [0xff7a5e, 0xffd2be],
-  bar: 0xcceee9,
-  paper: 0x071722,
+  atp: [0x6ad4bc, 0xc8f5ea],
+  pmf: [0xb394e6, 0xe4d8fa],
+  warn: [0xe06c75, 0xf8c6ca],
+  bar: 0xdceae8,
+  paper: 0x050d13,
 };
 
 const HEX_NIGHT = {
-  atp: [0x5ce6c8, 0xb8fff4],
-  pmf: [0xcba6ff, 0xf2e6ff],
-  warn: [0xff7e6b, 0xffd4c8],
-  bar: 0xcba6ff,
-  paper: 0x040d16,
+  atp: [0x78dec8, 0xd4faf0],
+  pmf: [0xbfa2f0, 0xede2ff],
+  warn: [0xe67a82, 0xfad2d5],
+  bar: 0xd8e8ec,
+  paper: 0x03090f,
 };
 
-const FORM_LABELS = {
-  rod: 'Rod',
-  sphere: 'Sphere',
-  sheet: 'Sheet',
-  tendril: 'Tendril',
-};
+const PRIORITY = [
+  'vesicle', 'atpSynthase', 'protons', 'motor', 'pts', 'glycolysis', 'tca',
+  'complexI', 'oxidase', 'pdh', 'polysome', 'nucleoid', 'receptors',
+  'envelope', 'flagellum', 'plasmid', 'glycogen', 'polyP',
+  'spear', 'pili', 'thylakoids', 'carboxysomes', 'magnetosomes', 'gasVesicles', 'endosymbionts',
+  'glucose', 'protein', 'glycogenFood',
+];
 
-const SUBDOMAIN_IDS = ['movement', 'membrane', 'organelles', 'weapons', 'senses', 'defence'];
+const fDot = (hex) => `<i class="f-dot" style="--fc:${hex}"></i>`;
 
-// Visual-first organelle optical metadata (biological hue, stoichiometry pips, concise 1-line brief,
-// and live 3D highlight site linkage).
-const ORGANELLE_META = {
-  envelope: {
-    color: ORGANELLE.innerMembrane ?? 0x4ba89b,
-    cat: 'Membrane',
-    formula: 'Lipid bilayer · periplasm',
-    brief: 'Fluid double membrane without a rigid wall',
-  },
-  nucleoid: {
-    color: ORGANELLE.dna ?? 0xd99b38,
-    cat: 'Genome',
-    formula: '4.6 Mbp ○ circular DNA',
-    brief: 'Supercoiled chromosome encoding active traits',
-  },
-  plasmid: {
-    color: ORGANELLE.plasmid ?? 0xd96882,
-    cat: 'Genome',
-    formula: 'Mobile ○ DNA ring',
-    brief: 'Compact auxiliary ring shareable across cells',
-  },
-  polysome: {
-    color: ORGANELLE.ribosome ?? 0x8768c9,
-    cat: 'Translation',
-    formula: '<i class="p" style="--c:#f5b800"></i>ATP + aa → Protein',
-    brief: 'Ribosome convoy translating a single mRNA',
-    siteKey: 'ribosomes',
-  },
-  receptors: {
-    color: ORGANELLE.receptor ?? 0x22b8d6,
-    cat: 'Sensory',
-    formula: 'Chemotaxis · O₂ / Glc',
-    brief: 'Polar hexagonal lattice tasting local plumes',
-    siteKey: 'receptors',
-  },
-  glycogen: {
-    color: ORGANELLE.glycogen ?? 0xe6c873,
-    cat: 'Reserve',
-    formula: '<i class="p" style="--c:#f2c230"></i>Glucose polymer',
-    brief: 'Stored sugar rosettes for lean stretches',
-  },
-  polyP: {
-    color: ORGANELLE.polyphosphate ?? 0x7a62bd,
-    cat: 'Reserve',
-    formula: '<i class="p" style="--c:#7a62bd"></i>PO₄ⁿ energy bank',
-    brief: 'High-energy polyphosphate reserve granule',
-  },
+// Concise optical stoichiometry & opt-in clinical notes for the Zeiss Specimen Lens (zero stale keys)
+const ORGANELLE_META = Object.freeze({
   atpSynthase: {
-    color: ORGANELLE.atpSynthase ?? 0xa152b8,
     cat: 'Bioenergetics',
-    formula: '<i class="p" style="--c:#14b8d8"></i>10 H⁺ ↻ → <i class="p" style="--c:#f5b800"></i>3 ATP',
-    brief: 'Rotary turbine spun by periplasmic protons',
+    color: 0xb394e6,
     siteKey: 'atpSynthase',
-  },
-  glycolysis: {
-    color: METABOLITE.g6p ?? 0xf0a92a,
-    cat: 'Metabolism',
-    formula: '<i class="p" style="--c:#f2c230"></i>Glc → 2 Pyr + <i class="p" style="--c:#f5b800"></i>2 ATP',
-    brief: 'Nine-enzyme cytosolic sugar-splitting cascade',
-  },
-  tca: {
-    color: METABOLITE.tca ?? 0xd8327a,
-    cat: 'Metabolism',
-    formula: 'Ac-CoA ↻ → <i class="p" style="--c:#2f7cf0"></i>3 NADH + <i class="p" style="--c:#f5b800"></i>ATP',
-    brief: 'Cyclic oxidation loop feeding electron chain',
-  },
-  motor: {
-    color: ORGANELLE.motor ?? 0x1fb595,
-    cat: 'Motility',
-    formula: '<i class="p" style="--c:#14b8d8"></i>H⁺ flux → torque ↻',
-    brief: 'Proton-driven stator turning rear flagellum',
-    siteKey: 'motors',
-  },
-  flagellum: {
-    color: ORGANELLE.flagellum ?? 0xc2dfd8,
-    cat: 'Motility',
-    formula: '20 nm helical whip',
-    brief: 'Spinning flagellin filament bundling for run',
-  },
-  pts: {
-    color: ORGANELLE.pts ?? 0x5eb349,
-    cat: 'Transport',
-    formula: '<i class="p" style="--c:#f2c230"></i>Glc + PEP → G6P',
-    brief: 'Sugar gate phosphorylating glucose on entry',
-    siteKey: 'pts',
-  },
-  pdh: {
-    color: METABOLITE.acetylCoA ?? 0xe2452f,
-    cat: 'Metabolism',
-    formula: 'Pyr → Ac-CoA + <i class="p" style="--c:#2f7cf0"></i>NADH',
-    brief: 'Gateway complex linking glycolysis to TCA',
-  },
-  complexI: {
-    color: ORGANELLE.complexI ?? 0xf0644f,
-    cat: 'Respiration',
-    formula: '<i class="p" style="--c:#2f7cf0"></i>NADH → <i class="p" style="--c:#7a52f0"></i>QH₂ + <i class="p" style="--c:#14b8d8"></i>4 H⁺',
-    brief: 'Primary electron pump charging periplasm',
-    siteKey: 'complexI',
-  },
-  oxidase: {
-    color: ORGANELLE.bo3 ?? 0xd9325f,
-    cat: 'Respiration',
-    formula: '<i class="p" style="--c:#7a52f0"></i>QH₂ + <i class="p" style="--c:#5aa8f0"></i>½ O₂ → <i class="p" style="--c:#14b8d8"></i>4 H⁺',
-    brief: 'Terminal oxygen complex sustaining Δp',
-    siteKey: 'bo3',
+    formula: `${fDot('#72cfe3')}10 H⁺ ↻ → ${fDot('#e5ba62')}3 ATP`,
+    note: 'Rotary F₀F₁ turbine driven by periplasmic proton flow.',
   },
   protons: {
-    color: METABOLITE.proton ?? 0x14b8d8,
-    cat: 'Bioenergetics',
-    formula: 'Δp · periplasmic H⁺',
-    brief: 'Proton gradient driving rotors and motors',
+    cat: 'Electrochemistry',
+    color: 0x72cfe3,
+    formula: `${fDot('#72cfe3')}Δp ≈ −150 mV`,
+    note: 'Transmembrane proton gradient powering flagellar motors and ATP synthesis.',
+  },
+  motor: {
+    cat: 'Locomotion',
+    color: 0x6ad4bc,
+    siteKey: 'motors',
+    formula: `${fDot('#72cfe3')}H⁺ flux ↻ → thrust`,
+    note: 'Proton-driven rotary stator complex turning each helical filament.',
+  },
+  flagellum: {
+    cat: 'Locomotion',
+    color: 0x9bd6ca,
+    formula: '20 nm flagellin helix',
+    note: 'Corkscrew filament bundling behind the cell during runs and splaying on tumble.',
+  },
+  pts: {
+    cat: 'Transport',
+    color: 0x7bc97a,
+    siteKey: 'pts',
+    formula: `${fDot('#e5ba62')}Glc + PEP → G6P`,
+    note: 'Phosphotransferase gate importing and phosphorylating dissolved sugar.',
+  },
+  glycolysis: {
+    cat: 'Catabolism',
+    color: 0xe5ba62,
+    formula: `${fDot('#e5ba62')}Glc → 2 Pyr + 2 ATP + 2 NADH`,
+    note: 'Ten-enzyme cytosolic pathway cleaving glucose into pyruvate.',
+  },
+  pdh: {
+    cat: 'Catabolism',
+    color: 0xde8c56,
+    formula: 'Pyr → Acetyl-CoA + NADH + CO₂',
+    note: 'Multienzyme bridge linking glycolysis into the tricarboxylic acid cycle.',
+  },
+  tca: {
+    cat: 'Catabolism',
+    color: 0xd96e94,
+    formula: 'Acetyl-CoA → 3 NADH + QH₂ + ATP',
+    note: 'Cyclic oxidation extracting reducing equivalents for aerobic respiration.',
+  },
+  complexI: {
+    cat: 'Respiration',
+    color: 0xde7864,
+    siteKey: 'complexI',
+    formula: `${fDot('#6aa0e6')}NADH → QH₂ + ${fDot('#72cfe3')}4 H⁺`,
+    note: 'Membrane dehydrogenase transferring electrons while pumping protons outward.',
+  },
+  oxidase: {
+    cat: 'Respiration',
+    color: 0xe06c75,
+    siteKey: 'oxidase',
+    formula: `QH₂ + ½ O₂ → H₂O + ${fDot('#72cfe3')}4 H⁺`,
+    note: 'Terminal oxidase reducing oxygen; shifts to cytochrome bd in low O₂.',
+  },
+  polysome: {
+    cat: 'Translation',
+    color: 0xb394e6,
+    formula: `mRNA + ${fDot('#e5ba62')}ATP → protein`,
+    note: 'Ribosome chain translating mRNA into enzymes; primary ATP consumer.',
+  },
+  nucleoid: {
+    cat: 'Genome',
+    color: 0xe5ba62,
+    formula: '4.6 Mbp circular chromosome',
+    note: 'Supercoiled DNA scaffold encoding core metabolism and expressed traits.',
+  },
+  plasmid: {
+    cat: 'Genome',
+    color: 0xe08498,
+    formula: 'Extrachromosomal DNA ring',
+    note: 'Compact mobile genetic loop carrying accessory adaptations.',
+  },
+  receptors: {
+    cat: 'Sensing',
+    color: 0x72cfe3,
+    siteKey: 'receptors',
+    formula: 'MCP lattice · ~4 s memory',
+    note: 'Polar chemoreceptor array comparing sugar and oxygen gradients over time.',
+  },
+  envelope: {
+    cat: 'Membrane',
+    color: 0x6ad4bc,
+    formula: 'Wall-less lipid bilayer',
+    note: 'Fluid double membrane capable of shape-shifting and endocytic folding.',
+  },
+  glycogen: {
+    cat: 'Reserve',
+    color: 0xe5ba62,
+    formula: '(C₆H₁₀O₅)ₙ starch rosette',
+    note: 'Compact cytosolic sugar buffer sustaining metabolism in lean water.',
+  },
+  polyP: {
+    cat: 'Reserve',
+    color: 0xb394e6,
+    formula: '(PO₃⁻)ₙ polyphosphate',
+    note: 'Dense phosphate reserve buffering sudden ATP demand.',
   },
   vesicle: {
-    color: ORGANELLE.vesicle ?? 0xf59ac4,
     cat: 'Endocytosis',
-    formula: 'Digestive membrane sac',
-    brief: 'Engulfed pocket releasing fresh monomers',
+    color: 0xe096b4,
+    formula: `${fDot('#e096b4')}Cargo → monomers`,
+    note: 'Pinched lipid compartment digesting engulfed macromolecules.',
   },
   glucose: {
-    color: METABOLITE.glucose ?? 0xf2c230,
     cat: 'Nutrient',
-    formula: '<i class="p" style="--c:#f2c230"></i>Dissolved sugar',
-    brief: 'Free glucose plume entering via PTS gates',
+    color: 0xe5ba62,
+    formula: 'C₆H₁₂O₆ · dissolved',
+    note: 'Diffusing sugar patch imported one molecule at a time via PTS.',
   },
   protein: {
-    color: METABOLITE.protein ?? 0xec7fb0,
     cat: 'Nutrient',
-    formula: 'R · engulf → <i class="p" style="--c:#2fbf5a"></i>Amino acids',
-    brief: 'Peptide floc ready for membrane engulfment',
+    color: 0xe096b4,
+    formula: 'Peptide floc → amino acids',
+    note: 'Suspended protein cluster engulfed into a digestive vesicle.',
   },
   glycogenFood: {
-    color: METABOLITE.glycogenFood ?? 0xf5d77a,
     cat: 'Nutrient',
-    formula: 'R · engulf → <i class="p" style="--c:#f2c230"></i>Glucose',
-    brief: 'Nutrient starch clump yielding sugar burst',
+    color: 0xe5ba62,
+    formula: 'Polysaccharide → glucose',
+    note: 'Drifting glycogen fragment cleaved into internal sugar.',
   },
   spear: {
-    color: 0x36e6b4,
-    cat: 'Weapon',
-    formula: 'Contractile needle · X',
-    brief: 'Spring-loaded polar spear puncturing rivals',
+    cat: 'Secretion',
+    color: 0xe06c75,
+    formula: 'T6SS contractile lance',
+    note: 'Spring-loaded needle puncturing adjacent rivals on impact.',
   },
   pili: {
-    color: 0xaef6ec,
-    cat: 'Motility',
-    formula: '~110 pN grapple · G',
-    brief: 'Retractile filaments hooking fibres or prey',
+    cat: 'Adhesion',
+    color: 0x72cfe3,
+    formula: 'Type IV pilus · ~110 pN',
+    note: 'Retractile protein tether anchoring to dew landmarks or prey.',
   },
   thylakoids: {
-    color: 0x26dc88,
     cat: 'Phototrophy',
-    formula: 'Light → <i class="p" style="--c:#14b8d8"></i>H⁺ + <i class="p" style="--c:#5aa8f0"></i>O₂',
-    brief: 'Chlorophyll stacks harvesting daytime photons',
+    color: 0x6ad4bc,
+    formula: `hν + H₂O → ${fDot('#72cfe3')}H⁺ + ½ O₂`,
+    note: 'Chlorophyll lamellae harvesting daylight directly into proton flow.',
   },
   carboxysomes: {
-    color: 0x52e6c8,
-    cat: 'Autotrophy',
-    formula: 'CO₂ + Light → <i class="p" style="--c:#f2c230"></i>Glc',
-    brief: 'Icosahedral shells fixing carbon into sugar',
+    cat: 'Carbon Fixation',
+    color: 0xb394e6,
+    formula: 'CO₂ + RuBisCO → sugar',
+    note: 'Protein microcompartments concentrating CO₂ for steady daytime glucose.',
   },
   magnetosomes: {
-    color: 0x7ca2d4,
-    cat: 'Navigation',
-    formula: 'Fe₃O₄ compass chain',
-    brief: 'Iron-oxide beads sensing vertical orientation',
+    cat: 'Orientation',
+    color: 0x8cb4df,
+    formula: 'Fe₃O₄ nanocrystal chain',
+    note: 'Aligned magnetite crystals sensing vertical water-column orientation.',
   },
   gasVesicles: {
-    color: 0xdff8ff,
     cat: 'Buoyancy',
-    formula: 'Space / C · trim lift',
-    brief: 'Pearly gas spindles controlling vertical depth',
+    color: 0xa6dcd4,
+    formula: 'GvpA protein spindles',
+    note: 'Gas-filled nanospindles trimming vertical buoyancy with minimal thrust.',
   },
   endosymbionts: {
-    color: 0x36f296,
     cat: 'Symbiosis',
-    formula: 'Light → <i class="p" style="--c:#14b8d8"></i>H⁺ + <i class="p" style="--c:#f2c230"></i>Glc',
-    brief: 'Captive phototroph powering host cytoplasm',
+    color: 0x6ad4bc,
+    formula: `Symbiont + hν → ${fDot('#72cfe3')}H⁺ + O₂`,
+    note: 'Living phototroph retained inside cytoplasm, supplying daytime energy.',
   },
-};
+});
 
-const AUTOPSY_SPECIMEN_BY_HINT = {
+const AUTOPSY_SPECIMEN_BY_HINT = Object.freeze({
   tailocin_dart: 'bdellovibrio',
   capsule_cloak: 'tetrahymena',
   kink_swimming: 'amoeba',
   crispr_memory: 'lytic_phage',
   carotenoid_shield: 'solar_uv_focus',
+  hopanoid_stiffener: 'ecoli_rod',
+});
+
+// ----------------------------------------------------------------------------- shaders
+
+const QUAD_VERT = /* glsl */ `
+  uniform vec4 uBox;
+  varying vec2 vP;
+  void main() {
+    vec2 p = uBox.xy + position.xy * uBox.zw;
+    vP = p;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 0.0, 1.0);
+  }
+`;
+
+// Razor-thin 1.15px optical filament arc with delicate origin tick & subtle pearl tip
+const ARC_FRAG = /* glsl */ `
+  uniform float uR, uSpan, uDir, uValue, uPx, uTime, uOpacity;
+  uniform vec3 uCore, uLight;
+  varying vec2 vP;
+  void main() {
+    float a = atan(vP.y, vP.x * uDir);
+    float halfS = uSpan * 0.5;
+    float r = length(vP);
+    float aa = 0.85;
+
+    // Track hairline along full arc span
+    float acT = clamp(a, -halfS, halfS);
+    float dT = length(vP - vec2(cos(acT) * uDir, sin(acT)) * uR) / uPx;
+    float track = (1.0 - smoothstep(0.45, 0.45 + aa, dT)) * 0.14;
+
+    // Subtle 1px radial calibration tick at u = 0
+    float a0 = -halfS;
+    vec2 dir0 = vec2(cos(a0) * uDir, sin(a0));
+    vec2 tan0 = vec2(-sin(a0) * uDir, cos(a0));
+    float dTickR = max(abs(r - uR) - 2.6 * uPx, 0.0) / uPx;
+    float dTickT = abs(dot(vP, tan0)) / uPx;
+    float tick = (1.0 - smoothstep(0.45, 0.45 + aa, length(vec2(dTickR, dTickT)))) * 0.34;
+
+    float v = clamp(uValue, 0.0, 1.0);
+    float aEnd = mix(-halfS, halfS, v);
+    float acF = clamp(a, -halfS, aEnd);
+    float dF = length(vP - vec2(cos(acF) * uDir, sin(acF)) * uR) / uPx;
+    float has = smoothstep(0.0, 0.025, v);
+    float u = clamp((a + halfS) / max(aEnd + halfS, 1e-4), 0.0, 1.0);
+
+    float rod = (1.0 - smoothstep(1.15 - aa, 1.15 + aa, dF)) * has;
+    vec2 tip = vec2(cos(aEnd) * uDir, sin(aEnd)) * uR;
+    float dP = length(vP - tip) / uPx;
+    float pearl = (1.0 - smoothstep(2.2 - aa, 2.2 + aa, dP)) * has;
+
+    float halo = (exp(-dF * dF / 12.0) * 0.11 + exp(-dP * dP / 20.0) * 0.13) * has;
+    float flow = 0.5 + 0.5 * sin(u * 10.0 - uTime * 2.2);
+    float alpha = clamp(max(max(track, tick), max(max(rod * 0.88, pearl * 0.96), halo)), 0.0, 1.0);
+    if (alpha < 0.004) discard;
+
+    vec3 col = mix(uCore, uLight, smoothstep(0.45, 1.0, u) * 0.25 + flow * 0.14 + pearl * 0.52);
+    gl_FragColor = vec4(col, alpha * uOpacity);
+  }
+`;
+
+// Zeiss 1 µm hairline photomicrograph caliper |——————| (zero glowing sausage)
+const BAR_FRAG = /* glsl */ `
+  uniform vec4 uBox;
+  uniform float uPx, uOpacity;
+  uniform vec3 uCore, uPaper;
+  varying vec2 vP;
+  void main() {
+    vec2 p = vP - uBox.xy;
+    float aa = 0.85;
+
+    // Horizontal 1.25px hairline spanning [-0.5, +0.5] µm
+    vec2 qH = vec2(max(abs(p.x) - 0.5, 0.0), p.y);
+    float dH = length(qH) / uPx;
+
+    // Crisp 4.2px vertical end ticks at x = ±0.5 µm
+    float dxTick = abs(abs(p.x) - 0.5);
+    float dyTick = max(abs(p.y) - 4.2 * uPx, 0.0);
+    float dTick = length(vec2(dxTick, dyTick)) / uPx;
+
+    float d = min(dH, dTick);
+    float core = 1.0 - smoothstep(0.62 - aa * 0.5, 0.62 + aa * 0.5, d);
+    float shadow = exp(-d * d / 4.2) * 0.36;
+    float alpha = max(core * 0.78, shadow);
+    if (alpha < 0.004) discard;
+
+    vec3 col = mix(uPaper, uCore, clamp(core / max(alpha, 1e-4), 0.0, 1.0));
+    gl_FragColor = vec4(col, alpha * uOpacity);
+  }
+`;
+
+// Shot 8 pure etched wordmark in the water (gentle aquatic ripple, zero key pills)
+const PLAQUE_VERT = /* glsl */ `
+  varying vec2 vUv;
+  void main() {
+    vUv = uv;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }
+`;
+
+const PLAQUE_FRAG = /* glsl */ `
+  uniform sampler2D map;
+  uniform float uTime, uOpacity, uNight;
+  varying vec2 vUv;
+  void main() {
+    vec2 uv = vUv;
+    uv.y += sin(uv.x * 5.0 + uTime * 0.55) * 0.0022;
+    vec4 s = texture2D(map, uv);
+    float a = s.a * uOpacity;
+    if (a < 0.004) discard;
+    vec3 col = mix(s.rgb, s.rgb * vec3(0.95, 0.99, 1.04), uNight * 0.45);
+    gl_FragColor = vec4(col, a);
+  }
+`;
+
+// ----------------------------------------------------------------------------- helpers
+
+const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
+const smooth = (x, a, b) => {
+  const t = clamp((x - a) / (b - a), 0, 1);
+  return t * t * (3 - 2 * t);
 };
-
+const lerp = (a, b, t) => a + (b - a) * t;
 const ease = (dt, tau) => 1 - Math.exp(-dt / tau);
-const smooth = THREE.MathUtils.smoothstep;
-const clamp = THREE.MathUtils.clamp;
-const lerp = THREE.MathUtils.lerp;
+const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+const fmt = (v) => (v === null ? '–' : v >= 10 ? Math.round(v).toString() : v.toFixed(1));
 const css = (c) => (typeof c === 'string' ? c : `#${(c >>> 0).toString(16).padStart(6, '0')}`);
-const num = (x) => (Number.isFinite(x) ? x : null);
-const fmt = (x) => (x === null ? '–' : x < 10 ? x.toFixed(1) : Math.round(x).toLocaleString('en'));
-const MINUS = '−';
-const SUB = { 2: '₂', 3: '₃' };
+
 const tidy = (s) =>
-  typeof s === 'string'
-    ? s.replace(/H\+/g, 'H⁺').replace(/\bH2O\b/g, 'H₂O').replace(/\b(CO|O|QH|NH|bo)([23])\b/g, (_, a, d) => a + SUB[d])
-    : '';
+  String(s || '')
+    .replaceAll('H+', 'H⁺')
+    .replaceAll('O2', 'O₂')
+    .replaceAll('CO2', 'CO₂')
+    .replaceAll('H2O', 'H₂O')
+    .replaceAll('QH2', 'QH₂')
+    .replaceAll('bo3', 'bo₃')
+    .replaceAll('1/2', '½')
+    .replaceAll('->', '→')
+    .replaceAll('um', 'µm');
 
-function div(cls, html = '') {
-  const e = document.createElement('div');
-  e.className = cls;
-  e.innerHTML = html;
-  return e;
-}
+const escAttr = (s) =>
+  String(s ?? '')
+    .replaceAll('&', '&amp;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;');
 
-function safeGlyph(fn, ...args) {
+function safeGlyph(fn, arg, size) {
   try {
-    return typeof fn === 'function' ? fn(...args) : '';
+    return typeof fn === 'function' ? fn(arg, size) : '';
   } catch {
     return '';
   }
 }
 
-// 24h orbital sun/moon arc SVG for the top-right clock dial.
+function normalizeTierId(raw) {
+  const s = String(raw || '').toLowerCase();
+  if (s.includes('auto')) return 'auto';
+  if (s.includes('high')) return 'high';
+  if (s.includes('bal')) return 'balanced';
+  if (s.includes('eco')) return 'eco';
+  if (s.includes('pot') || s.includes('min')) return 'potato';
+  return 'auto';
+}
+
+// Hairline 15px orbital Sun/Moon clock SVG (zero thick strokes)
 function buildOrbitalClockSvg(hour) {
   const h = ((Number(hour) || 0) % 24 + 24) % 24;
-  const isDay = h >= 6 && h <= 18;
-  const phase = isDay
-    ? ((h - 6) / 12) * Math.PI
-    : (((h >= 18 ? h - 18 : h + 6) / 12) * Math.PI);
-  const cx = (12 - Math.cos(phase) * 7.2).toFixed(1);
-  const cy = (15 - Math.sin(phase) * 7.6).toFixed(1);
-  const orb = isDay
-    ? `<circle cx="${cx}" cy="${cy}" r="3.4" fill="#f5c65c" opacity="0.28"/><circle cx="${cx}" cy="${cy}" r="2.2" fill="#ffe296"/>`
-    : `<circle cx="${cx}" cy="${cy}" r="3.2" fill="#b78bfa" opacity="0.26"/><path d="M${(+cx + 1.1).toFixed(1)} ${(+cy - 1.7).toFixed(1)}a2.1 2.1 0 1 0 1.4 3.4 1.65 1.65 0 0 1-1.4-3.4z" fill="#e5dcff"/>`;
-  return `<svg viewBox="0 0 24 24" aria-hidden="true">
-    <path d="M4.2 15 A7.8 7.8 0 0 1 19.8 15" fill="none" stroke="rgba(138,224,216,0.34)" stroke-width="1.2" stroke-dasharray="2 2"/>
-    <line x1="3.5" y1="15.4" x2="20.5" y2="15.4" stroke="rgba(138,224,216,0.45)" stroke-width="1"/>
-    ${orb}
+  const isDay = h >= 6 && h < 18.5;
+  const ang = ((h - 6) / 24) * Math.PI * 2;
+  const cx = 10;
+  const cy = 10;
+  const r = 6.2;
+  const ox = cx - Math.cos(ang) * r;
+  const oy = cy - Math.sin(ang) * r;
+  const bodyCol = isDay ? '#e5ba62' : '#c6b6ec';
+  return `<svg viewBox="0 0 20 20" aria-hidden="true">
+    <circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="rgba(214,236,232,0.28)" stroke-width="0.95"/>
+    <line x1="2.2" y1="${cy}" x2="17.8" y2="${cy}" stroke="rgba(214,236,232,0.18)" stroke-width="0.8"/>
+    <circle cx="${ox.toFixed(1)}" cy="${oy.toFixed(1)}" r="2.1" fill="${bodyCol}"/>
   </svg>`;
 }
 
-// The arcs' directions from the cell's centre (ATP's, then Δp's), sampled to keep them off the cell.
-const ARC_DIRS = new Float32Array(28);
+const ARC_DIRS = new Float64Array(28);
 for (let i = 0; i < 14; i++) {
-  const a = (i < 7 ? Math.PI : 0) + ((i % 7) / 6 - 0.5) * SPAN;
-  ARC_DIRS[2 * i] = Math.cos(a);
+  const side = i < 7 ? -1 : 1;
+  const a = lerp(-SPAN / 2, SPAN / 2, (i % 7) / 6);
+  ARC_DIRS[2 * i] = Math.cos(a) * side;
   ARC_DIRS[2 * i + 1] = Math.sin(a);
 }
 
-function exitDistance(dx, dy, ax, ay, bx, by, r) {
-  let t = 0;
-  let p = dx * ax + dy * ay;
-  let q = p * p - (ax * ax + ay * ay) + r * r;
-  if (q >= 0) t = Math.max(t, p + Math.sqrt(q));
-  p = dx * bx + dy * by;
-  q = p * p - (bx * bx + by * by) + r * r;
-  if (q >= 0) t = Math.max(t, p + Math.sqrt(q));
-  let ux = bx - ax, uy = by - ay;
-  const L = Math.hypot(ux, uy);
-  if (L > 1e-6) {
-    ux /= L;
-    uy /= L;
-    const u0 = -(ax * ux + ay * uy), v0 = ax * uy - ay * ux;
-    const du = dx * ux + dy * uy, dv = dy * ux - dx * uy;
-    const tu = du > 1e-9 ? (L - u0) / du : du < -1e-9 ? -u0 / du : Infinity;
-    const tv = dv > 1e-9 ? (r - v0) / dv : dv < -1e-9 ? (-r - v0) / dv : Infinity;
-    if (u0 >= 0 && u0 <= L && Math.abs(v0) <= r) t = Math.max(t, Math.min(tu, tv));
+function exitDistance(dx, dy, ax, ay, bx, by, rho) {
+  const vx = bx - ax, vy = by - ay, r2 = rho * rho;
+  let best = 0;
+  for (let e = 0; e < 2; e++) {
+    const px = e ? bx : ax, py = e ? by : ay;
+    const b = px * dx + py * dy;
+    const d = b * b - (px * px + py * py - r2);
+    if (d >= 0) best = Math.max(best, b + Math.sqrt(d));
   }
-  return t;
+  const vl = Math.hypot(vx, vy);
+  if (vl > 1e-4) {
+    const nx = -vy / vl, ny = vx / vl, dn = dx * nx + dy * ny;
+    if (Math.abs(dn) > 1e-5) {
+      for (const s of [-1, 1]) {
+        const t = ((ax + s * nx * rho) * nx + (ay + s * ny * rho) * ny) / dn;
+        if (t <= best) continue;
+        const u = ((t * dx - ax) * vx + (t * dy - ay) * vy) / (vl * vl);
+        if (u >= 0 && u <= 1) best = t;
+      }
+    }
+  }
+  return best;
 }
 
-// ------------------------------------------------------------------------------- light in the water
-const QUAD = new THREE.PlaneGeometry(2, 2);
-const VERT = /* glsl */ `
-  uniform vec4 uBox;
-  varying vec2 vP;
-  void main() {
-    vP = uBox.xy + position.xy * uBox.zw;
-    gl_Position = projectionMatrix * modelViewMatrix * vec4(vP, 0.0, 1.0);
-  }`;
-const OVER = /* glsl */ `
-  vec4 over(vec3 c, float a, vec4 d) { float o = a + d.a * (1.0 - a); return vec4((c * a + d.rgb * d.a * (1.0 - a)) / max(o, 1e-5), o); }`;
+function makeFloater(cls, align, phase) {
+  const outer = document.createElement('div');
+  const inner = document.createElement('div');
+  inner.className = `paper ${cls}`;
+  inner.style.opacity = '0';
+  inner.style.transformOrigin = '0 0';
+  outer.appendChild(inner);
+  const obj = new CSS2DObject(outer);
+  obj.visible = false;
+  return {
+    obj,
+    inner,
+    align,
+    phase,
+    opacity: 0,
+    w: 0,
+    h: 0,
+    dirty: false,
+    set(html) {
+      inner.innerHTML = html;
+      this.dirty = true;
+    },
+    measure() {
+      if (!this.dirty || !obj.visible) return;
+      this.w = inner.offsetWidth;
+      this.h = inner.offsetHeight;
+      this.dirty = false;
+    },
+    fade(goal, dt, tau = 0.28) {
+      const k = dt > 0 ? ease(dt, tau) : 1;
+      this.opacity += (goal - this.opacity) * k;
+      obj.visible = this.opacity > 0.008;
+      inner.style.opacity = this.opacity.toFixed(3);
+      return obj.visible;
+    },
+    place(x, y, k, t, amp = 0.75) {
+      const ox = this.align === 'left' ? 0 : this.align === 'right' ? -this.w : -this.w / 2;
+      const oy = this.align === 'below' ? 0 : this.align === 'above' ? -this.h : -this.h / 2;
+      const fx = clamp(k.cx + x + ox, 12, k.W - this.w - 12);
+      const fy = clamp(k.cy - y + oy, 12, k.H - this.h - 12);
+      const bx = Math.sin(t * 0.42 + this.phase) * amp;
+      const by = Math.sin(t * 0.34 + this.phase * 1.4) * amp * 1.1;
+      obj.position.set((fx - k.cx) * k.upp, (k.cy - fy) * k.upp, 0);
+      inner.style.transform = `translate(${(50 + bx / Math.max(this.w, 1) * 100).toFixed(2)}%, ${(50 + by / Math.max(this.h, 1) * 100).toFixed(2)}%)`;
+    },
+    keepIn(x, y, W, H, dx, dy, t, amp = 0.75) {
+      const fx = clamp(x, 12, W - this.w - 12);
+      const fy = clamp(y, 12, H - this.h - 12);
+      const bx = Math.sin(t * 0.48 + this.phase) * amp;
+      const by = Math.sin(t * 0.38 + this.phase * 1.3) * amp;
+      inner.style.transform = `translate(${(dx + fx - x + bx).toFixed(1)}px, ${(dy + fy - y + by).toFixed(1)}px)`;
+    },
+  };
+}
 
-const ARC_FRAG = /* glsl */ `
-  uniform vec3 uCore, uLight;
-  uniform float uR, uFrom, uDir, uValue, uPx, uOpacity, uTime;
-  varying vec2 vP;
-  ${OVER}
-  const float PI = 3.14159265;
-  vec2 at(float u) { float a = uFrom + uDir * u; return uR * vec2(cos(a), sin(a)); }
-  void main() {
-    float u = mod((atan(vP.y, vP.x) - uFrom) * uDir + PI, 2.0 * PI) - PI;
-    float u1 = uValue * ${SPAN.toFixed(4)};
-    vec2 end = at(u1);
-    float dF = (u >= 0.0 && u <= u1 ? abs(length(vP) - uR) : min(length(vP - at(0.0)), length(vP - end))) / uPx;
-    float dP = length(vP - end) / uPx;
-    float aa = max(fwidth(dF), 1e-3) * 0.75;
-    float halo = exp(-dF * dF / 18.0) * 0.24 + exp(-dP * dP / 34.0) * 0.28;
-    float rod = 1.0 - smoothstep(1.9 - aa, 1.9 + aa, dF);
-    float pearl = 1.0 - smoothstep(3.6 - aa, 3.6 + aa, dP);
-    float flow = 0.5 + 0.5 * sin(u * 14.0 - uTime * 1.4);
-    vec3 rodCol = mix(uCore, uLight, 0.16 * flow * smoothstep(0.0, 0.3, u1 - u));
-    vec4 c = vec4(uCore, halo);
-    c = over(rodCol, rod, c);
-    c = over(uLight, pearl, c);
-    if (c.a < 0.003) discard;
-    gl_FragColor = vec4(c.rgb, c.a * uOpacity);
-  }`;
-
-const BAR_FRAG = /* glsl */ `
-  uniform vec3 uCore, uPaper;
-  uniform vec4 uBox;
-  uniform float uPx, uOpacity, uW;
-  varying vec2 vP;
-  ${OVER}
-  void main() {
-    vec2 p = vP - uBox.xy;
-    float r = uW * uPx;
-    vec2 q = vec2(max(abs(p.x) - (0.5 - r), 0.0), p.y);
-    float d = (length(q) - r) / uPx;
-    float aa = max(fwidth(d), 1e-3) * 0.75;
-    float rod = 1.0 - smoothstep(-aa, aa, d);
-    float halo = exp(-max(d, 0.0) * max(d, 0.0) / 20.0) * 0.65;
-    vec4 c = over(uCore, rod, vec4(uPaper, halo));
-    if (c.a < 0.003) discard;
-    gl_FragColor = vec4(c.rgb, c.a * uOpacity);
-  }`;
-
-function lightMesh(frag, uniforms) {
+function arcMesh(geo, dir, col, time) {
   const m = new THREE.Mesh(
-    QUAD,
+    geo,
     new THREE.ShaderMaterial({
-      uniforms: { uBox: { value: new THREE.Vector4() }, uPx: { value: 0.01 }, uOpacity: { value: 0 }, ...uniforms },
-      vertexShader: VERT,
-      fragmentShader: frag,
+      uniforms: {
+        uBox: { value: new THREE.Vector4() },
+        uR: { value: 1 },
+        uSpan: { value: SPAN },
+        uDir: { value: dir },
+        uValue: { value: 1 },
+        uPx: { value: 0.01 },
+        uTime: time,
+        uOpacity: { value: 0 },
+        uCore: { value: col[0].clone() },
+        uLight: { value: col[1].clone() },
+      },
+      vertexShader: QUAD_VERT,
+      fragmentShader: ARC_FRAG,
       transparent: true,
-      depthWrite: false,
       depthTest: false,
+      depthWrite: false,
     }),
   );
   m.frustumCulled = false;
   m.renderOrder = 10;
-  m.visible = false;
   return m;
 }
 
-function arcMesh(from, dir) {
-  return lightMesh(ARC_FRAG, {
-    uCore: { value: new THREE.Color() },
-    uLight: { value: new THREE.Color() },
-    uR: { value: 1 },
-    uFrom: { value: from },
-    uDir: { value: dir },
-    uValue: { value: 0 },
-    uTime: { value: 0 },
-  });
-}
-
-// ------------------------------------------------------------------------------- labels in the water
-class Floater {
-  constructor(cls, parent, cx = 0.5, cy = 0.5) {
-    this.outer = div('floater');
-    this.inner = div(cls);
-    this.outer.appendChild(this.inner);
-    this.obj = new CSS2DObject(this.outer);
-    this.obj.center.set(cx, cy);
-    this.obj.visible = false;
-    parent.add(this.obj);
-    this.html = null;
-    this.alpha = 0;
-    this.fresh = true;
-    this.dirty = true;
-    this.w = 0;
-    this.h = 0;
-    this.op = '';
-    this.tf = '';
-    this.lastX = NaN;
-    this.lastY = NaN;
-    this.phase = Math.random() * 20;
-    this.box = { x: 0, y: 0, w: 0, h: 0 };
-  }
-
-  set(html) {
-    if (html === this.html) return;
-    this.inner.innerHTML = this.html = html;
-    this.dirty = true;
-  }
-
-  fade(goal, dt, tau = 0.3) {
-    this.alpha += (goal - this.alpha) * (this.fresh ? 1 : ease(dt, tau));
-    this.fresh = false;
-    if (goal === 0 && this.alpha < 0.004) this.alpha = 0;
-    this.obj.visible = this.alpha > 0.004;
-    const op = this.alpha.toFixed(2);
-    if (op !== this.op) this.outer.style.opacity = this.op = op;
-    return this.obj.visible;
-  }
-
-  measure() {
-    if (!this.dirty || !this.obj.visible || !this.outer.isConnected || this.outer.style.display === 'none') return;
-    this.w = this.outer.offsetWidth;
-    this.h = this.outer.offsetHeight;
-    this.dirty = false;
-  }
-
-  place(x, y, k, time) {
-    this.obj.position.set(x * k.upp, y * k.upp, 0);
-    const sx = k.cx + x - this.obj.center.x * this.w;
-    const sy = k.cy - y - this.obj.center.y * this.h;
-    this.keepIn(sx, sy, k.W, k.H, 0, 0, time);
-  }
-
-  keepIn(sx, sy, W, H, ox, oy, time, amp) {
-    const dx = clamp(sx, 10, Math.max(10, W - 10 - this.w)) - sx;
-    const dy = clamp(sy, 10, Math.max(10, H - 10 - this.h)) - sy;
-    const b = this.box;
-    b.x = sx + dx;
-    b.y = sy + dy;
-    b.w = this.w;
-    b.h = this.h;
-    this.drift(ox + dx, oy + dy, time, amp);
-  }
-
-  drift(dx, dy, time, amp = 1.4) {
-    const t = time * 0.5 + this.phase;
-    const x = dx + Math.sin(t) * amp;
-    const y = dy + Math.sin(t * 0.77 + 1.3) * amp;
-    if (!Number.isNaN(this.lastX) && Math.abs(x - this.lastX) < 0.4 && Math.abs(y - this.lastY) < 0.4) return;
-    const qx = Math.round(x * 2) * 0.5;
-    const qy = Math.round(y * 2) * 0.5;
-    this.lastX = qx;
-    this.lastY = qy;
-    const tf = `translate(${qx}px, ${qy}px)`;
-    if (tf !== this.tf) this.inner.style.transform = this.tf = tf;
-  }
-}
-
-// ------------------------------------------------------------------------------- streamlined title plaque
-// Luminous optical emblem + wordmark + minimal key glyphs — no white paper disc; dissolves gently
-// once the player starts swimming.
-const PLAQUE = { w: 1280, h: 640, ppu: 256 }; // 5.0 × 2.5 µm in the water
-const PLAQUE_FRAG = /* glsl */ `
-  uniform sampler2D map;
-  uniform float uOpacity, uExposure, uNight;
-  varying vec2 vUv;
-  #include <fog_pars_fragment>
-  vec3 sceneFromDisplay(vec3 v) {
-    v = mix(v / 12.92, pow((v + 0.055) / 1.055, vec3(2.4)), step(0.04045, v));
-  #ifdef NEUTRAL
-    v *= min(0.97 / max(max(v.r, v.g), max(v.b, 1e-4)), 1.0);
-    float P = max(max(v.r, v.g), v.b);
-    if (P >= 0.76) {
-      float d = 0.24;
-      float peak = d * d / (1.0 - P) - d + 0.76;
-      float g = 1.0 - 1.0 / (0.15 * (peak - P) + 1.0);
-      v = (v - g * P) / (1.0 - g) * (peak / P);
-    }
-    float m = min(min(v.r, v.g), v.b);
-    v += m + 0.04 >= 0.08 ? 0.04 : sqrt(max(m, 0.0) / 6.25) - m;
-  #endif
-    return v / uExposure;
-  }
-  void main() {
-    vec4 t = texture2D(map, vUv, -0.5);
-    if (t.a < 0.003) discard;
-    vec3 col = t.rgb / t.a;
-    float nightAlpha = mix(0.94, 0.82, uNight);
-    gl_FragColor = vec4(sceneFromDisplay(col), t.a * uOpacity * nightAlpha);
-    #include <fog_fragment>
-  }`;
-
-function makePlaque(iconUrl) {
-  const hasDoc = typeof document !== 'undefined';
-  const c = hasDoc ? document.createElement('canvas') : { width: PLAQUE.w, height: PLAQUE.h, getContext: () => null };
-  c.width = PLAQUE.w;
-  c.height = PLAQUE.h;
-  const g = c.getContext?.('2d') ?? null;
+// Pure Shot 8 etched optical wordmark (ZERO key pills, ZERO circular badge, ZERO Frame-1 manual!)
+function makePlaque(time) {
+  const { w, h, ppu } = PLAQUE;
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  const g = c.getContext('2d');
   const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.NoColorSpace;
-  tex.premultiplyAlpha = true;
-  tex.anisotropy = 8;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
 
   const draw = () => {
-    if (!g) return;
-    g.setTransform(1, 0, 0, 1, 0, 0);
-    g.clearRect(0, 0, c.width, c.height);
+    g.clearRect(0, 0, w, h);
+    g.textBaseline = 'middle';
+    g.textAlign = 'center';
 
-    // Smoked optical medallion with delicate bioluminescent cell-emblem (no opaque white disc)
-    const cx = 178, cy = 204, r = 112;
-    const gr = g.createRadialGradient(cx, cy, r * 0.2, cx, cy, r * 1.15);
-    gr.addColorStop(0, 'rgba(18, 42, 54, 0.62)');
-    gr.addColorStop(0.76, 'rgba(8, 22, 32, 0.56)');
-    gr.addColorStop(1, 'rgba(8, 22, 32, 0)');
-    g.fillStyle = gr;
-    g.beginPath();
-    g.arc(cx, cy, r * 1.15, 0, Math.PI * 2);
-    g.fill();
-
-    // Crisp luminous C-cell optical emblem drawn cleanly in vector canvas strokes
+    // Whisper-clean wordmark: light tracked sans + italic serif subtitle
     g.save();
-    g.translate(cx, cy);
-    g.strokeStyle = 'rgba(76, 224, 192, 0.42)';
-    g.lineWidth = 4;
-    g.beginPath();
-    g.arc(0, 0, 96, 0, Math.PI * 2);
-    g.stroke();
-
-    g.lineCap = 'round';
-    g.strokeStyle = '#5ee8c9';
-    g.lineWidth = 16;
-    g.beginPath();
-    g.arc(0, 0, 56, 0.58, Math.PI * 2 - 0.58);
-    g.stroke();
-
-    g.strokeStyle = '#b78bfa';
-    g.lineWidth = 8;
-    g.beginPath();
-    g.arc(0, 0, 34, 0.72, Math.PI * 2 - 0.72);
-    g.stroke();
-
-    g.fillStyle = '#f2ba49';
-    g.beginPath();
-    g.arc(-4, 0, 14, 0, Math.PI * 2);
-    g.fill();
-    g.restore();
-
-    // Luminous light-ink wordmark with dark optical drop shadow
-    const text = (str, x, y, size, weight, color, shadowBlur) => {
-      g.font = `${weight} ${size}px ${FONT}`;
-      g.save();
-      g.shadowColor = 'rgba(4, 13, 20, 0.88)';
-      g.shadowBlur = shadowBlur;
-      g.shadowOffsetY = 4;
-      g.fillStyle = color;
-      g.fillText(str, x, y);
-      g.restore();
-    };
-
-    const sk = Math.tan(THREE.MathUtils.degToRad(11));
-    g.save();
-    g.setTransform(1, 0, -sk, 1, 0, 0);
-    text('codon', 356 + 266 * sk, 266, 232, 600, '#eef8f7', 22);
-    text('Rewrite life.', 368 + 344 * sk, 354, 68, 500, '#85f2dc', 14);
-    g.restore();
-
-    // Minimal single-row smoked-glass key pills (visual shorthand instead of 2-column manual)
-    const hints = [
-      ['WASD', 'swim'],
-      ['R', 'engulf'],
-      ['Tab', 'probe'],
-      ['T', 'genome'],
-      ['J', 'codex'],
-    ];
-    let x = 58;
-    const y = 510;
-    const kSize = 30;
-    const lSize = 31;
-    for (const [key, label] of hints) {
-      g.font = `700 ${kSize}px ${FONT}`;
-      const pad = 14;
-      const kw = g.measureText(key).width + pad * 2;
-      const kh = 46;
-      g.fillStyle = 'rgba(76, 224, 192, 0.9)';
-      g.beginPath();
-      g.roundRect(x, y - 34, kw, kh, 23);
-      g.fill();
-      g.fillStyle = '#071922';
-      g.fillText(key, x + pad, y);
-      x += kw + 11;
-      text(label, x, y, lSize, 500, '#cbe5e3', 12);
-      g.font = `500 ${lSize}px ${FONT}`;
-      x += g.measureText(label).width + 28;
+    g.shadowColor = 'rgba(4, 11, 16, 0.55)';
+    g.shadowBlur = 18;
+    g.fillStyle = 'rgba(234, 244, 242, 0.94)';
+    g.font = '300 94px "Avenir Next","Helvetica Neue",Inter,sans-serif';
+    const title = 'codon';
+    const cx = w * 0.5;
+    // Slight manual letter-spacing for cinema title gravitas
+    const letters = title.split('');
+    const tracking = 14;
+    const widths = letters.map((ch) => g.measureText(ch).width);
+    const totalW = widths.reduce((a, b) => a + b, 0) + tracking * (letters.length - 1);
+    let x = cx - totalW * 0.5;
+    g.textAlign = 'left';
+    for (let i = 0; i < letters.length; i++) {
+      g.fillText(letters[i], x, h * 0.42);
+      x += widths[i] + tracking;
     }
+
+    // Ultra-thin 1px horizontal divider
+    g.shadowBlur = 0;
+    g.fillStyle = 'rgba(214, 236, 232, 0.28)';
+    g.fillRect(cx - 42, h * 0.64, 84, 1);
+
+    // Delicate italic serif subtitle
+    g.textAlign = 'center';
+    g.shadowColor = 'rgba(4, 11, 16, 0.55)';
+    g.shadowBlur = 10;
+    g.fillStyle = 'rgba(186, 218, 214, 0.78)';
+    g.font = 'italic 400 24px "Iowan Old Style",Georgia,"Times New Roman",serif';
+    g.fillText('Rewrite life.', cx, h * 0.78);
+    g.restore();
+
     tex.needsUpdate = true;
   };
   draw();
-  const ready = Promise.resolve();
-  if (hasDoc) document.fonts?.ready?.then(draw);
 
-  const mat = new THREE.ShaderMaterial({
-    uniforms: {
-      ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog),
-      map: { value: tex },
-      uOpacity: { value: 1 },
-      uExposure: { value: LOOK.exposure },
-      uNight: { value: 0 },
-    },
-    defines: LOOK.toneMapping === 'Neutral' ? { NEUTRAL: '' } : {},
-    vertexShader: /* glsl */ `
-      varying vec2 vUv;
-      #include <fog_pars_vertex>
-      void main() {
-        vUv = uv;
-        vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
-        gl_Position = projectionMatrix * mvPosition;
-        #include <fog_vertex>
-      }`,
-    fragmentShader: PLAQUE_FRAG,
-    transparent: true,
-    depthWrite: false,
-    fog: true,
-  });
-  const m = new THREE.Mesh(new THREE.PlaneGeometry(PLAQUE.w / PLAQUE.ppu, PLAQUE.h / PLAQUE.ppu), mat);
-  m.renderOrder = 6;
-  m.userData.ready = ready;
-  m.userData.redraw = draw;
-  return m;
+  const mesh = new THREE.Mesh(
+    new THREE.PlaneGeometry(w / ppu, h / ppu),
+    new THREE.ShaderMaterial({
+      uniforms: {
+        map: { value: tex },
+        uTime: time,
+        uOpacity: { value: 0 },
+        uNight: { value: 0 },
+      },
+      vertexShader: PLAQUE_VERT,
+      fragmentShader: PLAQUE_FRAG,
+      transparent: true,
+      depthWrite: false,
+    }),
+  );
+  mesh.renderOrder = 2;
+  mesh.visible = false;
+  mesh.userData.redraw = draw;
+  return mesh;
 }
 
-// ------------------------------------------------------------------------------- the HUD
+// ----------------------------------------------------------------------------- Hud
+
 export class Hud {
-  constructor(scene, hero, iconUrl, { metabolism = null, feeding = null, callbacks = null, ...restCallbacks } = {}) {
+  constructor(scene, hero, iconUrl, { metabolism = null, feeding = null, callbacks = null } = {}) {
     this.scene = scene;
     this.hero = hero;
     this.metabolism = metabolism;
     this.feeding = feeding;
-    this.callbacks = { ...restCallbacks, ...(callbacks || {}) };
+    this.callbacks = { ...(callbacks || {}) };
+
     this.time = 0;
-    this.first = true;
     this.vis = 1;
     this.inspectVis = 0;
-    this.plaqueFade = 1;
     this.master = 1;
     this.masterGoal = 1;
-    this.masterRate = 1;
-    this.savedDistance = null;
-    this.inspectEased = false;
-    this.wasInspect = false;
-    this.lastZoomDist = null;
-    this.barExtra = '';
-    this._lastFormId = 'rod';
-
-    // Where the cell is on screen this frame (reused, zero per-frame allocations).
-    this.k = { upp: 0.01, W: 1, H: 1, cx: 0, cy: 0, nx: 0, ny: 0, depth: 5, rpx: RING_MIN_PX };
-    this.outline = { need: 0, above: 0, below: 0 };
+    this.masterRate = Infinity;
+    this.first = true;
     this.rpx = null;
     this.fit = 1;
     this.fitGoal = 1;
 
-    // 3D vitals ring + scale bar riding on the cell.
-    this.ring = new THREE.Group();
-    scene.add(this.ring);
-    this.atpArc = arcMesh(Math.PI + SPAN / 2, -1);
-    this.pmfArc = arcMesh(-SPAN / 2, 1);
-    this.barDay = sceneColor(HEX.bar);
-    this.barNight = sceneColor(HEX_NIGHT.bar);
-    this.paperDay = sceneColor(HEX.paper);
-    this.paperNight = sceneColor(HEX_NIGHT.paper);
-    this.bar = lightMesh(BAR_FRAG, {
-      uCore: { value: this.barDay.clone() },
-      uPaper: { value: this.paperDay.clone() },
-      uW: { value: 1.75 },
-    });
-    this.ring.add(this.atpArc, this.pmfArc, this.bar);
-    this.colDay = {};
-    this.colNight = {};
-    this.col = {};
-    for (const k of ['atp', 'pmf', 'warn']) {
-      this.colDay[k] = HEX[k].map((h) => sceneColor(h));
-      this.colNight[k] = HEX_NIGHT[k].map((h) => sceneColor(h));
-      this.col[k] = this.colDay[k].map((c) => c.clone());
-    }
-    this._nightBlend = 0;
-    this.shown = { atp: null, pmf: null, frac: null };
+    // Frame 1 is 100% pure unobstructed cinema (Shot 8 triggers pure wordmark organically)
+    this.plaqueFade = 0;
+    this._shot8 = { active: false, t: 0, dur: 4.8 };
+
+    // Calm-rest vitals auto-dimming state (dims to 0.20 whisper at peaceful equilibrium)
+    this._vitalsWake = 0;
+    this._dockWakeTimer = 0;
+    this._smartAction = null;
+
+    this.barExtra = '';
+    this._lastFormId = 'rod';
+    this.savedDistance = null;
+    this.wasInspect = false;
+    this.inspectEased = false;
+    this.lastZoomDist = null;
+    this.outline = { need: 0, above: 0, below: 0 };
+    this.k = { W: 1280, H: 720, depth: 5, upp: 0.01, cx: 640, cy: 360, nx: 0, ny: 0, rpx: 140 };
+    this.shown = { atp: null, pmf: null, frac: null, integrity: 1 };
     this.said = { atp: null, pmf: null, bar: null, note: null };
-
-    // Only the 5 non-cluttering in-world floaters remain on CSS2DRenderer (zero organelle pins!).
-    this.atpLabel = new Floater('vital atp paper', this.ring, 1, 0.5);
-    this.pmfLabel = new Floater('vital pmf paper', this.ring, 0, 0.5);
-    this.barLabel = new Floater('barlabel paper', this.ring, 0.5, 0);
-    this.note = new Floater('note paper', this.ring, 0.5, 1);
-    this.tagRoot = new THREE.Group();
-    scene.add(this.tagRoot);
-    this.prompt = new Floater('prompt paper', this.tagRoot, 0, 0.5);
-    this.promptPos = new THREE.Vector3();
+    this.noteText = this.noteTone = null;
+    this.noteCache = null;
     this.promptText = null;
-    this.floaters = [this.atpLabel, this.pmfLabel, this.barLabel, this.note, this.prompt];
+    this.promptPos = new THREE.Vector3();
+    this._nightBlend = 0;
+    this._timeOpen = false;
+    this._sliderDragging = false;
+    this._codexStats = null;
+    this._codexStatsTimer = 0;
+    this._affordCacheKey = '';
+    this._affordCacheVal = false;
+    this._autopsyHintNodeId = null;
 
-    // Anchor sources feeding the Optical Focal Probe (compatible with registerAnchorSource).
-    this._evoVirtualAnchors = [];
-    this._evoAttachBound = null;
-    this.anchorSources = [
-      () => this.hero.anchors,
-      () => this.metabolism?.anchors,
-      () => this.feeding?.anchors,
-      () => this._getEvolvedAnchors(),
-    ];
-    this._probeItems = []; // pre-allocated pool of projected probe candidates
-    this._probeCount = 0;
+    // Optional FPS display ONLY when explicitly requested via ?perf or ?fps
+    this._showFps = false;
+    if (typeof location !== 'undefined' && typeof location.search === 'string') {
+      try {
+        const sp = new URLSearchParams(location.search);
+        this._showFps = sp.has('perf') || sp.has('fps');
+      } catch {
+        this._showFps = false;
+      }
+    }
+
+    // Dirty-checked chrome cache (zero redundant DOM writes)
+    this._ui = {
+      chromeHidden: true,
+      inspectMode: false,
+      pulseStr: '',
+      timeStr: '',
+      clockLabel: '',
+      dialQ: -1,
+      clockMode: '',
+      sliderVal: '',
+      perfTier: '',
+      perfFps: '',
+      muted: null,
+      dnaTxt: '',
+      dnaZero: null,
+      treeGlow: null,
+      codexTxt: '',
+      weaponKey: '',
+      weaponVis: null,
+      cooling: null,
+      cdPct: -1,
+      formUnlocked: null,
+      formKey: '',
+      formDisabled: null,
+      inspectOn: null,
+      uvVis: false,
+      uvShade: false,
+      uvPct: -1,
+      showDivide: false,
+      showChoice: false,
+      choiceSp: '',
+      canDissect: null,
+      canKeep: null,
+      choiceSec: '',
+      choicePct: -1,
+      dead: false,
+      dockAwake: false,
+      cycleAvailable: null,
+    };
+
+    // Optical Focal Probe state
     this._probeArmed = false;
     this._hoveredAnchor = null;
     this._lastHoveredAnchor = null;
     this._pinnedAnchor = null;
     this._activeAnchor = null;
-    this._pointerOverLens = false;
     this._lensExpanded = false;
+    this._pointerOverLens = false;
     this._shimmerClock = 0;
+    this._probeItems = [];
+    this._probeCount = 0;
+    this._glints = [];
+    this._fluxSource = null;
+    this._fluxPips = [];
+    this._fluxOn = [];
+    this._fluxClock = [];
+    this._evoAttachBound = null;
+    this._evoVirtualAnchors = [];
     this._probeUi = {
       eyepieceVis: false,
-      fluxVis: false,
       reticleVis: false,
       reticlePinned: false,
-      reticleFlip: false,
       reticleX: -9999,
       reticleY: -9999,
+      reticleFlip: false,
       reticleColor: '',
       reticleTitle: '',
       lensVis: false,
-      lensKey: '',
       lensPinned: false,
       lensExpanded: false,
+      lensKey: '',
       actPct: -1,
       actTxt: '',
       fluxO2: '',
       fluxAtp: '',
       fluxGlc: '',
     };
-    this._glints = [];
-    this._fluxSource = null;
-    this._fluxPips = [];
-    this._fluxOn = [];
-    this._fluxClock = [];
 
-    this.plaque = makePlaque(iconUrl);
-    this.ready = this.plaque.userData.ready;
+    this.colDay = {
+      atp: HEX.atp.map((c) => new THREE.Color(c)),
+      pmf: HEX.pmf.map((c) => new THREE.Color(c)),
+      warn: HEX.warn.map((c) => new THREE.Color(c)),
+    };
+    this.colNight = {
+      atp: HEX_NIGHT.atp.map((c) => new THREE.Color(c)),
+      pmf: HEX_NIGHT.pmf.map((c) => new THREE.Color(c)),
+      warn: HEX_NIGHT.warn.map((c) => new THREE.Color(c)),
+    };
+    this.col = {
+      atp: this.colDay.atp.map((c) => c.clone()),
+      pmf: this.colDay.pmf.map((c) => c.clone()),
+      warn: this.colDay.warn.map((c) => c.clone()),
+    };
+    this.barDay = new THREE.Color(HEX.bar);
+    this.barNight = new THREE.Color(HEX_NIGHT.bar);
+    this.paperDay = new THREE.Color(HEX.paper);
+    this.paperNight = new THREE.Color(HEX_NIGHT.paper);
+
+    this.anchorSources = [
+      () => this.hero?.anchors,
+      () => this.metabolism?.anchors,
+      () => this.feeding?.anchors,
+      () => this._getEvolvedAnchors(),
+    ];
+
+    const uTime = { value: 0 };
+    const quad = new THREE.PlaneGeometry(2, 2);
+
+    this.ring = new THREE.Group();
+    this.ring.name = 'hud-ring';
+    this.atpArc = arcMesh(quad, -1, this.col.atp, uTime);
+    this.pmfArc = arcMesh(quad, 1, this.col.pmf, uTime);
+    this.integrityArc = arcMesh(quad, -1, this.col.warn, uTime);
+    this.integrityArc.material.uniforms.uSpan.value = THREE.MathUtils.degToRad(96);
+
+    this.bar = new THREE.Mesh(
+      quad,
+      new THREE.ShaderMaterial({
+        uniforms: {
+          uBox: { value: new THREE.Vector4() },
+          uPx: { value: 0.01 },
+          uOpacity: { value: 0 },
+          uCore: { value: this.barDay.clone() },
+          uPaper: { value: this.paperDay.clone() },
+        },
+        vertexShader: QUAD_VERT,
+        fragmentShader: BAR_FRAG,
+        transparent: true,
+        depthTest: false,
+        depthWrite: false,
+      }),
+    );
+    this.bar.frustumCulled = false;
+    this.bar.renderOrder = 10;
+    this.ring.add(this.atpArc, this.pmfArc, this.integrityArc, this.bar);
+
+    this.atpLabel = makeFloater('vital atp', 'right', 0.4);
+    this.pmfLabel = makeFloater('vital pmf', 'left', 1.7);
+    this.barLabel = makeFloater('barlabel', 'below', 2.9);
+    this.note = makeFloater('note', 'above', 4.1);
+    this.floaters = [this.atpLabel, this.pmfLabel, this.barLabel, this.note];
+    for (const f of this.floaters) this.ring.add(f.obj);
+    scene.add(this.ring);
+
+    this.tagRoot = new THREE.Group();
+    this.tagRoot.name = 'hud-tags';
+    this.prompt = makeFloater('prompt', 'left', 5.3);
+    this.floaters.push(this.prompt);
+    this.tagRoot.add(this.prompt.obj);
+    scene.add(this.tagRoot);
+
+    this.plaque = makePlaque(uTime);
     scene.add(this.plaque);
 
-    // Interactive optical chrome (#hud-chrome) with zero per-frame DOM churn.
     this.chrome = null;
-    this._ui = {};
-    this._timeOpen = false;
-    this._sliderDragging = false;
-    this._codexStatsTimer = 0;
-    this._codexStats = null;
-    this._affordCacheKey = '';
-    this._affordCacheVal = false;
-    this._autopsyHintNodeId = null;
+    this._chromeEl = null;
     if (typeof document !== 'undefined' && document.body) {
       this._buildChrome();
     }
 
-    // Pointer tracking for Optical Focal Probe (hover + click-to-pin without interfering with drag).
+    // Pointer tracking for Optical Focal Probe (hover + click-to-pin without interfering with drag)
     this.pointer = { x: -9999, y: -9999, at: -1e9, downX: 0, downY: 0, downValid: false, dragging: false };
     this.onPointer = (e) => {
       if (e.buttons) {
@@ -887,13 +941,13 @@ export class Hud {
       const add = (key, title, sub, obj, interior = true) => {
         if (obj?.isObject3D) this._evoVirtualAnchors.push({ key, title, sub, obj, interior });
       };
-      add('spear', 'Type VI Spear', 'Spring-loaded contractile needle puncturing adjacent rivals (X)', a.spear?.group, false);
-      add('pili', 'Type IV Pili', 'Retractile grappling filaments pulling toward structures or prey (G)', a.pili, false);
-      add('thylakoids', 'Thylakoid Discs', 'Stacked chlorophyll lamellae harvesting daylight into H⁺ and O₂', a.thylakoids?.mesh, true);
-      add('carboxysomes', 'Carboxysomes', 'Icosahedral RuBisCO shells fixing CO₂ into a slow daytime glucose trickle', a.carboxysomes, true);
-      add('magnetosomes', 'Magnetosome Chain', 'Iron-oxide nanocrystal chain sensing vertical drop orientation', a.magnetosomes, true);
-      add('gasVesicles', 'Gas Vesicles', 'Pearly protein spindles providing low-cost buoyancy control (Space / C)', a.gasVesicles, true);
-      add('endosymbionts', 'Captive Endosymbiont', 'Living photosynthetic symbiont powering your cytoplasm from within', a.endosymbionts?.list?.[0], true);
+      add('spear', 'Type VI Spear', 'Spring-loaded contractile needle puncturing adjacent rivals.', a.spear?.group, false);
+      add('pili', 'Type IV Pili', 'Retractile grappling filaments anchoring to landmarks or prey.', a.pili, false);
+      add('thylakoids', 'Thylakoid Discs', 'Stacked chlorophyll lamellae harvesting daylight into H⁺ and O₂.', a.thylakoids?.mesh, true);
+      add('carboxysomes', 'Carboxysomes', 'Icosahedral RuBisCO shells fixing CO₂ into daytime glucose.', a.carboxysomes, true);
+      add('magnetosomes', 'Magnetosome Chain', 'Iron-oxide nanocrystal chain sensing vertical water orientation.', a.magnetosomes, true);
+      add('gasVesicles', 'Gas Vesicles', 'Pearly protein spindles providing low-cost buoyancy control.', a.gasVesicles, true);
+      add('endosymbionts', 'Captive Endosymbiont', 'Living photosynthetic symbiont powering cytoplasm from within.', a.endosymbionts?.list?.[0], true);
     }
     return this._evoVirtualAnchors;
   }
@@ -903,6 +957,16 @@ export class Hud {
       Object.assign(this.callbacks, callbacks);
     }
     return this;
+  }
+
+  // Briefly raises the frameless bottom-left optical rail on hotkey or progression event
+  wakeDock(seconds = 1.8) {
+    this._dockWakeTimer = Math.max(this._dockWakeTimer, Number(seconds) || 1.8);
+  }
+
+  // Optional smart-context-action prompt hook for Wave 2B unified context verb
+  setSmartActionPrompt(action = null) {
+    this._smartAction = action && action.anchor ? action : null;
   }
 
   show(visible = true, fade = 0.6) {
@@ -932,11 +996,27 @@ export class Hud {
     }
   }
 
+  _setTimeOpen(open) {
+    const next = Boolean(open);
+    this._timeOpen = next;
+    const el = this._chromeEl;
+    if (!el) return;
+    el.timePop.classList.toggle('open', next);
+    el.topbar.classList.toggle('is-open', next);
+    el.timePop.inert = !next;
+    if (!next) {
+      el.timeSlider?.blur?.();
+      if (typeof document !== 'undefined') {
+        const ae = document.activeElement;
+        if (ae && el.timePop.contains?.(ae)) ae.blur?.();
+      }
+    }
+  }
+
   closeTimePopover() {
     let closed = false;
     if (this._timeOpen) {
-      this._timeOpen = false;
-      this._chromeEl?.timePop?.classList.remove('open');
+      this._setTimeOpen(false);
       closed = true;
     }
     if (this._pinnedAnchor) {
@@ -956,26 +1036,52 @@ export class Hud {
     return out.set(k.cx, k.cy - box.y / k.upp, 1 / k.upp);
   }
 
+  // Kept API-compatible; pure wordmark remains hidden until showShot8Title() triggers organically
   placePlaque(camera, target) {
+    if (!camera || !target) return;
     camera.updateMatrixWorld();
-    const D = camera.position.distanceTo(target) + 8;
-    const halfH = Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2) * D;
-    const halfW = halfH * camera.aspect;
-    const s = clamp(camera.aspect / 1.75, 0.56, 0.94);
-    const w = (PLAQUE.w / PLAQUE.ppu) * s, h = (PLAQUE.h / PLAQUE.ppu) * s;
+    const D = camera.position.distanceTo(target) + 7.5;
     const fwd = camera.getWorldDirection(_a);
-    const right = _b.setFromMatrixColumn(camera.matrixWorld, 0);
     const up = _c.setFromMatrixColumn(camera.matrixWorld, 1);
     this.plaque.position
       .copy(camera.position)
       .addScaledVector(fwd, D)
-      .addScaledVector(right, -halfW * 0.93 + w / 2)
-      .addScaledVector(up, halfH * 0.92 - h / 2);
+      .addScaledVector(up, 0.9);
     this.plaque.quaternion.copy(camera.quaternion);
-    this.plaque.scale.setScalar(s);
+    this.plaque.scale.setScalar(clamp(camera.aspect / 1.85, 0.62, 0.96));
   }
 
-  // Register an additional anchor provider `() => Anchor[]` for the Optical Focal Probe.
+  // Shot 8 ("First Play"): emerges pure etched wordmark 9 µm ahead in camera view, ripples & dissolves
+  showShot8Title(hero = this.hero, camera = null) {
+    const h = hero || this.hero;
+    if (!h?.group) return;
+    const origin = h.group.getWorldPosition(_a);
+    _b.set(0, 0, 1).applyQuaternion(h.group.quaternion);
+    const hasHeroFwd = _b.lengthSq() > 1e-4;
+    if (hasHeroFwd) _b.normalize();
+
+    if (camera) {
+      camera.updateMatrixWorld();
+      camera.getWorldDirection(_d).normalize();
+      if (hasHeroFwd && _d.dot(_b) > 0.7) {
+        _d.lerp(_b, 0.35).normalize();
+      }
+      const up = _c.setFromMatrixColumn(camera.matrixWorld, 1);
+      this.plaque.position.copy(origin).addScaledVector(_d, 9.0).addScaledVector(up, 0.72);
+      this.plaque.quaternion.copy(camera.quaternion);
+      this.plaque.scale.setScalar(clamp(camera.aspect / 1.82, 0.68, 1.0));
+    } else {
+      if (!hasHeroFwd) _b.set(0, 0, -1);
+      this.plaque.position.copy(origin).addScaledVector(_b, 9.0);
+      this.plaque.position.y += 0.72;
+      this.plaque.scale.setScalar(0.86);
+    }
+    this._shot8.active = true;
+    this._shot8.t = 0;
+    this._shot8.dur = 4.8;
+    this.plaqueFade = 0.001;
+  }
+
   registerAnchorSource(fn) {
     if (typeof fn !== 'function') return () => {};
     if (!this.anchorSources.includes(fn)) {
@@ -1043,20 +1149,47 @@ export class Hud {
     fState = fState || {};
     dt = Number.isFinite(dt) ? Math.max(dt, 0) : 0;
     this.time += dt;
-    const step = this.masterRate * dt;
-    this.master = this.master < this.masterGoal ? Math.min(this.masterGoal, this.master + step) : Math.max(this.masterGoal, this.master - step);
+
+    // Guard against Infinity * 0 = NaN on Frame 1 when THREE.Timer returns dt === 0
+    if (!Number.isFinite(this.masterRate)) {
+      this.master = this.masterGoal;
+    } else if (dt > 0) {
+      const step = this.masterRate * dt;
+      this.master = this.master < this.masterGoal
+        ? Math.min(this.masterGoal, this.master + step)
+        : Math.max(this.masterGoal, this.master - step);
+    }
+    if (!Number.isFinite(this.master)) this.master = this.masterGoal;
     const master = smooth(this.master, 0, 1);
+
     const moving = (player.thrust ?? 0) > 0.15 || (player.tumble ?? 0) > 0;
-    this.vis += ((moving ? 0.92 : 1) - this.vis) * ease(dt, 0.4);
+    this.vis += ((moving ? 0.94 : 1) - this.vis) * ease(dt, 0.4);
     this.inspectVis += ((player.inspect ? 1 : 0) - this.inspectVis) * (this.first ? 1 : ease(dt, 0.25));
-    if (player.started) {
-      this.plaqueFade = Math.max(0, this.plaqueFade - dt * 0.55);
+
+    if (this._dockWakeTimer > 0) {
+      this._dockWakeTimer = Math.max(0, this._dockWakeTimer - dt);
+    }
+
+    // Update Shot 8 wordmark envelope (fade in 1.1s, hold 1.9s, dissolve 1.8s)
+    if (this._shot8.active) {
+      const rate = player.inspect || player.paused ? 2.4 : 1.0;
+      this._shot8.t += dt * rate;
+      const st = this._shot8.t;
+      const dur = this._shot8.dur;
+      if (st >= dur) {
+        this._shot8.active = false;
+        this.plaqueFade = 0;
+      } else {
+        const fadeIn = smooth(st, 0, 1.1);
+        const fadeOut = 1 - smooth(st, dur - 1.8, dur);
+        this.plaqueFade = fadeIn * fadeOut;
+      }
     }
 
     const evoState = extra?.evolution?.state;
     if (evoState) {
       this._lastFormId = evoState.form || 'rod';
-      this.barExtra = `Gen ${evoState.generation}`;
+      this.barExtra = evoState.generation > 1 ? `Gen ${evoState.generation}` : '';
     }
 
     camera.updateMatrixWorld();
@@ -1077,11 +1210,28 @@ export class Hud {
     const t = this.time;
     this.ring.quaternion.copy(camera.quaternion);
     this.ring.position.copy(centre);
-    _a.set(Math.sin(t * 0.41) * 1.1, Math.sin(t * 0.33 + 2) * 1.3, 0).multiplyScalar(k.upp).applyQuaternion(camera.quaternion);
+    _a.set(Math.sin(t * 0.41) * 0.7, Math.sin(t * 0.33 + 2) * 0.9, 0)
+      .multiplyScalar(k.upp)
+      .applyQuaternion(camera.quaternion);
     this.ring.position.add(_a);
 
+    // Sync shared Living Pulse scalar to both :root (for .labels/.prompt) and #hud-chrome
+    const livePulse =
+      num(extra?.pulse?.pulse) ??
+      num(extra?.dayState?.pulse?.pulse) ??
+      num(envState?.pulse?.pulse) ??
+      (0.5 + 0.5 * Math.sin(t * 5.44)); // ~52 BPM calm fallback
+    const pulseStr = clamp(livePulse, 0, 1).toFixed(2);
+    if (this._ui.pulseStr !== pulseStr) {
+      this._ui.pulseStr = pulseStr;
+      if (this.chrome) this.chrome.style.setProperty('--codon-pulse', pulseStr);
+      if (typeof document !== 'undefined' && document.documentElement?.style?.setProperty) {
+        document.documentElement.style.setProperty('--codon-pulse', pulseStr);
+      }
+    }
+
     this.updateVitals(dt, k, mState, player, master, extra);
-    this.updatePrompt(dt, camera, k, fState, master);
+    this.updatePrompt(dt, camera, k, fState, master, extra);
     this.updateProbe(dt, camera, k, player, mState, fState, extra, master);
     this.updatePlaque(camera, master);
     this._updateChrome(dt, player, extra, master);
@@ -1120,7 +1270,7 @@ export class Hud {
   layoutRing(dt, camera, k) {
     this.cellOutline(camera, k);
     const need = this.outline.need;
-    const roomX = Math.min(k.cx - 26 - (this.atpLabel.w || 88), k.W - k.cx - 26 - (this.pmfLabel.w || 118));
+    const roomX = Math.min(k.cx - 26 - (this.atpLabel.w || 74), k.W - k.cx - 26 - (this.pmfLabel.w || 96));
     const roomY = (Math.min(k.cy, k.H - k.cy) - 14) / REACH;
     const room = Math.min(roomX, roomY);
     const goal = Math.max(Math.min(Math.max(RING / k.upp, RING_MIN_PX), room), need);
@@ -1132,6 +1282,15 @@ export class Hud {
   }
 
   // ----------------------------------------------------------------------------- vitals
+  _isUvHazardActive(extra) {
+    const dayState = extra?.dayState ?? envState;
+    const cState = extra?.combat?.state;
+    if (!cState || cState.dead) return false;
+    const liveUv = Number(dayState?.uv ?? 0);
+    const liveNight = Number(dayState?.night ?? 0);
+    return liveUv > 0.18 && liveNight < 0.35 && (cState.uvStress ?? 0) > 0.12 && !cState.inShade;
+  }
+
   updateVitals(dt, k, m, player, master, extra = null) {
     const { upp, rpx } = k;
     const R = rpx * upp;
@@ -1139,57 +1298,97 @@ export class Hud {
     const atp = num(m.atp);
     const pmf = num(m.pmf);
     const frac = num(m.pmfFraction) ?? (pmf === null ? null : clamp(-pmf / 200, 0, 1));
+    const cState = extra?.combat?.state;
+    const maxInt = Math.max(1, cState?.maxIntegrity || 100);
+    const intFrac = cState && !cState.dead ? clamp((cState.integrity ?? maxInt) / maxInt, 0, 1) : 1;
+    const intPct = Math.round(intFrac * 100);
+
     const sh = this.shown;
     const kk = this.first ? 1 : ease(dt, 0.3);
     if (atp !== null) sh.atp = sh.atp === null ? atp : sh.atp + (atp - sh.atp) * kk;
     if (pmf !== null) sh.pmf = sh.pmf === null ? pmf : sh.pmf + (pmf - sh.pmf) * kk;
     if (frac !== null) sh.frac = sh.frac === null ? frac : sh.frac + (frac - sh.frac) * kk;
+    sh.integrity += (intFrac - sh.integrity) * kk;
 
-    const alpha = master * this.vis * (1 - this.inspectVis) * this.fit;
-    this.setArc(this.atpArc, R, upp, margin, sh.atp, this.col.atp, 1 - smooth(sh.atp ?? 1, 0.1, 0.25), alpha * (atp === null ? 0 : 1));
+    const note = this.modeNote(m, extra, player);
+    const uvActive = this._isUvHazardActive(extra);
+
+    // Calm-rest auto-dimming: whisper at peaceful equilibrium, rise smoothly on exertion/stress
+    const exerting = Boolean(player.bursting) || (player.thrust ?? 0) > 0.35 || (player.tumble ?? 0) > 0;
+    const stressed =
+      (sh.atp !== null && sh.atp < 0.42) ||
+      (sh.frac !== null && sh.frac < 0.48) ||
+      intPct < 98 ||
+      uvActive ||
+      Boolean(note);
+    const wakeGoal = exerting || stressed || Boolean(player.inspect) ? 1 : 0;
+    const wakeTau = wakeGoal > this._vitalsWake ? 0.28 : 1.6;
+    this._vitalsWake = this.first ? wakeGoal : this._vitalsWake + (wakeGoal - this._vitalsWake) * ease(dt, wakeTau);
+
+    const arcCalmMul = lerp(0.20, 0.86, this._vitalsWake);
+    const alpha = master * this.vis * (1 - this.inspectVis) * this.fit * arcCalmMul;
+    this.setArc(this.atpArc, R, upp, margin, sh.atp, this.col.atp, 1 - smooth(sh.atp ?? 1, 0.12, 0.28), alpha * (atp === null ? 0 : 1));
     this.setArc(this.pmfArc, R, upp, margin, sh.frac, this.col.pmf, 1 - smooth(sh.frac ?? 1, 0.25, 0.45), alpha * (frac === null ? 0 : 1));
 
-    // Scale bar sits cleanly below the cell (Flux Ribbon docks at top-center in Inspect mode).
-    const roomBelow = k.H - k.cy - 42;
+    // Diegetic in-water Integrity hairline arc hugging cleanly outside the ATP arc ONLY when damaged (< 98%)
+    const showIntArc = cState && !cState.dead && intPct < 98;
+    const intAlpha = master * (1 - this.inspectVis) * this.fit * (showIntArc ? 0.88 : 0);
+    this.setArc(this.integrityArc, R + 7 * upp, upp, margin, sh.integrity, this.col.warn, 0, intAlpha);
+
+    // Zeiss 1 µm hairline caliper below the cell
+    const roomBelow = k.H - k.cy - 44;
     const by = Math.min(Math.max(Math.min(rpx - 4, roomBelow), this.outline.below + 16), roomBelow);
     const u = this.bar.material.uniforms;
     u.uBox.value.set(0, -by * upp, 0.5 + margin, margin);
     u.uPx.value = upp;
-    u.uOpacity.value = master * this.vis;
+    u.uOpacity.value = master * lerp(0.68, 0.86, this._vitalsWake);
     this.bar.visible = u.uOpacity.value > 0.003;
 
-    const label = master * (0.85 + 0.15 * this.vis);
+    // Numeric vital readouts hide at peaceful calm and in Inspect eyepiece mode; emerge on exertion/stress
+    const labelAlpha = master * (1 - this.inspectVis) * smooth(this._vitalsWake, 0.08, 0.55) * 0.88;
     const f = this.fit, side = 0.5 / upp + 18;
-    if (this.atpLabel.fade(atp === null ? 0 : label, dt)) {
+    if (this.atpLabel.fade(atp === null ? 0 : labelAlpha, dt, 0.35)) {
       const v = Math.round((sh.atp ?? 0) * 100);
       if (v !== this.said.atp) this.atpLabel.set(`<span class="k">ATP</span><span class="v">${(this.said.atp = v)}%</span>`);
       this.atpLabel.place(-lerp(side, rpx + 14, f), lerp(-by, 0, f), k, this.time);
     }
-    if (this.pmfLabel.fade(pmf === null ? 0 : label, dt)) {
+    if (this.pmfLabel.fade(pmf === null ? 0 : labelAlpha, dt, 0.35)) {
       const mv = Math.round(sh.pmf ?? 0);
       if (mv !== this.said.pmf) this.pmfLabel.set(`<span class="k">Δp</span><span class="v">${(this.said.pmf = mv) < 0 ? MINUS + -mv : mv} mV</span>`);
       this.pmfLabel.place(lerp(side, rpx + 14, f), lerp(-by, 0, f), k, this.time);
     }
-    if (this.barLabel.fade(label, dt)) {
-      const spd = Math.max(0, num(player.speed) ?? 0).toFixed(1);
-      const wall = Boolean(extra?.evolution?.state?.wallActive);
-      const formKey = this._lastFormId;
-      const line = `${spd}|${this.barExtra}|${formKey}|${wall ? 1 : 0}`;
+
+    // Caliper caption: ONLY "1 µm" at rest; speed when moving; Gen N when > 1; Kin dots when > 0
+    if (this.barLabel.fade(master * 0.85, dt)) {
+      const rawSpd = Math.max(0, num(player.speed) ?? 0);
+      const showSpd = rawSpd > 0.25;
+      const spdTxt = showSpd ? rawSpd.toFixed(1) : '';
+      const sisters = cState && !cState.dead ? Math.min(4, extra?.ecosystem?.getSisterCount?.() ?? 0) : 0;
+      const line = `${spdTxt}|${this.barExtra}|${sisters}`;
       if (line !== this.said.bar) {
         this.said.bar = line;
-        const extraHtml = this.barExtra
-          ? `<i class="sep"></i><span class="bar-gen">${this.barExtra}</span><span class="bar-form-ico" title="${wall ? 'Walled Rod' : FORM_LABELS[formKey] || 'Rod'}">${safeGlyph(getFormGlyph, formKey, 15)}</span>`
+        const spdHtml = showSpd ? `<i class="sep"></i><span>${spdTxt} µm/s</span>` : '';
+        const genHtml = this.barExtra ? `<i class="sep"></i><span class="bar-gen">${this.barExtra}</span>` : '';
+        const kinHtml = sisters > 0
+          ? `<i class="sep"></i><span class="kin-dots" aria-label="${sisters} kin">${'<i class="kin-dot"></i>'.repeat(sisters)}</span>`
           : '';
-        this.barLabel.set(`<b>1 µm</b><i class="sep"></i><span>${spd} µm/s</span>${extraHtml}`);
+        this.barLabel.set(`<b>1 µm</b>${spdHtml}${genHtml}${kinHtml}`);
       }
-      this.barLabel.place(0, -by - 9, k, this.time);
+      this.barLabel.place(0, -by - 10, k, this.time, 0.45);
     }
 
-    const note = this.modeNote(m, extra);
-    if (note && note.html !== this.said.note) this.note.set((this.said.note = note.html));
-    if (this.note.fade(note ? label : 0, dt, 0.4) && this.said.note) {
-      const top = k.cy - 14 - this.note.h;
-      this.note.place(0, Math.min(Math.max(Math.min(rpx - 2, top), this.outline.above + 12), top), k, this.time);
+    if (note) {
+      if (note.html !== this.said.note) {
+        this.said.note = note.html;
+        this.note.inner.className = `paper note ${note.cls}`;
+        this.note.set(note.html);
+      }
+    } else if (this.said.note !== null) {
+      this.said.note = null;
+    }
+    if (this.note.fade(note ? master * 0.9 : 0, dt, 0.22) && this.said.note) {
+      const top = k.cy - 16 - this.note.h;
+      this.note.place(0, Math.min(Math.max(Math.min(rpx + 2, top), this.outline.above + 14), top), k, this.time, 0.4);
     }
   }
 
@@ -1197,7 +1396,9 @@ export class Hud {
     const u = mesh.material.uniforms;
     mesh.visible = alpha > 0.003;
     if (!mesh.visible) return;
-    const x0 = Math.cos(SPAN / 2) * R, y1 = REACH * R;
+    const span = u.uSpan.value;
+    const x0 = Math.cos(span / 2) * R;
+    const y1 = Math.sin(span / 2) * R;
     const sx = u.uDir.value < 0 ? -1 : 1;
     u.uBox.value.set((sx * (x0 + R)) / 2, 0, (R - x0) / 2 + margin, y1 + margin);
     u.uR.value = R;
@@ -1209,70 +1410,139 @@ export class Hud {
     u.uLight.value.copy(light).lerp(this.col.warn[1], warn);
   }
 
-  modeNote(m, extra = null) {
+  // Terse 2-word physiological clinical cues (suppressed in Inspect; UV strictly gated on live sun!)
+  modeNote(m, extra = null, player = null) {
+    if (player?.inspect || player?.paused || extra?.combat?.state?.dead) {
+      this.noteText = this.noteTone = this.noteCache = null;
+      return null;
+    }
     const mode = typeof m.mode === 'string' ? m.mode : 'respiration';
-    let text = typeof m.modeNote === 'string' && m.modeNote ? m.modeNote : null;
-    let tone = mode === 'fermentation' ? 'ferment' : 'low';
-    if (!text && mode === 'fermentation') text = 'Anoxic: fermenting · synthase reversing to hold Δp';
-    if (!text && mode === 'low-oxygen') text = 'Low O₂: cytochrome bd active';
-    let act = text && (mode === 'fermentation' || mode === 'low-oxygen') ? '<kbd>Space</kbd>rise to surface' : '';
-    if (!text && num(m.motorPower) !== null && m.motorPower < 0.55 && mode === 'respiration') {
-      text = 'Δp low: motor torque falling';
-      tone = 'weak';
-      act = 'find glucose';
-    }
+    let text = null;
+    let tone = 'low';
+    let cls = 'is-warn';
+
     const cState = extra?.combat?.state;
-    if (!text && cState && !cState.dead) {
-      if (cState.integrity < 35) {
-        text = 'Membrane critical: keep ATP > 45% to repair';
-        tone = 'ferment';
-        act = 'evade · feed';
-      } else if (cState.uvStress > 0.15 && !cState.inShade) {
-        text = 'Solar UV: seek trichome or algal shade';
-        tone = 'low';
-        act = 'lateral shelter';
-      }
+    if (cState && cState.integrity < 35) {
+      text = 'Membrane critical';
+      tone = 'ferment';
+      cls = 'is-danger';
+    } else if (mode === 'fermentation') {
+      text = 'Anoxic · ↑';
+      tone = 'ferment';
+      cls = 'is-danger';
+    } else if (mode === 'low-oxygen') {
+      text = 'Low O₂';
+      tone = 'low';
+      cls = 'is-warn';
+    } else if (num(m.motorPower) !== null && m.motorPower < 0.52 && mode === 'respiration') {
+      text = 'Low Δp';
+      tone = 'weak';
+      cls = '';
+    } else if (this._isUvHazardActive(extra)) {
+      text = 'UV exposure';
+      tone = 'low';
+      cls = 'is-warn';
     }
-    if (!text) return null;
-    if (text !== this.noteText || act !== this.noteAct || tone !== this.noteTone) {
+
+    if (!text) {
+      this.noteText = this.noteTone = this.noteCache = null;
+      return null;
+    }
+    if (text !== this.noteText || tone !== this.noteTone) {
       this.noteText = text;
-      this.noteAct = act;
       this.noteTone = tone;
-      const i = text.indexOf(':');
-      const title = i > 0 ? text.slice(0, i) : text, sub = i > 0 ? text.slice(i + 1).trim() : '';
-      this.noteCache = { html: `<b class="${tone}">${tidy(title)}</b>${sub ? `<span>${tidy(sub)}</span>` : ''}${act ? `<em>${act}</em>` : ''}` };
+      this.noteCache = { html: `<b class="${tone}">${tidy(text)}</b>`, cls };
     }
     return this.noteCache;
   }
 
-  // ----------------------------------------------------------------------------- engulf prompt
-  updatePrompt(dt, camera, k, f, master) {
-    const text = typeof f.prompt === 'string' && f.prompt ? f.prompt : null;
-    const anchor = f.promptAnchor;
-    let has = !!text && !!(anchor?.isVector3 || anchor?.isObject3D);
+  // ----------------------------------------------------------------------------- diegetic smart action prompt
+  updatePrompt(dt, camera, k, f, master, extra = null) {
+    const sa = this._smartAction;
+    const rawSeal =
+      num(sa?.sealWindow) ??
+      num(f?.sealWindow) ??
+      num(extra?.combat?.state?.sealWindow) ??
+      0;
+    const sealWindow = clamp(rawSeal, 0, 1);
+    const inSeal = sealWindow > 0.05;
+
+    const rawText = sa?.label !== undefined
+      ? (sa.key ? `${sa.key} · ${sa.label}` : String(sa.label || ''))
+      : (typeof f.prompt === 'string' && f.prompt ? f.prompt : null);
+    let anchor = sa?.anchor ?? f.promptAnchor;
+    if (inSeal && !(anchor?.isVector3 || anchor?.isObject3D)) {
+      anchor = f?.sealAnchor ?? this.feeding?.vesicleTag ?? this.hero?.group ?? null;
+    }
+
+    const effectiveText = rawText || (inSeal ? 'R · engulf' : null);
+    let has = !!effectiveText && !!(anchor?.isVector3 || anchor?.isObject3D);
+
     if (has) {
       if (anchor.isVector3) this.promptPos.copy(anchor);
       else anchor.getWorldPosition(this.promptPos);
-      if (text !== this.promptText) {
-        this.promptText = text;
-        const mm = /^\s*(\S{1,6})\s*[·:]\s*(.+)$/.exec(text);
-        this.prompt.set(mm ? `<span class="key">${mm[1]}</span><span class="act">${mm[2]}</span>` : `<span class="act">${text}</span>`);
+
+      if (effectiveText !== this.promptText) {
+        this.promptText = effectiveText;
+        const mm = /^\s*(\S{1,6})\s*[·:]\s*(.+)$/.exec(effectiveText);
+        if (mm) {
+          const key = mm[1];
+          const rest = mm[2].trim();
+          // Plain food engulf needs ONLY the clean concentric ring + R glyph; keep species/verb quiet
+          const cleanAct = /^engulf$/i.test(rest)
+            ? ''
+            : rest.replace(/^engulf\s+/i, '');
+          this.prompt.set(
+            cleanAct
+              ? `<span class="ring">${escAttr(key)}</span><span class="act">${escAttr(tidy(cleanAct))}</span>`
+              : `<span class="ring">${escAttr(key)}</span>`,
+          );
+        } else {
+          this.prompt.set(`<span class="act">${escAttr(tidy(effectiveText))}</span>`);
+        }
       }
     }
+
+    this.prompt.inner.classList.toggle('is-seal', inSeal);
+    if (inSeal) {
+      const sealStr = sealWindow.toFixed(2);
+      if (this._lastSealStr !== sealStr) {
+        this._lastSealStr = sealStr;
+        this.prompt.inner.style.setProperty('--seal-w', sealStr);
+      }
+    } else if (this._lastSealStr) {
+      this._lastSealStr = '';
+      this.prompt.inner.style.setProperty('--seal-w', '0');
+    }
+
     _a.copy(this.promptPos).project(camera);
     if (_a.z > 1) has = false;
     this.prompt.obj.position.copy(this.promptPos);
-    if (this.prompt.fade(has ? master : 0, dt, 0.15)) {
-      const sx = (_a.x + 1) * 0.5 * k.W, sy = (1 - _a.y) * 0.5 * k.H;
-      this.prompt.keepIn(sx + 16, sy - 14 - this.prompt.h / 2, k.W, k.H, 16, -14, this.time, 1.0);
+
+    if (this.prompt.fade(has ? master * (1 - this.inspectVis) : 0, dt, 0.16)) {
+      const sx = (_a.x + 1) * 0.5 * k.W;
+      const sy = (1 - _a.y) * 0.5 * k.H;
+      let dx = 18;
+      let dy = -16;
+
+      // Avoid colliding with the left ATP / right PMF vitals arcs (#13 Bug #5)
+      const rx = sx + dx - k.cx;
+      const ry = sy + dy - k.cy;
+      const dist = Math.hypot(rx, ry);
+      if (Math.abs(dist - k.rpx) < 42 && Math.abs(ry) < k.rpx * REACH + 24) {
+        const pushOut = rx < 0 ? -1 : 1;
+        dx += pushOut * 34;
+        dy -= 22;
+      }
+
+      this.prompt.keepIn(sx + dx, sy + dy - this.prompt.h / 2, k.W, k.H, dx, dy, this.time, 0.6);
     }
   }
 
-  // ----------------------------------------------------------------------------- Optical Focal Probe (Req #2)
+  // ----------------------------------------------------------------------------- Zeiss Optical Focal Probe
   _stepProbeFocus(dir) {
     const n = this._probeCount;
     if (n === 0) return;
-    // Collect visible items sorted by priority index.
     const list = [];
     for (let i = 0; i < n; i++) list.push(this._probeItems[i]);
     list.sort((a, b) => a.prio - b.prio);
@@ -1313,7 +1583,7 @@ export class Hud {
       case 'glycolysis': {
         const glc = num(r.glucosePerMin) ?? 0;
         frac = clamp(this.hero?.volume?.glycolysisActivity ?? glc / 20, 0.08, 1);
-        text = `${fmt(glc)} /min`;
+        text = `${fmt(glc)} /m`;
         break;
       }
       case 'tca':
@@ -1338,7 +1608,7 @@ export class Hud {
       case 'nucleoid': {
         if (evoState) {
           frac = clamp(evoState.unlockedCount / Math.max(1, evoState.totalNodes), 0.1, 1);
-          text = `${evoState.unlockedCount}/${evoState.totalNodes} genes`;
+          text = `${evoState.unlockedCount}/${evoState.totalNodes}`;
         } else {
           frac = 0.4;
           text = '4.6 Mbp';
@@ -1353,7 +1623,7 @@ export class Hud {
       case 'envelope': {
         const wall = this.hero?.wall > 0.5;
         frac = wall ? 0.92 : 0.58;
-        text = wall ? 'Walled' : 'Fluid L-form';
+        text = wall ? 'Walled' : 'Fluid';
         break;
       }
       case 'thylakoids':
@@ -1409,10 +1679,6 @@ export class Hud {
       pui.eyepieceVis = false;
       el.probeEyepiece.classList.remove('is-vis');
     }
-    if (pui.fluxVis) {
-      pui.fluxVis = false;
-      el.probeFlux.classList.remove('is-vis');
-    }
     if (pui.reticleVis) {
       pui.reticleVis = false;
       el.probeReticle.classList.remove('is-vis', 'is-pinned');
@@ -1442,6 +1708,14 @@ export class Hud {
     const armed = fullInspect || closeZoom;
     this._probeArmed = armed;
 
+    if (this._ui.inspectMode !== fullInspect) {
+      this._ui.inspectMode = fullInspect;
+      this.chrome.classList.toggle('is-inspect', fullInspect);
+      if (fullInspect && this._timeOpen) {
+        this._setTimeOpen(false);
+      }
+    }
+
     if (!armed) {
       this._pinnedAnchor = null;
       this._lensExpanded = false;
@@ -1451,20 +1725,16 @@ export class Hud {
 
     const pui = this._probeUi;
 
-    // 1. Optical Eyepiece Framing + Compact Metabolic Flux & Bead Ribbon (Tab Inspect mode only)
+    // 1. Unified Zeiss Eyepiece Framing + Single Top Hairline Telemetry Strip
     if (pui.eyepieceVis !== fullInspect) {
       pui.eyepieceVis = fullInspect;
       el.probeEyepiece.classList.toggle('is-vis', fullInspect);
     }
-    if (pui.fluxVis !== fullInspect) {
-      pui.fluxVis = fullInspect;
-      el.probeFlux.classList.toggle('is-vis', fullInspect);
-    }
     if (fullInspect) {
-      this._updateFluxRibbon(dt, m, f);
+      this._updateFluxInline(dt, m, f);
     }
 
-    // 2. Project all visible anchors (zero allocations via _probeItems pool)
+    // 2. Project visible organelle anchors (zero per-frame alloc)
     const body = this.hero.body;
     if (body) {
       body.updateWorldMatrix(true, false);
@@ -1505,7 +1775,7 @@ export class Hud {
 
         let slot = this._probeItems[count];
         if (!slot) {
-          slot = { anchor: null, sx: 0, sy: 0, dist: 0, prio: 99, color: '#4ce0c0' };
+          slot = { anchor: null, sx: 0, sy: 0, dist: 0, prio: 99, color: '#6ad4bc' };
           this._probeItems[count] = slot;
         }
         const pr = PRIORITY.indexOf(a.key);
@@ -1515,13 +1785,13 @@ export class Hud {
         slot.sy = sy;
         slot.dist = Math.hypot(this.pointer.x - sx, this.pointer.y - sy);
         slot.prio = pr < 0 ? PRIORITY.length : pr;
-        slot.color = css(meta?.color ?? 0x4ce0c0);
+        slot.color = css(meta?.color ?? 0x6ad4bc);
         count++;
       }
     }
     this._probeCount = count;
 
-    // 3. Determine hovered anchor (single magnetic capture with hysteresis) & validate pinned anchor
+    // 3. Magnetic hover capture with hysteresis & pinned validation
     const pointerFresh = !this.pointer.dragging && (performance.now() - this.pointer.at < 6500);
     let hoveredItem = null;
     if (pointerFresh) {
@@ -1565,7 +1835,7 @@ export class Hud {
     const isPinned = Boolean(pinnedItem);
     this._activeAnchor = activeItem ? activeItem.anchor : null;
 
-    // 4. Ambient Optical Torch Glints (ONLY within 140px of active pointer; zero text, zero rest clutter)
+    // 4. Whisper-quiet optical torch glints within pointer radius
     let gUsed = 0;
     if (pointerFresh) {
       for (let i = 0; i < count && gUsed < GLINT_POOL_SIZE; i++) {
@@ -1573,7 +1843,7 @@ export class Hud {
         if (activeItem && it.anchor === activeItem.anchor) continue;
         if (it.dist > PROBE_TORCH_PX) continue;
         const g = this._glints[gUsed++];
-        const op = +(smooth(PROBE_TORCH_PX - it.dist, 0, PROBE_TORCH_PX - 32) * 0.44).toFixed(2);
+        const op = +(smooth(PROBE_TORCH_PX - it.dist, 0, PROBE_TORCH_PX - 32) * 0.34).toFixed(2);
         if (Math.abs(it.sx - g.x) > 0.5 || Math.abs(it.sy - g.y) > 0.5) {
           g.x = it.sx;
           g.y = it.sy;
@@ -1597,7 +1867,7 @@ export class Hud {
       }
     }
 
-    // 5. Update Single Autofocus Reticle + Floating Micro-Pill + Diegetic 3D Organelle Shimmer
+    // 5. Sharp 0.9px Zeiss Autofocus Reticle + Hairline Leader + Plain Organelle Name
     if (!activeItem) {
       if (pui.reticleVis) {
         pui.reticleVis = false;
@@ -1637,17 +1907,16 @@ export class Hud {
     const cleanTitle = tidy(a.title);
     if (pui.reticleTitle !== cleanTitle) {
       pui.reticleTitle = cleanTitle;
-      el.probePillTxt.textContent = cleanTitle;
+      el.probeNameTxt.textContent = cleanTitle;
     }
 
-    // Subtle bioluminescent shimmer on the real 3D organelle in the cell
     this._shimmerClock -= dt;
     if (this._shimmerClock <= 0) {
       this._shimmerClock = 0.35;
       this._triggerOrganelleShimmer(a.key);
     }
 
-    // 6. Update Compact Dark-Glass Optical Specimen Lens Panel (bottom-right)
+    // 6. Slim 228px Optical Specimen Lens Plate (bottom-right, opt-in clinical note via [i])
     if (!pui.lensVis) {
       pui.lensVis = true;
       el.probeLens.classList.add('is-vis');
@@ -1656,7 +1925,6 @@ export class Hud {
       pui.lensPinned = isPinned;
       el.probeLens.classList.toggle('is-pinned', isPinned);
       el.probeUnpin.classList.toggle('is-hidden', !isPinned);
-      el.probeHintLeft.textContent = isPinned ? 'Locked · Esc to release' : 'Click to lock focus';
     }
     if (pui.lensExpanded !== this._lensExpanded) {
       pui.lensExpanded = this._lensExpanded;
@@ -1668,12 +1936,11 @@ export class Hud {
     if (pui.lensKey !== lensKey) {
       pui.lensKey = lensKey;
       const meta = ORGANELLE_META[a.key] || {};
-      el.probeLensGlyph.innerHTML = safeGlyph(getOrganelleGlyph, a.key, 34);
+      el.probeLensGlyph.innerHTML = safeGlyph(getOrganelleGlyph, a.key, 26);
       el.probeLensCat.textContent = meta.cat || 'Structure';
       el.probeLensName.textContent = cleanTitle;
-      el.probeFormula.innerHTML = meta.formula || tidy(a.title);
-      el.probeBrief.textContent = meta.brief || tidy(a.sub);
-      el.probeDetail.textContent = tidy(a.sub) || meta.brief || '';
+      el.probeFormula.innerHTML = meta.formula || cleanTitle;
+      el.probeDetail.textContent = meta.note || tidy(a.sub) || '';
     }
 
     const act = this._probeActivity(a.key, m, f, player, extra);
@@ -1688,7 +1955,7 @@ export class Hud {
     }
   }
 
-  _updateFluxRibbon(dt, m, f) {
+  _updateFluxInline(dt, m, f) {
     const el = this._chromeEl;
     const pui = this._probeUi;
     const legend = this.metabolism?.legend;
@@ -1750,9 +2017,9 @@ export class Hud {
     return smooth(_n.dot(_toCam), 0, 0.08);
   }
 
-  // ----------------------------------------------------------------------------- title plaque
+  // ----------------------------------------------------------------------------- Shot 8 wordmark plaque
   updatePlaque(camera, master) {
-    const near = smooth(camera.position.distanceTo(this.plaque.position), 3, 8);
+    const near = smooth(camera.position.distanceTo(this.plaque.position), 2.4, 6.5);
     const a = master * near * (1 - this.inspectVis) * smooth(this.plaqueFade, 0, 1);
     this.plaque.material.uniforms.uOpacity.value = a;
     this.plaque.visible = a > 0.005;
@@ -1779,7 +2046,7 @@ export class Hud {
     c.amount.value = amount;
   }
 
-  // ----------------------------------------------------------------------------- interactive optical chrome
+  // ----------------------------------------------------------------------------- Etched optical chrome
   _buildChrome() {
     const root = document.createElement('div');
     root.id = 'hud-chrome';
@@ -1787,6 +2054,9 @@ export class Hud {
     this._ui.chromeHidden = true;
 
     const glintMarkup = Array.from({ length: GLINT_POOL_SIZE }, () => '<span class="probe-glint"></span>').join('');
+    const tierMarkup = QUALITY_TIERS.map(
+      (t) => `<button type="button" class="codon-tier-btn" data-tier="${t.id}">${t.label}</button>`,
+    ).join('');
 
     root.innerHTML = `
       <div class="probe-layer">
@@ -1795,28 +2065,35 @@ export class Hud {
           <i class="probe-tick t-bottom"></i>
           <i class="probe-tick t-left"></i>
           <i class="probe-tick t-right"></i>
-          <div class="probe-lens-bar">
-            <span class="probe-lens-dot"></span>
-            <span class="probe-lens-mag">400×</span>
-            <span class="probe-lens-sep"></span>
-            <span class="probe-lens-time">0.25×</span>
-            <button type="button" class="probe-step-btn" data-role="probe-prev" title="Previous organelle ([)">‹</button>
-            <button type="button" class="probe-step-btn" data-role="probe-next" title="Next organelle (])">›</button>
+          <div class="probe-top-strip">
+            <span class="probe-mag">400×</span>
+            <span class="probe-time">0.25×</span>
+            <span class="probe-step-group">
+              <button type="button" class="probe-step-btn" data-role="probe-prev" aria-label="Previous structure">‹</button>
+              <button type="button" class="probe-step-btn" data-role="probe-next" aria-label="Next structure">›</button>
+            </span>
+            <span class="probe-sep"></span>
+            <span class="probe-flux-inline">
+              <span class="probe-flux-metric"><i class="probe-flux-dot" style="--gc:#72cfe3"></i><span data-role="flux-o2">100%</span><small>O₂</small></span>
+              <span class="probe-flux-metric"><i class="probe-flux-dot" style="--gc:#e5ba62"></i><span data-role="flux-atp">0.0</span><small>ATP/s</small></span>
+              <span class="probe-flux-metric"><i class="probe-flux-dot" style="--gc:#6ad4bc"></i><span data-role="flux-glc">0.0</span><small>Glc/m</small></span>
+            </span>
+            <span class="probe-sep"></span>
+            <span class="probe-pips-inline" data-role="flux-pips"></span>
           </div>
         </div>
 
         <div class="probe-glints" data-role="probe-glints">${glintMarkup}</div>
 
         <div class="probe-reticle" data-role="probe-reticle" aria-hidden="true">
-          <svg class="probe-reticle-svg" viewBox="0 0 44 44">
-            <circle class="probe-reticle-ring" cx="22" cy="22" r="14"/>
-            <path class="probe-reticle-ticks" d="M22 3v5M22 36v5M3 22h5M36 22h5"/>
-            <circle class="probe-reticle-core" cx="22" cy="22" r="2.2"/>
+          <svg class="probe-reticle-svg" viewBox="0 0 38 38">
+            <circle class="probe-reticle-ring" cx="19" cy="19" r="12.5"/>
+            <path class="probe-reticle-ticks" d="M19 2v4.5M19 31.5v4.5M2 19h4.5M31.5 19h4.5"/>
+            <circle class="probe-reticle-core" cx="19" cy="19" r="1.6"/>
           </svg>
-          <div class="probe-pill">
-            <span class="probe-pill-dot"></span>
-            <span data-role="probe-pill-txt"></span>
-            <span class="probe-pill-pin">LOCK</span>
+          <div class="probe-leader">
+            <span class="probe-leader-line"></span>
+            <span class="probe-name" data-role="probe-name-txt"></span>
           </div>
         </div>
 
@@ -1824,12 +2101,12 @@ export class Hud {
           <div class="probe-lens-head">
             <div class="probe-lens-glyph" data-role="probe-lens-glyph"></div>
             <div class="probe-lens-titles">
-              <span class="probe-lens-cat" data-role="probe-lens-cat">Organelle</span>
               <span class="probe-lens-name" data-role="probe-lens-name"></span>
+              <span class="probe-lens-cat" data-role="probe-lens-cat">Structure</span>
             </div>
             <div class="probe-lens-controls">
-              <button type="button" class="probe-icon-btn" data-role="probe-info" title="Toggle scientific detail">${safeGlyph(getHudGlyph, 'info', 13) || 'i'}</button>
-              <button type="button" class="probe-icon-btn is-hidden" data-role="probe-unpin" title="Release focus lock (Esc)">×</button>
+              <button type="button" class="probe-icon-btn" data-role="probe-info" aria-label="Details">${safeGlyph(getHudGlyph, 'info', 13) || 'i'}</button>
+              <button type="button" class="probe-icon-btn is-hidden" data-role="probe-unpin" aria-label="Release">×</button>
             </div>
           </div>
           <div class="probe-activity">
@@ -1837,175 +2114,132 @@ export class Hud {
             <span class="probe-act-val" data-role="probe-act-val">Active</span>
           </div>
           <div class="probe-formula" data-role="probe-formula"></div>
-          <p class="probe-brief" data-role="probe-brief"></p>
           <p class="probe-detail" data-role="probe-detail"></p>
-          <div class="probe-lens-hint">
-            <span data-role="probe-hint-left">Click to lock focus</span>
-            <span>[ / ] step</span>
-          </div>
         </aside>
-
-        <div class="probe-flux-ribbon" data-role="probe-flux">
-          <div class="flux-pips" data-role="flux-pips"></div>
-          <span class="flux-sep"></span>
-          <div class="flux-gauges">
-            <span class="flux-g" title="Local dissolved oxygen"><i class="flux-g-dot" style="--gc:#5aa8f0"></i><span data-role="flux-o2">100%</span><small>O₂</small></span>
-            <span class="flux-g" title="ATP synthesis rate"><i class="flux-g-dot" style="--gc:#f5b800"></i><span data-role="flux-atp">0.0</span><small>ATP/s</small></span>
-            <span class="flux-g" title="Glucose uptake rate"><i class="flux-g-dot" style="--gc:#f2c230"></i><span data-role="flux-glc">0.0</span><small>Glc/m</small></span>
-          </div>
-        </div>
       </div>
 
-      <div class="codon-topbar">
+      <div class="codon-uv-whisper" data-role="uv-whisper" aria-live="polite">
+        <span data-role="uv-lbl">UV</span>
+        <span class="codon-uv-track"><span class="codon-uv-fill" data-role="uv-fill"></span></span>
+      </div>
+
+      <div class="codon-topbar" data-role="topbar">
+        <span class="codon-top-fps ${this._showFps ? 'is-shown' : ''}" data-role="top-fps">60 fps</span>
         <div class="codon-clock-wrap">
-          <button type="button" class="codon-chip clock is-live" data-role="clock-btn" title="24h optical drop clock · click to scrub time">
+          <button type="button" class="codon-top-btn is-live" data-role="clock-btn" aria-label="Time & Optics">
             <span class="clock-dial" data-role="clock-dial">${buildOrbitalClockSvg(10)}</span>
             <span class="clock-txt" data-role="clock-txt">10:00</span>
+            <span class="clock-mode-dot"></span>
           </button>
-          <div class="codon-time-pop" data-role="time-pop" role="dialog" aria-label="Time of day control">
-            <div class="codon-time-head">
+          <div class="codon-time-pop" data-role="time-pop" role="dialog" aria-label="Time and optics">
+            <div class="codon-pop-head">
               <span class="codon-time-title" data-role="time-title">10:00 · Morning</span>
-              <button type="button" class="codon-time-live is-active" data-role="time-live">Live 1:1</button>
+              <span class="codon-clock-modes">
+                <button type="button" class="codon-mode-link is-active" data-role="time-live">Live</button>
+                <button type="button" class="codon-mode-link is-cycle is-hidden" data-role="time-cycle">Cycle</button>
+              </span>
             </div>
             <div class="codon-time-band"></div>
-            <input type="range" class="codon-time-slider" data-role="time-slider" min="0" max="24" step="0.1" value="10" aria-label="Drop time of day" />
-            <div class="codon-time-ticks"><span>00h</span><span>06h</span><span>12h</span><span>18h</span><span>24h</span></div>
+            <input type="range" class="codon-time-slider" data-role="time-slider" min="0" max="24" step="0.1" value="10" aria-label="Time of day" />
+            <div class="codon-time-ticks"><span>00</span><span>06</span><span>12</span><span>18</span><span>24</span></div>
             <div class="codon-time-presets">
-              <button type="button" class="codon-time-preset" data-preset="6.2">${safeGlyph(getHudGlyph, 'dawn', 15)}<span>Dawn</span></button>
-              <button type="button" class="codon-time-preset" data-preset="12.8">${safeGlyph(getHudGlyph, 'sun', 15)}<span>Noon</span></button>
-              <button type="button" class="codon-time-preset" data-preset="18.6">${safeGlyph(getHudGlyph, 'dusk', 15)}<span>Dusk</span></button>
-              <button type="button" class="codon-time-preset" data-preset="23.2">${safeGlyph(getHudGlyph, 'moon', 15)}<span>Night</span></button>
+              <button type="button" class="codon-time-preset" data-preset="6.2">${safeGlyph(getHudGlyph, 'dawn', 14)}<span>Dawn</span></button>
+              <button type="button" class="codon-time-preset" data-preset="12.8">${safeGlyph(getHudGlyph, 'sun', 14)}<span>Noon</span></button>
+              <button type="button" class="codon-time-preset" data-preset="18.6">${safeGlyph(getHudGlyph, 'dusk', 14)}<span>Dusk</span></button>
+              <button type="button" class="codon-time-preset" data-preset="23.2">${safeGlyph(getHudGlyph, 'moon', 14)}<span>Night</span></button>
+            </div>
+            <div class="codon-optics-sec">
+              <div class="codon-optics-head">
+                <span class="codon-optics-lbl">Optics</span>
+                <span class="codon-optics-fps" data-role="pop-fps">60 fps</span>
+              </div>
+              <div class="codon-optics-tiers" data-role="tier-list">${tierMarkup}</div>
             </div>
           </div>
         </div>
-        <button type="button" class="codon-chip perf" data-role="perf-btn" title="Cycle graphics quality tier (Auto / High / Balanced / Eco / Potato)">
-          <span class="perf-dot"></span>
-          <span class="perf-tier" data-role="perf-tier">Auto</span>
-          <span class="perf-fps" data-role="perf-fps">60</span>
-        </button>
-        <button type="button" class="codon-chip mute" data-role="mute-btn" title="Toggle sound (M)" aria-label="Toggle sound">
+        <button type="button" class="codon-top-btn" data-role="mute-btn" aria-label="Sound">
           <span class="mute-ico" data-role="mute-ico">${safeGlyph(getHudGlyph, 'audio', 15)}</span>
-          <span class="k">M</span>
+        </button>
+        <button type="button" class="codon-top-btn" data-role="optics-btn" aria-label="Optics">
+          ${safeGlyph(getHudGlyph, 'optics', 14)}
         </button>
       </div>
 
-      <div class="codon-dock">
-        <button type="button" class="codon-dock-btn" data-act="tree" data-tip="Genome & Evolution Trees (T)" aria-label="Open Genome">
-          <span class="k">T</span>
-          <span class="ico">${safeGlyph(getHudGlyph, 'genome', 21)}</span>
+      <div class="codon-dock" data-role="dock">
+        <button type="button" class="codon-dock-btn" data-act="tree" data-tip="Genome · T" aria-label="Genome">
+          <span class="ico">${safeGlyph(getHudGlyph, 'genome', 20)}<i class="dock-pip"></i></span>
           <span class="meta" data-role="dna-badge">35</span>
         </button>
-        <button type="button" class="codon-dock-btn" data-act="codex" data-tip="Field Codex (J)" aria-label="Open Field Codex">
-          <span class="k">J</span>
+        <button type="button" class="codon-dock-btn" data-act="codex" data-tip="Codex · J" aria-label="Field Codex">
           <span class="codex-ring-wrap">
-            <svg class="codex-ring-svg" viewBox="0 0 28 28" aria-hidden="true">
-              <circle class="codex-ring-bg" cx="14" cy="14" r="${CODEX_RING_R}"/>
-              <circle class="codex-ring-fg" data-role="codex-ring" cx="14" cy="14" r="${CODEX_RING_R}" stroke-dasharray="${CODEX_RING_CIRC.toFixed(2)}" stroke-dashoffset="${CODEX_RING_CIRC.toFixed(2)}"/>
+            <svg class="codex-ring-svg" viewBox="0 0 24 24" aria-hidden="true">
+              <circle class="codex-ring-bg" cx="12" cy="12" r="${CODEX_RING_R}"/>
+              <circle class="codex-ring-fg" data-role="codex-ring" cx="12" cy="12" r="${CODEX_RING_R}" stroke-dasharray="${CODEX_RING_CIRC.toFixed(2)}" stroke-dashoffset="${CODEX_RING_CIRC.toFixed(2)}"/>
             </svg>
-            <span class="ico">${safeGlyph(getHudGlyph, 'codex', 15)}</span>
+            <span class="ico">${safeGlyph(getHudGlyph, 'codex', 13)}</span>
           </span>
-          <span class="meta" data-role="codex-badge">0/23</span>
         </button>
-        <button type="button" class="codon-dock-btn is-icon-only" data-act="scan" data-tip="Optical Scan (Hold V)" aria-label="Optical Scan">
-          <span class="k">V</span>
-          <span class="ico">${safeGlyph(getHudGlyph, 'scan', 21)}</span>
-        </button>
-        <button type="button" class="codon-dock-btn is-icon-only" data-act="weapon" data-tip="Enzyme Pulse (X · B cycles)" aria-label="Fire Weapon">
-          <span class="k">X</span>
-          <span class="ico" data-role="weapon-ico">${safeGlyph(getHudGlyph, 'weapon_lyse', 21)}</span>
+        <button type="button" class="codon-dock-btn is-hidden" data-act="weapon" data-tip="Weapon · X" aria-label="Weapon">
+          <span class="ico" data-role="weapon-ico">${safeGlyph(getHudGlyph, 'weapon_lyse', 20)}</span>
           <span class="cd-bar"><span class="cd-fill" data-role="weapon-cd"></span></span>
         </button>
-        <button type="button" class="codon-dock-btn is-icon-only is-hidden" data-act="form" data-tip="Morphological Form: Rod (1–4)" aria-label="Switch Form">
-          <span class="k">1–4</span>
-          <span class="ico" data-role="form-ico">${safeGlyph(getFormGlyph, 'rod', 21)}</span>
+        <button type="button" class="codon-dock-btn is-hidden" data-act="form" data-tip="Rod · 1–4" aria-label="Form">
+          <span class="ico" data-role="form-ico">${safeGlyph(getFormGlyph, 'rod', 20)}</span>
         </button>
-        <button type="button" class="codon-dock-btn is-icon-only" data-act="inspect" data-tip="Optical Probe Mode (Tab)" aria-label="Toggle Optical Probe">
-          <span class="k">Tab</span>
-          <span class="ico">${safeGlyph(getHudGlyph, 'inspect', 21)}</span>
+        <button type="button" class="codon-dock-btn" data-act="inspect" data-tip="Probe · Tab" aria-label="Optical Probe">
+          <span class="ico">${safeGlyph(getHudGlyph, 'inspect', 20)}</span>
         </button>
       </div>
 
       <div class="codon-prompts">
-        <div class="codon-vitals-strip" data-role="vitals-strip">
-          <div class="codon-meter" data-role="int-meter" title="Membrane Integrity">
-            <span class="codon-meter-ico">${safeGlyph(getHudGlyph, 'integrity', 15)}</span>
-            <span class="codon-meter-track"><span class="codon-meter-fill" data-role="int-fill"></span></span>
-            <span class="codon-meter-val" data-role="int-val">100%</span>
-          </div>
-          <div class="codon-meter is-uv is-hidden" data-role="uv-meter" title="Solar UV Exposure">
-            <span class="codon-meter-ico">${safeGlyph(getHudGlyph, 'uv', 15)}</span>
-            <span class="codon-meter-track"><span class="codon-meter-fill" data-role="uv-fill"></span></span>
-            <span class="codon-meter-val" data-role="uv-val">0%</span>
-          </div>
-          <span class="codon-shade-tag" data-role="shade-tag">Shade</span>
-          <span class="codon-sister-tag" data-role="sister-tag"></span>
-        </div>
-
-        <button type="button" class="codon-divide-pill" data-role="divide-pill" title="Divide cell to spawn a Kin Sister extra life (+30 DNA)">
-          <span class="k">U</span>
-          <span class="div-ico">${safeGlyph(getFormGlyph, 'rod', 18)}</span>
-          <span>Divide · Kin Sister</span>
-          <span class="bonus">${safeGlyph(getHudGlyph, 'dna', 12)}+30</span>
+        <button type="button" class="codon-divide-whisper" data-role="divide-pill">
+          ${safeGlyph(getHudGlyph, 'divide', 15)}
+          <span>U · Divide</span>
         </button>
 
-        <div class="codon-choice-pill" data-role="choice-pill">
+        <div class="codon-choice-strip" data-role="choice-pill">
           <div class="codon-choice-head">
-            <span>Engulfed <strong data-role="choice-sp"></strong></span>
+            <span>Engulfed · <strong data-role="choice-sp"></strong></span>
             <span class="codon-choice-sec" data-role="choice-sec">4.5s</span>
           </div>
           <div class="codon-choice-btns">
             <button type="button" class="codon-choice-btn" data-choice="digest">
-              <span class="k">1</span>
-              <span class="ch-ico">${safeGlyph(getHudGlyph, 'digest', 26)}</span>
+              <span class="ch-k">1</span>
+              <span class="ch-ico">${safeGlyph(getHudGlyph, 'digest', 17)}</span>
               <span>Digest</span>
-              <span class="ch-sub">+Bio</span>
             </button>
-            <button type="button" class="codon-choice-btn" data-choice="dissect">
-              <span class="k">2</span>
-              <span class="ch-ico">${safeGlyph(getHudGlyph, 'dissect', 26)}</span>
+            <button type="button" class="codon-choice-btn is-hidden" data-choice="dissect">
+              <span class="ch-k">2</span>
+              <span class="ch-ico">${safeGlyph(getHudGlyph, 'dissect', 17)}</span>
               <span>Dissect</span>
-              <span class="ch-sub">+DNA</span>
             </button>
-            <button type="button" class="codon-choice-btn" data-choice="keep">
-              <span class="k">3</span>
-              <span class="ch-ico">${safeGlyph(getHudGlyph, 'keep', 26)}</span>
+            <button type="button" class="codon-choice-btn is-hidden" data-choice="keep">
+              <span class="ch-k">3</span>
+              <span class="ch-ico">${safeGlyph(getHudGlyph, 'keep', 17)}</span>
               <span>Keep</span>
-              <span class="ch-sub">+Sym</span>
             </button>
           </div>
           <div class="codon-choice-bar"><div class="codon-choice-fill" data-role="choice-fill"></div></div>
         </div>
       </div>
 
-      <div class="codon-autopsy" data-role="autopsy" role="dialog" aria-modal="true" aria-label="Cell lysis report">
-        <div class="codon-autopsy-card">
-          <div class="codon-autopsy-hero">
-            <div class="codon-autopsy-plate" data-role="auto-plate">${safeGlyph(getHudGlyph, 'integrity', 38)}</div>
-            <div class="codon-autopsy-head">
-              <div class="codon-autopsy-top">
-                <h2>Membrane Lysed</h2>
-                <span class="codon-autopsy-gen" data-role="auto-gen">Gen 1</span>
-              </div>
-              <p class="codon-autopsy-cause" data-role="auto-cause"></p>
-            </div>
-          </div>
-          <button type="button" class="codon-autopsy-hint" data-autopsy="genome" title="Open recommended evolution node">
+      <div class="codon-autopsy" data-role="autopsy" role="dialog" aria-modal="true" aria-label="Membrane lysis">
+        <div class="codon-autopsy-col">
+          <div class="codon-autopsy-plate" data-role="auto-plate">${safeGlyph(getHudGlyph, 'integrity', 30)}</div>
+          <h2 class="codon-autopsy-title">Membrane Lysed</h2>
+          <p class="codon-autopsy-sub" data-role="auto-sub"></p>
+          <span class="codon-autopsy-rule"></span>
+          <button type="button" class="codon-autopsy-hint" data-autopsy="genome">
             <span class="codon-autopsy-hint-glyph" data-role="auto-hint-glyph"></span>
             <span class="codon-autopsy-hint-body">
-              <span class="cap">Counter Evolution</span>
               <strong data-role="auto-hint-name"></strong>
               <p data-role="auto-hint-reason"></p>
             </span>
           </button>
-          <div class="codon-autopsy-stats">
-            <div class="codon-autopsy-stat"><span class="st-ico">${safeGlyph(getHudGlyph, 'weapon_lyse', 14)}</span><span>Lysed</span><strong data-role="auto-kills">0</strong></div>
-            <div class="codon-autopsy-stat"><span class="st-ico">${safeGlyph(getHudGlyph, 'digest', 14)}</span><span>Engulfed</span><strong data-role="auto-engulf">0</strong></div>
-            <div class="codon-autopsy-stat"><span class="st-ico">${safeGlyph(getHudGlyph, 'codex', 14)}</span><span>Codex</span><strong data-role="auto-codex">0/23</strong></div>
-            <div class="codon-autopsy-stat"><span class="st-ico">${safeGlyph(getHudGlyph, 'dna', 14)}</span><span>eDNA</span><strong data-role="auto-edna">0</strong></div>
-          </div>
+          <div class="codon-autopsy-stats" data-role="auto-stats"></div>
           <div class="codon-autopsy-actions">
-            <button type="button" class="codon-autopsy-btn primary" data-autopsy="respawn">Respawn Lineage</button>
-            <button type="button" class="codon-autopsy-btn" data-autopsy="genome">Genome (T)</button>
+            <button type="button" class="codon-autopsy-btn primary" data-autopsy="respawn">Continue · Enter</button>
+            <button type="button" class="codon-autopsy-btn" data-autopsy="genome">Genome · T</button>
           </div>
         </div>
       </div>
@@ -2018,7 +2252,7 @@ export class Hud {
     this._chromeEl = {
       probeEyepiece: q('[data-role="probe-eyepiece"]'),
       probeReticle: q('[data-role="probe-reticle"]'),
-      probePillTxt: q('[data-role="probe-pill-txt"]'),
+      probeNameTxt: q('[data-role="probe-name-txt"]'),
       probeLens: q('[data-role="probe-lens"]'),
       probeLensGlyph: q('[data-role="probe-lens-glyph"]'),
       probeLensCat: q('[data-role="probe-lens-cat"]'),
@@ -2028,15 +2262,18 @@ export class Hud {
       probeActFill: q('[data-role="probe-act-fill"]'),
       probeActVal: q('[data-role="probe-act-val"]'),
       probeFormula: q('[data-role="probe-formula"]'),
-      probeBrief: q('[data-role="probe-brief"]'),
       probeDetail: q('[data-role="probe-detail"]'),
-      probeHintLeft: q('[data-role="probe-hint-left"]'),
-      probeFlux: q('[data-role="probe-flux"]'),
       fluxPips: q('[data-role="flux-pips"]'),
       fluxO2: q('[data-role="flux-o2"]'),
       fluxAtp: q('[data-role="flux-atp"]'),
       fluxGlc: q('[data-role="flux-glc"]'),
 
+      uvWhisper: q('[data-role="uv-whisper"]'),
+      uvLbl: q('[data-role="uv-lbl"]'),
+      uvFill: q('[data-role="uv-fill"]'),
+
+      topbar: q('[data-role="topbar"]'),
+      topFps: q('[data-role="top-fps"]'),
       clockWrap: q('.codon-clock-wrap'),
       clockBtn: q('[data-role="clock-btn"]'),
       clockDial: q('[data-role="clock-dial"]'),
@@ -2044,19 +2281,19 @@ export class Hud {
       timePop: q('[data-role="time-pop"]'),
       timeTitle: q('[data-role="time-title"]'),
       timeLive: q('[data-role="time-live"]'),
+      timeCycle: q('[data-role="time-cycle"]'),
       timeSlider: q('[data-role="time-slider"]'),
-      perfBtn: q('[data-role="perf-btn"]'),
-      perfTier: q('[data-role="perf-tier"]'),
-      perfFps: q('[data-role="perf-fps"]'),
+      popFps: q('[data-role="pop-fps"]'),
+      tierBtns: Array.from(root.querySelectorAll('[data-tier]')),
       muteBtn: q('[data-role="mute-btn"]'),
       muteIco: q('[data-role="mute-ico"]'),
+      opticsBtn: q('[data-role="optics-btn"]'),
 
+      dock: q('[data-role="dock"]'),
       btnTree: q('[data-act="tree"]'),
       dnaBadge: q('[data-role="dna-badge"]'),
       btnCodex: q('[data-act="codex"]'),
       codexRing: q('[data-role="codex-ring"]'),
-      codexBadge: q('[data-role="codex-badge"]'),
-      btnScan: q('[data-act="scan"]'),
       btnWeapon: q('[data-act="weapon"]'),
       weaponIco: q('[data-role="weapon-ico"]'),
       weaponCd: q('[data-role="weapon-cd"]'),
@@ -2064,15 +2301,6 @@ export class Hud {
       formIco: q('[data-role="form-ico"]'),
       btnInspect: q('[data-act="inspect"]'),
 
-      vitalsStrip: q('[data-role="vitals-strip"]'),
-      intMeter: q('[data-role="int-meter"]'),
-      intFill: q('[data-role="int-fill"]'),
-      intVal: q('[data-role="int-val"]'),
-      uvMeter: q('[data-role="uv-meter"]'),
-      uvFill: q('[data-role="uv-fill"]'),
-      uvVal: q('[data-role="uv-val"]'),
-      shadeTag: q('[data-role="shade-tag"]'),
-      sisterTag: q('[data-role="sister-tag"]'),
       dividePill: q('[data-role="divide-pill"]'),
       choicePill: q('[data-role="choice-pill"]'),
       choiceSp: q('[data-role="choice-sp"]'),
@@ -2084,21 +2312,20 @@ export class Hud {
 
       autopsy: q('[data-role="autopsy"]'),
       autoPlate: q('[data-role="auto-plate"]'),
-      autoGen: q('[data-role="auto-gen"]'),
-      autoCause: q('[data-role="auto-cause"]'),
+      autoSub: q('[data-role="auto-sub"]'),
       autoHintGlyph: q('[data-role="auto-hint-glyph"]'),
       autoHintName: q('[data-role="auto-hint-name"]'),
       autoHintReason: q('[data-role="auto-hint-reason"]'),
-      autoKills: q('[data-role="auto-kills"]'),
-      autoEngulf: q('[data-role="auto-engulf"]'),
-      autoCodex: q('[data-role="auto-codex"]'),
-      autoEdna: q('[data-role="auto-edna"]'),
+      autoStats: q('[data-role="auto-stats"]'),
+      autoContinue: q('[data-autopsy="respawn"]'),
     };
 
     const glintEls = root.querySelectorAll('.probe-glint');
     this._glints = Array.from(glintEls, (gEl) => ({ el: gEl, x: -9999, y: -9999, op: 0, col: '' }));
 
     const el = this._chromeEl;
+    el.timePop.inert = true;
+    el.autopsy.inert = true;
 
     this._onChromePointerDown = (e) => {
       if (e.target !== root) e.stopPropagation();
@@ -2106,9 +2333,8 @@ export class Hud {
     root.addEventListener('pointerdown', this._onChromePointerDown);
 
     this._onDocPointerDown = (e) => {
-      if (this._timeOpen && !el.clockWrap.contains(e.target)) {
-        this._timeOpen = false;
-        el.timePop.classList.remove('open');
+      if (this._timeOpen && !el.clockWrap.contains(e.target) && !el.opticsBtn.contains(e.target)) {
+        this._setTimeOpen(false);
       }
     };
     document.addEventListener('pointerdown', this._onDocPointerDown);
@@ -2118,9 +2344,15 @@ export class Hud {
     el.probeLens.addEventListener('pointerenter', this._onLensEnter);
     el.probeLens.addEventListener('pointerleave', this._onLensLeave);
 
+    const togglePopover = () => {
+      this._setTimeOpen(!this._timeOpen);
+    };
+
     this._onChromeClick = (e) => {
       const target = e.target.closest('button');
       if (!target) return;
+      // Release focus so background HUD buttons never hijack Enter inside Genome/Codex modals
+      target.blur?.();
       const role = target.dataset.role;
       if (role === 'probe-info') {
         this._lensExpanded = !this._lensExpanded;
@@ -2142,13 +2374,20 @@ export class Hud {
         this._stepProbeFocus(1);
         return;
       }
-      if (role === 'clock-btn') {
-        this._timeOpen = !this._timeOpen;
-        el.timePop.classList.toggle('open', this._timeOpen);
+      if (role === 'clock-btn' || role === 'optics-btn') {
+        togglePopover();
         return;
       }
       if (role === 'time-live') {
         this.callbacks.onSetLiveClock?.(true);
+        return;
+      }
+      if (role === 'time-cycle') {
+        if (typeof this.callbacks.onSetDropCycle === 'function') {
+          this.callbacks.onSetDropCycle(true);
+        } else {
+          this.callbacks.onSetTimeScale?.(80);
+        }
         return;
       }
       if (target.dataset.preset !== undefined) {
@@ -2156,8 +2395,13 @@ export class Hud {
         if (Number.isFinite(h)) this.callbacks.onSetHour?.(h);
         return;
       }
-      if (role === 'perf-btn') {
-        this.callbacks.onCycleQuality?.();
+      if (target.dataset.tier !== undefined) {
+        const tid = target.dataset.tier;
+        if (typeof this.callbacks.onSetQualityTier === 'function') {
+          this.callbacks.onSetQualityTier(tid === 'auto' ? null : tid);
+        } else {
+          this.callbacks.onCycleQuality?.();
+        }
         return;
       }
       if (role === 'mute-btn') {
@@ -2183,7 +2427,6 @@ export class Hud {
       const act = target.dataset.act;
       if (act === 'tree') this.callbacks.onOpenTree?.();
       else if (act === 'codex') this.callbacks.onOpenCodex?.();
-      else if (act === 'scan') this.callbacks.onTriggerScan?.();
       else if (act === 'weapon') this.callbacks.onTriggerWeapon?.();
       else if (act === 'form') this.callbacks.onCycleForm?.();
       else if (act === 'inspect') this.callbacks.onToggleInspect?.();
@@ -2250,11 +2493,16 @@ export class Hud {
     const combat = extra.combat;
     const cState = combat?.state ?? null;
     const discovery = extra.discovery;
-    const ecosystem = extra.ecosystem;
     const perf = extra.perf;
     const audio = extra.audio;
 
-    // 1. Top-right Orbital Sun/Moon Clock chip & sky-gradient popover
+    // 1. Top-right Frameless Clock + Time & Optics Popover
+    const hasCycleCb = typeof this.callbacks.onSetDropCycle === 'function' || typeof this.callbacks.onSetTimeScale === 'function';
+    if (ui.cycleAvailable !== hasCycleCb) {
+      ui.cycleAvailable = hasCycleCb;
+      el.timeCycle.classList.toggle('is-hidden', !hasCycleCb);
+    }
+
     if (dayState) {
       const hourVal = Number(dayState.hour) || 10;
       const timeStr = typeof dayNight?.getTimeString === 'function'
@@ -2270,19 +2518,22 @@ export class Hud {
       if (ui.clockLabel !== fullLabel) {
         ui.clockLabel = fullLabel;
         el.timeTitle.textContent = fullLabel;
-        el.clockBtn.title = `${fullLabel} · click to adjust time`;
       }
-      const dialQ = Math.round(hourVal * 5); // 0.2h quantization (~12 min)
+      const dialQ = Math.round(hourVal * 5);
       if (ui.dialQ !== dialQ) {
         ui.dialQ = dialQ;
         el.clockDial.innerHTML = buildOrbitalClockSvg(hourVal);
       }
       const live = Boolean(dayState.liveClock);
-      if (ui.liveClock !== live) {
-        ui.liveClock = live;
+      const isCycle = !live && (Number(dayState.timeScale) || 0) > 1;
+      const modeKey = live ? 'live' : isCycle ? 'cycle' : 'pinned';
+      if (ui.clockMode !== modeKey) {
+        ui.clockMode = modeKey;
         el.clockBtn.classList.toggle('is-live', live);
-        el.clockBtn.classList.toggle('is-pinned', !live);
+        el.clockBtn.classList.toggle('is-cycle', isCycle);
+        el.clockBtn.classList.toggle('is-pinned', !live && !isCycle);
         el.timeLive.classList.toggle('is-active', live);
+        el.timeCycle.classList.toggle('is-active', isCycle);
       }
       if (this._timeOpen && !this._sliderDragging) {
         const roundedHour = (Math.round(hourVal * 10) / 10).toFixed(1);
@@ -2293,28 +2544,27 @@ export class Hud {
       }
     }
 
-    // 2. Top-right Quality / FPS micro-chip
+    // 2. Optics Quality & Optional FPS (never shown in default cinema viewport!)
     if (perf) {
-      const tierTxt = perf.tierLabel || 'Auto';
-      if (ui.perfTier !== tierTxt) {
-        ui.perfTier = tierTxt;
-        el.perfTier.textContent = tierTxt;
+      const activeTier = perf.manualTier ? normalizeTierId(perf.manualTier) : 'auto';
+      if (ui.perfTier !== activeTier) {
+        ui.perfTier = activeTier;
+        for (let i = 0; i < el.tierBtns.length; i++) {
+          el.tierBtns[i].classList.toggle('is-active', el.tierBtns[i].dataset.tier === activeTier);
+        }
       }
       const fpsNum = Math.max(0, Math.round(perf.fps || 0));
-      const fpsTxt = String(fpsNum);
+      const fpsTxt = `${fpsNum} fps`;
       if (ui.perfFps !== fpsTxt) {
         ui.perfFps = fpsTxt;
-        el.perfFps.textContent = fpsTxt;
-      }
-      const perfBand = fpsNum >= 48 ? 0 : fpsNum >= 30 ? 1 : 2;
-      if (ui.perfBand !== perfBand) {
-        ui.perfBand = perfBand;
-        el.perfBtn.classList.toggle('is-mid', perfBand === 1);
-        el.perfBtn.classList.toggle('is-low', perfBand === 2);
+        if (this._showFps) el.topFps.textContent = fpsTxt;
+        if (this._timeOpen) el.popFps.textContent = fpsTxt;
+      } else if (this._timeOpen && el.popFps.textContent !== fpsTxt) {
+        el.popFps.textContent = fpsTxt;
       }
     }
 
-    // 3. Top-right Audio chip
+    // 3. Top-right Audio toggle
     if (audio) {
       const muted = Boolean(audio.muted);
       if (ui.muted !== muted) {
@@ -2324,14 +2574,26 @@ export class Hud {
       }
     }
 
-    // 4. Bottom-left Dock: Genome (T)
+    // 4. Bottom-left Frameless Optical Rail
+    const dockAwake = this._dockWakeTimer > 0;
+    if (ui.dockAwake !== dockAwake) {
+      ui.dockAwake = dockAwake;
+      el.dock.classList.toggle('is-awake', dockAwake);
+    }
+
     if (evoState) {
       const dnaNum = Math.round(evoState.dna);
       const dnaTxt = String(dnaNum);
+      const dnaZero = dnaNum <= 0;
       if (ui.dnaTxt !== dnaTxt) {
+        if (ui.dnaTxt !== '') this.wakeDock(1.6);
         ui.dnaTxt = dnaTxt;
         el.dnaBadge.textContent = dnaTxt;
-        el.btnTree.dataset.tip = `Genome · ${dnaNum} DNA (T)`;
+        el.btnTree.dataset.tip = `Genome · T`;
+      }
+      if (ui.dnaZero !== dnaZero) {
+        ui.dnaZero = dnaZero;
+        el.dnaBadge.classList.toggle('is-zero', dnaZero);
       }
       const canGlow = this._canAffordEvolution(evolution);
       if (ui.treeGlow !== canGlow) {
@@ -2340,7 +2602,6 @@ export class Hud {
       }
     }
 
-    // 5. Bottom-left Dock: Codex (J) with circular completion ring & Scan (V)
     if (discovery) {
       this._codexStatsTimer -= dt;
       if (!this._codexStats || this._codexStatsTimer <= 0) {
@@ -2352,42 +2613,36 @@ export class Hud {
         const total = Math.max(1, this._codexStats.total || 23);
         const codexTxt = `${scanned}/${total}`;
         if (ui.codexTxt !== codexTxt) {
+          if (ui.codexTxt !== '') this.wakeDock(1.6);
           ui.codexTxt = codexTxt;
-          el.codexBadge.textContent = codexTxt;
-          el.btnCodex.dataset.tip = `Field Codex · ${codexTxt} (J)`;
+          el.btnCodex.dataset.tip = `Codex ${codexTxt} · J`;
           const offset = CODEX_RING_CIRC * (1 - clamp(scanned / total, 0, 1));
           el.codexRing.style.strokeDashoffset = offset.toFixed(2);
         }
       }
-      const dRes = discovery._updateResult;
-      const lt = dRes?.lockedTarget;
-      const scanActive = Boolean(dRes?.scanning);
-      const unscannedInSight = Boolean(lt?.active && (lt.stage ?? 0) < 2);
-      if (ui.scanActive !== scanActive) {
-        ui.scanActive = scanActive;
-        el.btnScan.classList.toggle('is-active', scanActive);
-        el.btnScan.dataset.tip = scanActive ? 'Scanning specimen…' : 'Optical Scan (Hold V)';
-      }
-      if (ui.scanPulse !== unscannedInSight) {
-        ui.scanPulse = unscannedInSight;
-        el.btnScan.classList.toggle('is-pulse', unscannedInSight);
-      }
     }
 
-    // 6. Bottom-left Dock: Active Weapon Icon Medallion (X)
+    // Weapon icon: show ONLY when a weapon is unlocked or actively cooling
     if (cState) {
       const wId = cState.weaponId || 'osmotic_pulse';
       const wName = cState.weaponName || 'Enzyme Pulse';
-      if (ui.weaponKey !== `${wId}|${wName}`) {
-        ui.weaponKey = `${wId}|${wName}`;
-        el.btnWeapon.dataset.tip = `${wName} (X · B cycles)`;
-        el.weaponIco.innerHTML = wId === 'osmotic_pulse'
-          ? safeGlyph(getHudGlyph, 'weapon_lyse', 21)
-          : safeGlyph(getNodeGlyph, wId, 22);
-      }
+      const hasUnlockedWeapon = Boolean(evoState?.equippedWeapon) || wId !== 'osmotic_pulse';
       const cdMax = Math.max(cState.weaponMaxCooldown || 1, 0.05);
       const cdFrac = clamp((cState.weaponCooldown || 0) / cdMax, 0, 1);
       const cooling = cdFrac > 0.01;
+      const showWeapon = hasUnlockedWeapon || cooling;
+
+      if (ui.weaponVis !== showWeapon) {
+        ui.weaponVis = showWeapon;
+        el.btnWeapon.classList.toggle('is-hidden', !showWeapon);
+      }
+      if (showWeapon && ui.weaponKey !== `${wId}|${wName}`) {
+        ui.weaponKey = `${wId}|${wName}`;
+        el.btnWeapon.dataset.tip = `${wName} · X`;
+        el.weaponIco.innerHTML = wId === 'osmotic_pulse'
+          ? safeGlyph(getHudGlyph, 'weapon_lyse', 20)
+          : safeGlyph(getNodeGlyph, wId, 20);
+      }
       if (ui.cooling !== cooling) {
         ui.cooling = cooling;
         el.btnWeapon.classList.toggle('is-cooling', cooling);
@@ -2399,7 +2654,7 @@ export class Hud {
       }
     }
 
-    // 7. Bottom-left Dock: Form Silhouette Medallion (1–4)
+    // Form icon: show ONLY once Morphological Forms is unlocked
     if (evolution && evoState) {
       const formUnlocked = Boolean(evolution.isUnlocked?.('shape_program'));
       if (ui.formUnlocked !== formUnlocked) {
@@ -2411,11 +2666,10 @@ export class Hud {
         const fId = wallLocked ? 'rod' : (evoState.form || 'rod');
         const fKey = `${fId}|${wallLocked ? 1 : 0}`;
         if (ui.formKey !== fKey) {
+          if (ui.formKey !== '') this.wakeDock(1.4);
           ui.formKey = fKey;
-          el.formIco.innerHTML = safeGlyph(getFormGlyph, fId, 21);
-          el.btnForm.dataset.tip = wallLocked
-            ? 'Form locked: Peptidoglycan Wall active'
-            : `Form: ${FORM_LABELS[fId] || 'Rod'} (1–4 · click to cycle)`;
+          el.formIco.innerHTML = safeGlyph(getFormGlyph, fId, 20);
+          el.btnForm.dataset.tip = wallLocked ? 'Wall active' : `${FORM_LABELS[fId] || 'Rod'} · 1–4`;
         }
         if (ui.formDisabled !== wallLocked) {
           ui.formDisabled = wallLocked;
@@ -2424,78 +2678,49 @@ export class Hud {
       }
     }
 
-    // 8. Bottom-left Dock: Optical Probe Mode (Tab)
     const inspectOn = Boolean(player?.inspect);
     if (ui.inspectOn !== inspectOn) {
       ui.inspectOn = inspectOn;
       el.btnInspect.classList.toggle('is-active', inspectOn);
-      el.btnInspect.dataset.tip = inspectOn ? 'Exit Optical Probe (Tab)' : 'Optical Probe Mode (Tab)';
+      el.btnInspect.dataset.tip = inspectOn ? 'Exit · Tab' : 'Probe · Tab';
     }
 
-    // 9. Center-bottom Contextual Vitals, Division & Visual Post-Engulf Choice
+    // 5. Contextual UV / Shade Whisper (strictly gated on live midday sun & zero Inspect overlap!)
     if (cState) {
       const dead = Boolean(cState.dead);
-      const maxInt = Math.max(1, cState.maxIntegrity || 100);
-      const intPct = Math.round(clamp((cState.integrity / maxInt) * 100, 0, 100));
-      const uvPct = Math.round(clamp((cState.uvStress || 0) * 100, 0, 100));
-      const middayUv = (dayState?.uv ?? 0) > 0.35;
-      const showInt = !dead && intPct < 99;
-      const showUv = !dead && uvPct > 10;
-      const showShade = !dead && Boolean(cState.inShade) && middayUv;
-      const sisters = !dead ? (ecosystem?.getSisterCount?.() ?? 0) : 0;
-      const showSisters = sisters > 0;
-      const hasVitals = showInt || showUv || showShade;
-      const showStrip = hasVitals || showSisters;
-      if (ui.showStrip !== showStrip) {
-        ui.showStrip = showStrip;
-        el.vitalsStrip.classList.toggle('is-vis', showStrip);
+      const liveUv = Number(dayState?.uv ?? 0);
+      const liveNight = Number(dayState?.night ?? 0);
+      const uvStress = clamp(cState.uvStress || 0, 0, 1);
+      const showUv = !dead && !inspectOn && liveUv > 0.18 && liveNight < 0.35 && uvStress > 0.12 && !cState.inShade;
+      const showShade = !dead && !inspectOn && liveUv > 0.35 && liveNight < 0.35 && Boolean(cState.inShade);
+      const showUvWhisper = showUv || showShade;
+
+      if (ui.uvVis !== showUvWhisper || ui.uvShade !== showShade) {
+        ui.uvVis = showUvWhisper;
+        ui.uvShade = showShade;
+        el.uvWhisper.classList.toggle('is-vis', showUvWhisper);
+        el.uvWhisper.classList.toggle('is-shade', showShade);
+        if (showShade) el.uvLbl.textContent = 'Shade';
+        else if (showUv) el.uvLbl.textContent = 'UV';
       }
-      if (showStrip) {
-        if (ui.showInt !== showInt) {
-          ui.showInt = showInt;
-          el.intMeter.classList.toggle('is-hidden', !showInt);
-        }
-        if (showInt && ui.intPct !== intPct) {
-          ui.intPct = intPct;
-          el.intVal.textContent = `${intPct}%`;
-          el.intFill.style.transform = `scaleX(${(intPct / 100).toFixed(2)})`;
-          el.intMeter.classList.toggle('is-warn', intPct < 65 && intPct >= 35);
-          el.intMeter.classList.toggle('is-crit', intPct < 35);
-        }
-        if (ui.showUv !== showUv) {
-          ui.showUv = showUv;
-          el.uvMeter.classList.toggle('is-hidden', !showUv);
-        }
-        if (showUv && ui.uvPct !== uvPct) {
+      if (showUv) {
+        const uvPct = Math.round(uvStress * 100);
+        if (ui.uvPct !== uvPct) {
           ui.uvPct = uvPct;
-          el.uvVal.textContent = `${uvPct}%`;
           el.uvFill.style.transform = `scaleX(${(uvPct / 100).toFixed(2)})`;
-        }
-        if (ui.showShade !== showShade) {
-          ui.showShade = showShade;
-          el.shadeTag.classList.toggle('is-vis', showShade);
-        }
-        if (ui.sisters !== sisters) {
-          ui.sisters = sisters;
-          el.sisterTag.classList.toggle('is-vis', showSisters);
-          if (showSisters) el.sisterTag.textContent = `+${sisters} Kin`;
-        }
-        if (ui.sisterSep !== hasVitals) {
-          ui.sisterSep = hasVitals;
-          el.sisterTag.classList.toggle('has-sep', hasVitals);
         }
       }
 
-      // 10. Division Ready pill
-      const showDivide = Boolean(evoState?.canDivide) && !dead;
+      // 6. Division Whisper (frameless breathing hairline beneath caliper)
+      const showDivide = Boolean(evoState?.canDivide) && !dead && !inspectOn;
       if (ui.showDivide !== showDivide) {
         ui.showDivide = showDivide;
         el.dividePill.classList.toggle('is-vis', showDivide);
       }
 
-      // 11. 3-Medallion Post-Engulf Choice
+      // 7. Post-Engulf Hairline Triptych (omit unavailable choices; suppress on early autoDigest)
       const cp = !dead ? cState.choicePending : null;
-      const showChoice = Boolean(cp);
+      const showChoice = Boolean(cp && !cp.autoDigest && cState.choiceModalActive !== false);
       if (ui.showChoice !== showChoice) {
         ui.showChoice = showChoice;
         el.choicePill.classList.toggle('is-vis', showChoice);
@@ -2509,18 +2734,12 @@ export class Hud {
         const canDissect = Boolean(cp.canDissect);
         if (ui.canDissect !== canDissect) {
           ui.canDissect = canDissect;
-          el.choiceDissect.disabled = !canDissect;
-          el.choiceDissect.title = canDissect
-            ? 'Dissect & extract DNA + unlock knowledge discount'
-            : 'Unlock Dissect & Sequence in Defence tree';
+          el.choiceDissect.classList.toggle('is-hidden', !canDissect);
         }
         const canKeep = Boolean(cp.canKeep);
         if (ui.canKeep !== canKeep) {
           ui.canKeep = canKeep;
-          el.choiceKeep.disabled = !canKeep;
-          el.choiceKeep.title = canKeep
-            ? 'Keep alive as a photosynthetic endosymbiont'
-            : 'Unlock Keep-Not-Digest (eligible phototrophs)';
+          el.choiceKeep.classList.toggle('is-hidden', !canKeep);
         }
         const secTxt = `${Math.max(0, cp.timer || 0).toFixed(1)}s`;
         if (ui.choiceSec !== secTxt) {
@@ -2534,34 +2753,42 @@ export class Hud {
         }
       }
 
-      // 12. Visual-First Microscopy Lysis Autopsy Modal
+      // 8. Arthouse Obsidian Lysis Autopsy Veil
       if (ui.dead !== dead) {
         ui.dead = dead;
         el.autopsy.classList.toggle('is-vis', dead);
+        el.autopsy.inert = !dead;
         if (dead) {
           this.closePopovers();
           const gen = evoState?.generation ?? 1;
-          el.autoGen.textContent = `Gen ${gen}`;
-          el.autoCause.textContent = cState.causeOfDeath || 'Membrane lysis ended this lineage branch.';
+          const cause = cState.causeOfDeath || 'Membrane ruptured';
+          el.autoSub.textContent = `Gen ${gen} · ${cause}`;
+
           const hint = cState.counterHint || {};
           this._autopsyHintNodeId = hint.nodeId || null;
-          el.autoHintName.textContent = hint.nodeName || 'Hopanoid Stiffener / Ribosome Fleet';
-          el.autoHintReason.textContent = hint.reason || 'Reinforce membrane armour or energy capacity before re-engaging.';
-          el.autoHintGlyph.innerHTML = safeGlyph(getNodeGlyph, hint.nodeId || 'hopanoid_stiffener', 36);
+          el.autoHintName.textContent = hint.nodeName || 'Hopanoid Stiffener';
+          el.autoHintReason.textContent = hint.reason || 'Reinforce membrane armour before re-engaging.';
+          el.autoHintGlyph.innerHTML = safeGlyph(getNodeGlyph, hint.nodeId || 'hopanoid_stiffener', 30);
 
           const specId = AUTOPSY_SPECIMEN_BY_HINT[hint.nodeId] || null;
           const specEntry = specId ? discovery?.getEntry?.(specId) : null;
-          if (specEntry?.thumbnail) {
-            el.autoPlate.innerHTML = `<img alt="${specEntry.name || 'Attacker'}" src="${specEntry.thumbnail}" />`;
+          const safeThumb =
+            typeof specEntry?.thumbnail === 'string' &&
+            /^(data:image\/|https?:\/\/|\/)/i.test(specEntry.thumbnail)
+              ? specEntry.thumbnail
+              : '';
+          if (safeThumb) {
+            el.autoPlate.innerHTML = `<img alt="${escAttr(specEntry.name || 'Specimen')}" src="${escAttr(safeThumb)}" />`;
           } else {
-            el.autoPlate.innerHTML = safeGlyph(getHudGlyph, 'integrity', 38);
+            el.autoPlate.innerHTML = safeGlyph(getHudGlyph, 'integrity', 30);
           }
 
-          el.autoKills.textContent = String(cState.kills || 0);
-          el.autoEngulf.textContent = String(cState.engulfedOrganisms || 0);
           const dStats = discovery?.getStats?.();
-          el.autoCodex.textContent = dStats ? `${dStats.scanned}/${dStats.total}` : '0/23';
-          el.autoEdna.textContent = String(Math.round(cState.ednaCollected || 0));
+          const codexCount = dStats ? `${dStats.scanned}/${dStats.total}` : '0/23';
+          el.autoStats.textContent = `${cState.kills || 0} lysed · ${cState.engulfedOrganisms || 0} engulfed · ${codexCount} codex · ${Math.round(cState.ednaCollected || 0)} eDNA`;
+          el.autoContinue?.focus?.({ preventScroll: true });
+        } else {
+          el.autoContinue?.blur?.();
         }
       }
     }
@@ -2603,7 +2830,7 @@ export class Hud {
     }
     this.plaque.removeFromParent();
     keepClear.amount.value = 0;
-    for (const m of [this.atpArc, this.pmfArc, this.bar]) m.material.dispose();
+    for (const m of [this.atpArc, this.pmfArc, this.integrityArc, this.bar]) m.material.dispose();
     this.plaque.material.uniforms.map.value.dispose();
     this.plaque.material.dispose();
     this.plaque.geometry.dispose();
@@ -2618,6 +2845,7 @@ export class Hud {
 const _a = new THREE.Vector3();
 const _b = new THREE.Vector3();
 const _c = new THREE.Vector3();
+const _d = new THREE.Vector3();
 const _f = new THREE.Vector3();
 const _l = new THREE.Vector3();
 const _n = new THREE.Vector3();

@@ -13,28 +13,30 @@ import {
   getNodeGlyph,
 } from './ui-glyphs.js';
 
-// Codon Visual-First Field Codex, Interactive Drop Web & Live Optical Scanner UI.
-// Unified dark-field optical glass chrome (ZERO backdrop-filter: blur), zero per-frame
-// drawer work when closed, and dirty-checked GPU transforms on reticle & Sensor+.
+// Codon Archival Plate Cabinet Codex, Interactive Drop Web & Quiet Optical Scanner UI.
+// Etched Glass & Light optical language (ZERO backdrop-filter, ZERO 999px pills),
+// zero per-frame drawer work when closed, and dirty-checked GPU transforms on reticle & tracker.
 
 const STYLE_ID = 'codon-discovery-ui-styles';
 const RING_RADIUS = 27;
 const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
-const TOAST_DURATION_MS = 4200;
-const SIGHT_PING_DURATION_MS = 2300;
+const TOAST_DURATION_MS = 2500;
+const SHUTTER_GLINT_MS = 120;
+
+const TAB_ORDER = ['all', 'organism', 'dew', 'phenomenon', 'web', 'cheated'];
 
 const BASE_COLORS = Object.freeze({
-  A: '#4ce0c0',
-  U: '#f2ba49',
-  G: '#5ee4f5',
-  C: '#c092ff',
+  A: '#6ad4bc',
+  U: '#e5ba62',
+  G: '#72cfe3',
+  C: '#b394e6',
 });
 
 const FLOW_META = Object.freeze({
-  o2: { label: 'O₂', color: '#4ce6ff' },
-  nutrient: { label: 'Nutrients', color: '#f2ba49' },
-  predation: { label: 'Predation', color: '#f06a7a' },
-  symbiosis: { label: 'Symbiosis', color: '#4ce0c0' },
+  o2: { label: 'O₂', color: '#72cfe3' },
+  nutrient: { label: 'Nutrients', color: '#e5ba62' },
+  predation: { label: 'Predation', color: '#e06c75' },
+  symbiosis: { label: 'Symbiosis', color: '#6ad4bc' },
 });
 
 // Interactive Drop Web node layout (740 x 520 viewBox, 4 ecological strata, all 23 catalog entries).
@@ -81,7 +83,7 @@ const DROP_WEB_NODES = Object.freeze([
 const DROP_WEB_NODE_MAP = new Map(DROP_WEB_NODES.map((n) => [n.id, n]));
 
 const DROP_WEB_EDGES = Object.freeze([
-  // O₂ flows (cyan)
+  // O₂ flows
   { from: 'solar_uv_focus', to: 'spirogyra_algae', type: 'o2' },
   { from: 'solar_uv_focus', to: 'cyanobacterium', type: 'o2' },
   { from: 'solar_uv_focus', to: 'pennate_diatom', type: 'o2' },
@@ -90,7 +92,7 @@ const DROP_WEB_EDGES = Object.freeze([
   { from: 'pennate_diatom', to: 'methylobacterium', type: 'o2' },
   { from: 'air_bubble', to: 'nocturnal_anoxia', type: 'o2' },
 
-  // Nutrient flows (amber)
+  // Nutrient flows
   { from: 'pollen_grain', to: 'ecoli_rod', type: 'nutrient' },
   { from: 'pollen_grain', to: 'coccus_cluster', type: 'nutrient' },
   { from: 'leaf_fragment', to: 'methylobacterium', type: 'nutrient' },
@@ -99,7 +101,7 @@ const DROP_WEB_EDGES = Object.freeze([
   { from: 'methylobacterium', to: 'ecoli_rod', type: 'nutrient' },
   { from: 'coccus_cluster', to: 'ecoli_rod', type: 'nutrient' },
 
-  // Predation & parasitism flows (coral)
+  // Predation & parasitism flows
   { from: 'bdellovibrio', to: 'ecoli_rod', type: 'predation' },
   { from: 'bdellovibrio', to: 'spirillum', type: 'predation' },
   { from: 'tetrahymena', to: 'ecoli_rod', type: 'predation' },
@@ -110,7 +112,7 @@ const DROP_WEB_EDGES = Object.freeze([
   { from: 'lytic_phage', to: 'ecoli_rod', type: 'predation' },
   { from: 'lytic_phage', to: 'vibrio_lux', type: 'predation' },
 
-  // Symbiosis, shelter & signaling flows (jade)
+  // Symbiosis, shelter & signaling flows
   { from: 'leaf_trichome', to: 'solar_uv_focus', type: 'symbiosis' },
   { from: 'leaf_trichome', to: 'methylobacterium', type: 'symbiosis' },
   { from: 'cyanobacterium', to: 'endocytic_seal', type: 'symbiosis' },
@@ -131,12 +133,6 @@ function esc(str) {
 function fmtDist(d) {
   if (!Number.isFinite(d)) return '—';
   return d < 10 ? `${d.toFixed(1)} µm` : `${Math.round(d)} µm`;
-}
-
-function fmtSize(sz) {
-  if (sz === null || sz === undefined || sz === '') return '';
-  if (typeof sz === 'number') return `${sz} µm`;
-  return String(sz);
 }
 
 function fmtSizeShort(sz) {
@@ -173,7 +169,6 @@ function scaleLabelFor(entry) {
 function firstSentence(text) {
   if (!text || typeof text !== 'string') return '';
   const clean = text.trim();
-  // Walk sentence-ending punctuation without breaking on biological abbreviations ("E. coli", "et al.", "sp.")
   const re = /([.!?])(?:\s+(?=[A-Z0-9“"'])|$)/g;
   let m;
   while ((m = re.exec(clean)) !== null) {
@@ -187,57 +182,24 @@ function firstSentence(text) {
 }
 
 function categoryLabel(cat) {
-  if (cat === 'dew') return 'Dew World';
+  if (cat === 'dew') return 'Dew';
   if (cat === 'phenomenon') return 'Phenomenon';
   return 'Organism';
 }
 
-function trophicMeta(entry) {
-  if (!entry) return { glyph: 'trophic_forager', tone: 'forager', title: 'Organism' };
-  if (entry.category === 'dew') {
-    if (entry.id === 'spirogyra_algae' || entry.id === 'pennate_diatom') {
-      return { glyph: 'trophic_photo', tone: 'photo', title: 'Phototrophic Structure' };
-    }
-    return { glyph: 'trophic_struct', tone: 'struct', title: 'Dew Structure' };
-  }
-  if (entry.category === 'phenomenon') {
-    if (entry.id === 'solar_uv_focus') return { glyph: 'uv', tone: 'phenom', title: 'Solar Phenomenon' };
-    if (entry.id === 'nocturnal_anoxia') return { glyph: 'moon', tone: 'phenom', title: 'Nocturnal Phenomenon' };
-    if (entry.id === 'endocytic_seal') return { glyph: 'keep', tone: 'photo', title: 'Membrane Phenomenon' };
-    return { glyph: 'trophic_photo', tone: 'forager', title: 'Bioluminescent Phenomenon' };
-  }
-  const role = String(entry.role || '').toLowerCase();
-  if (role.includes('photo')) return { glyph: 'trophic_photo', tone: 'photo', title: entry.role };
-  if (role.includes('mutual') || role.includes('kin')) return { glyph: 'trophic_mutualist', tone: 'photo', title: entry.role };
-  if (role.includes('parasit') || role.includes('phage')) return { glyph: 'trophic_phage', tone: 'phage', title: entry.role };
-  if (role.includes('predat') || role.includes('grazer') || role.includes('engulf')) {
-    return { glyph: 'trophic_predator', tone: 'predator', title: entry.role };
-  }
-  return { glyph: 'trophic_forager', tone: 'forager', title: entry.role || 'Organism' };
+function visibleDateStamp(stamp) {
+  const s = String(stamp || '').trim();
+  if (!s || /^age unknown$/i.test(s)) return '';
+  return s;
 }
 
-// 3-segment circular optical completion ring (Stage 1 = Sighted, 2 = Scanned, 3 = Sequenced).
-function buildStageRingSvg(stage, size = 22) {
-  const s1 = stage >= 1 ? '#5ee4f5' : 'rgba(148, 184, 194, 0.24)';
-  const s2 = stage >= 2 ? '#4ce0c0' : 'rgba(148, 184, 194, 0.24)';
-  const s3 = stage >= 3 ? '#c89bff' : 'rgba(148, 184, 194, 0.24)';
-  const core = stage >= 3 ? '#f2ba49' : stage >= 2 ? '#4ce0c0' : stage >= 1 ? '#5ee4f5' : 'rgba(148, 184, 194, 0.32)';
-  return `<svg viewBox="0 0 24 24" width="${size}" height="${size}" aria-hidden="true">
-    <circle cx="12" cy="12" r="10.2" fill="rgba(7,16,25,0.78)" stroke="rgba(130,224,212,0.18)" stroke-width="0.8"/>
-    <path d="M12 3.8 A8.2 8.2 0 0 1 19.1 7.9" fill="none" stroke="${s1}" stroke-width="2.4" stroke-linecap="round"/>
-    <path d="M19.8 11.4 A8.2 8.2 0 0 1 12.6 20.2" fill="none" stroke="${s2}" stroke-width="2.4" stroke-linecap="round"/>
-    <path d="M8.8 19.6 A8.2 8.2 0 0 1 4.4 9.0" fill="none" stroke="${s3}" stroke-width="2.4" stroke-linecap="round"/>
-    <circle cx="12" cy="12" r="${stage >= 3 ? '2.5' : '1.9'}" fill="${core}"/>
-  </svg>`;
-}
-
-// 24h Circular Diurnal Clock Dial (SVG) replacing flat Day/Night bars.
+// 24h Circular Diurnal Clock Dial (SVG) in restrained optical hairlines.
 function buildDiurnalDialSvg(dayAct, nightAct, unlocked) {
   const d = unlocked ? Math.max(0, Math.min(1, dayAct ?? 0.5)) : 0;
   const n = unlocked ? Math.max(0, Math.min(1, nightAct ?? 0.5)) : 0;
-  const cx = 44;
-  const cy = 44;
-  const r = 30;
+  const cx = 42;
+  const cy = 42;
+  const r = 29;
 
   const arcPath = (centerDeg, frac) => {
     if (frac <= 0.01) return '';
@@ -256,28 +218,26 @@ function buildDiurnalDialSvg(dayAct, nightAct, unlocked) {
   const dayPct = unlocked ? `${Math.round(d * 100)}%` : '—';
   const nightPct = unlocked ? `${Math.round(n * 100)}%` : '—';
 
-  return `<svg class="cdx-dial-svg" viewBox="0 0 88 88" width="84" height="84" role="img" aria-label="Diurnal activity: Day ${dayPct}, Night ${nightPct}">
-    <circle cx="${cx}" cy="${cy}" r="${r}" fill="rgba(7,16,25,0.72)" stroke="rgba(130,224,212,0.16)" stroke-width="5"/>
-    <line x1="10" y1="${cy}" x2="16" y2="${cy}" stroke="rgba(148,184,194,0.38)" stroke-width="1.2" stroke-linecap="round"/>
-    <line x1="72" y1="${cy}" x2="78" y2="${cy}" stroke="rgba(148,184,194,0.38)" stroke-width="1.2" stroke-linecap="round"/>
-    <line x1="${cx}" y1="8" x2="${cx}" y2="12" stroke="rgba(242,186,73,0.55)" stroke-width="1.2" stroke-linecap="round"/>
-    <line x1="${cx}" y1="76" x2="${cx}" y2="80" stroke="rgba(136,180,255,0.55)" stroke-width="1.2" stroke-linecap="round"/>
-    ${dayArc ? `<path d="${dayArc}" fill="none" stroke="#f2ba49" stroke-width="5.2" stroke-linecap="round" opacity="0.94"/>` : ''}
-    ${nightArc ? `<path d="${nightArc}" fill="none" stroke="#6c8cff" stroke-width="5.2" stroke-linecap="round" opacity="0.92"/>` : ''}
-    <circle cx="${cx}" cy="24.5" r="2.6" fill="#f2ba49" opacity="${unlocked ? '0.95' : '0.35'}"/>
-    <path d="M45.5 60.8 A3.2 3.2 0 1 1 42.3 64.5 A2.5 2.5 0 0 0 45.5 60.8 Z" fill="#82b4ff" opacity="${unlocked ? '0.92' : '0.35'}"/>
-    <text x="${cx}" y="41" text-anchor="middle" font-size="10" font-weight="700" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" fill="#f8d886">${dayPct}</text>
-    <text x="${cx}" y="53" text-anchor="middle" font-size="10" font-weight="700" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" fill="#9bc2ff">${nightPct}</text>
+  return `<svg class="cdx-dial-svg" viewBox="0 0 84 84" width="76" height="76" role="img" aria-label="Diurnal activity: Day ${dayPct}, Night ${nightPct}">
+    <circle cx="${cx}" cy="${cy}" r="${r}" fill="rgba(4,10,15,0.8)" stroke="rgba(214,236,232,0.14)" stroke-width="2.6"/>
+    <line x1="9" y1="${cy}" x2="14" y2="${cy}" stroke="rgba(214,236,232,0.28)" stroke-width="1"/>
+    <line x1="70" y1="${cy}" x2="75" y2="${cy}" stroke="rgba(214,236,232,0.28)" stroke-width="1"/>
+    ${dayArc ? `<path d="${dayArc}" fill="none" stroke="#e5ba62" stroke-width="3" stroke-linecap="butt" opacity="0.9"/>` : ''}
+    ${nightArc ? `<path d="${nightArc}" fill="none" stroke="#b394e6" stroke-width="3" stroke-linecap="butt" opacity="0.88"/>` : ''}
+    <circle cx="${cx}" cy="23.5" r="2.2" fill="#e5ba62" opacity="${unlocked ? '0.9' : '0.28'}"/>
+    <path d="M43.4 58.2 A2.8 2.8 0 1 1 40.6 61.5 A2.2 2.2 0 0 0 43.4 58.2 Z" fill="#b394e6" opacity="${unlocked ? '0.88' : '0.28'}"/>
+    <text x="${cx}" y="39" text-anchor="middle" font-size="9.5" font-weight="500" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" fill="#e5ba62">${dayPct}</text>
+    <text x="${cx}" y="50" text-anchor="middle" font-size="9.5" font-weight="500" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" fill="#b394e6">${nightPct}</text>
   </svg>`;
 }
 
-// Visual A/U/G/C Codon Triplet Blocks.
+// Visual A/U/G/C Codon Triplet Blocks (sharp 2px optical tiles).
 function buildCodonBlocksHtml(codons, stage) {
   return codons
     .map((triplet, idx) => {
       const unlocked = idx === 0 || (idx === 1 && stage >= 1) || (idx === 2 && stage >= 2);
       if (!unlocked) {
-        return `<div class="cdx-triplet locked" title="Scan to resolve codon ${idx + 1}">
+        return `<div class="cdx-triplet locked">
           <div class="cdx-triplet-bars">
             <span class="cdx-nt-bar dim"></span>
             <span class="cdx-nt-bar dim"></span>
@@ -287,11 +247,11 @@ function buildCodonBlocksHtml(codons, stage) {
         </div>`;
       }
       const chars = String(triplet).slice(0, 3).split('');
-      return `<div class="cdx-triplet" title="Codon triplet ${esc(triplet)}">
+      return `<div class="cdx-triplet" title="Codon ${esc(triplet)}">
         <div class="cdx-triplet-bars">
           ${chars
             .map((ch) => {
-              const col = BASE_COLORS[ch] || '#94b8c2';
+              const col = BASE_COLORS[ch] || '#9ab2b6';
               return `<span class="cdx-nt-bar" style="--nt:${col}"><i>${esc(ch)}</i></span>`;
             })
             .join('')}
@@ -306,12 +266,12 @@ function buildThreatGaugeHtml(entry, scanned) {
   if (!scanned) {
     return `<div class="cdx-threat-gauge locked">
       <div class="cdx-threat-pips">${'<span class="cdx-tpip"></span>'.repeat(5)}</div>
-      <span class="cdx-threat-lbl">Unscanned</span>
+      <span class="cdx-threat-lbl">—</span>
     </div>`;
   }
 
   let pips = 0;
-  let label = entry.category === 'dew' ? 'Habitat' : 'Harmless';
+  let label = entry.category === 'dew' ? 'Habitat' : 'Benign';
   let tone = 'safe';
 
   if (typeof entry.threat === 'number') {
@@ -326,106 +286,106 @@ function buildThreatGaugeHtml(entry, scanned) {
     pips = 3;
     tone = 'warn';
     const raw = entry.threat.trim();
-    label = raw.length > 18 ? `${raw.slice(0, 17)}…` : raw;
+    label = raw.length > 20 ? `${raw.slice(0, 19)}…` : raw;
   }
 
-  const pipColors = ['#4ce0c0', '#8ee080', '#f2ba49', '#f28a49', '#f06a7a'];
+  const pipColors = ['#6ad4bc', '#8cc9a8', '#e5ba62', '#de9258', '#e06c75'];
   const bars = pipColors
-    .map((c, i) => `<span class="cdx-tpip ${i < pips ? 'on' : ''}" style="--pc:${c};height:${8 + i * 2}px"></span>`)
+    .map((c, i) => `<span class="cdx-tpip ${i < pips ? 'on' : ''}" style="--pc:${c};height:${6 + i * 2}px"></span>`)
     .join('');
 
-  return `<div class="cdx-threat-gauge ${tone}" title="${esc(typeof entry.threat === 'string' ? entry.threat : label)}">
+  return `<div class="cdx-threat-gauge ${tone}">
     <div class="cdx-threat-pips">${bars}</div>
     <span class="cdx-threat-lbl">${esc(label)}</span>
   </div>`;
 }
 
-// Visual Split Diagrams (In Codon <-> Real Biology) for the Honesty Ledger tab.
+// Visual Split Diagrams (In Codon <-> Real Biology) for the Notes (Honesty) tab.
 function buildCheatedDiagramSvg(id, side) {
   const isCodon = side === 'codon';
-  const stroke = isCodon ? '#4ce0c0' : '#f2ba49';
-  const accent = isCodon ? '#5ee4f5' : '#b78bfa';
+  const stroke = isCodon ? '#6ad4bc' : '#e5ba62';
+  const accent = isCodon ? '#72cfe3' : '#b394e6';
   let art = '';
 
   switch (id) {
     case 'wallless_flagellar_motor':
       art = isCodon
-        ? `<path d="M12 24 C20 14, 28 32, 36 22" fill="none" stroke="${accent}" stroke-width="2" stroke-linecap="round"/>
-           <rect x="36" y="13" width="32" height="20" rx="10" fill="rgba(76,224,192,0.22)" stroke="${stroke}" stroke-width="1.6" stroke-dasharray="3 2"/>
-           <circle cx="37" cy="23" r="4" fill="none" stroke="${accent}" stroke-width="1.5"/>`
-        : `<path d="M12 24 C20 16, 28 30, 36 22" fill="none" stroke="${accent}" stroke-width="2" stroke-linecap="round"/>
-           <rect x="35" y="11" width="34" height="24" rx="11" fill="none" stroke="${stroke}" stroke-width="2.6"/>
-           <rect x="39" y="15" width="26" height="16" rx="8" fill="rgba(242,186,73,0.18)" stroke="${stroke}" stroke-width="1"/>
-           <rect x="33" y="18" width="6" height="10" rx="1.5" fill="${accent}"/>`;
+        ? `<path d="M12 24 C20 14, 28 32, 36 22" fill="none" stroke="${accent}" stroke-width="1.6" stroke-linecap="round"/>
+           <rect x="36" y="13" width="32" height="20" rx="10" fill="rgba(106,212,188,0.14)" stroke="${stroke}" stroke-width="1.4" stroke-dasharray="3 2"/>
+           <circle cx="37" cy="23" r="4" fill="none" stroke="${accent}" stroke-width="1.3"/>`
+        : `<path d="M12 24 C20 16, 28 30, 36 22" fill="none" stroke="${accent}" stroke-width="1.6" stroke-linecap="round"/>
+           <rect x="35" y="11" width="34" height="24" rx="11" fill="none" stroke="${stroke}" stroke-width="2.2"/>
+           <rect x="39" y="15" width="26" height="16" rx="8" fill="rgba(229,186,98,0.12)" stroke="${stroke}" stroke-width="0.9"/>
+           <rect x="33" y="18" width="6" height="10" rx="1" fill="${accent}"/>`;
       break;
     case 'compressed_gene_install':
       art = isCodon
-        ? `<circle cx="38" cy="23" r="14" fill="rgba(76,224,192,0.14)" stroke="${stroke}" stroke-width="1.5"/>
-           <path d="M38 11 A12 12 0 0 1 50 23" fill="none" stroke="${accent}" stroke-width="2.6" stroke-linecap="round"/>
-           <line x1="38" y1="23" x2="45" y2="17" stroke="#eaf6f5" stroke-width="1.8" stroke-linecap="round"/>
-           <text x="58" y="27" font-size="9" font-weight="700" font-family="ui-monospace,monospace" fill="${stroke}">5s</text>`
-        : `<path d="M12 25 Q26 17, 40 25 T68 23" fill="none" stroke="${stroke}" stroke-width="1.8"/>
-           <circle cx="24" cy="22" r="5" fill="rgba(242,186,73,0.25)" stroke="${stroke}" stroke-width="1.3"/>
-           <circle cx="40" cy="24" r="5" fill="rgba(242,186,73,0.25)" stroke="${stroke}" stroke-width="1.3"/>
-           <circle cx="56" cy="22" r="5" fill="rgba(183,139,250,0.3)" stroke="${accent}" stroke-width="1.3"/>
-           <text x="40" y="40" text-anchor="middle" font-size="8" font-family="ui-monospace,monospace" fill="#96bac4">~20 aa/s</text>`;
+        ? `<circle cx="38" cy="23" r="13.5" fill="rgba(106,212,188,0.10)" stroke="${stroke}" stroke-width="1.3"/>
+           <path d="M38 11.5 A11.5 11.5 0 0 1 49.5 23" fill="none" stroke="${accent}" stroke-width="2.1" stroke-linecap="round"/>
+           <line x1="38" y1="23" x2="45" y2="17" stroke="#e6f0ee" stroke-width="1.5" stroke-linecap="round"/>
+           <text x="58" y="26.5" font-size="8.5" font-weight="500" font-family="ui-monospace,monospace" fill="${stroke}">5s</text>`
+        : `<path d="M12 25 Q26 17, 40 25 T68 23" fill="none" stroke="${stroke}" stroke-width="1.5"/>
+           <circle cx="24" cy="22" r="4.8" fill="rgba(229,186,98,0.18)" stroke="${stroke}" stroke-width="1.15"/>
+           <circle cx="40" cy="24" r="4.8" fill="rgba(229,186,98,0.18)" stroke="${stroke}" stroke-width="1.15"/>
+           <circle cx="56" cy="22" r="4.8" fill="rgba(179,148,230,0.22)" stroke="${accent}" stroke-width="1.15"/>
+           <text x="40" y="40" text-anchor="middle" font-size="7.8" font-family="ui-monospace,monospace" fill="#9ab2b6">~20 aa/s</text>`;
       break;
     case 'compact_ciliate_scale':
       art = isCodon
-        ? `<rect x="14" y="20" width="14" height="7" rx="3.5" fill="${accent}" opacity="0.9"/>
-           <ellipse cx="52" cy="23" rx="16" ry="10" fill="rgba(76,224,192,0.24)" stroke="${stroke}" stroke-width="1.6"/>
-           <text x="40" y="41" text-anchor="middle" font-size="8" font-family="ui-monospace,monospace" fill="${stroke}">~3× frame</text>`
+        ? `<rect x="14" y="20" width="14" height="7" rx="3.5" fill="${accent}" opacity="0.88"/>
+           <ellipse cx="52" cy="23" rx="16" ry="10" fill="rgba(106,212,188,0.15)" stroke="${stroke}" stroke-width="1.4"/>
+           <text x="40" y="41" text-anchor="middle" font-size="7.8" font-family="ui-monospace,monospace" fill="${stroke}">~3× frame</text>`
         : `<rect x="12" y="22" width="4" height="2" rx="1" fill="${accent}"/>
-           <path d="M28 5 C56 2, 74 10, 76 23 C74 36, 56 44, 28 41 C22 34, 22 12, 28 5 Z" fill="rgba(242,186,73,0.22)" stroke="${stroke}" stroke-width="1.8"/>
-           <text x="52" y="26" text-anchor="middle" font-size="8.5" font-weight="700" font-family="ui-monospace,monospace" fill="${stroke}">50×–100×</text>`;
+           <path d="M28 5 C56 2, 74 10, 76 23 C74 36, 56 44, 28 41 C22 34, 22 12, 28 5 Z" fill="rgba(229,186,98,0.15)" stroke="${stroke}" stroke-width="1.5"/>
+           <text x="52" y="26" text-anchor="middle" font-size="8.2" font-weight="500" font-family="ui-monospace,monospace" fill="${stroke}">50×–100×</text>`;
       break;
     case 'wallless_bacterial_engulfment':
       art = isCodon
-        ? `<path d="M16 23 C16 11, 34 9, 44 15 C38 19, 38 27, 44 31 C34 37, 16 35, 16 23 Z" fill="rgba(76,224,192,0.24)" stroke="${stroke}" stroke-width="1.6" stroke-dasharray="3 2"/>
-           <circle cx="52" cy="23" r="8" fill="rgba(94,228,245,0.34)" stroke="${accent}" stroke-width="1.5"/>`
-        : `<path d="M18 23 C18 11, 36 9, 46 15 C40 19, 40 27, 46 31 C36 37, 18 35, 18 23 Z" fill="rgba(242,186,73,0.2)" stroke="${stroke}" stroke-width="2.4"/>
-           <circle cx="54" cy="23" r="7" fill="none" stroke="${accent}" stroke-width="1.6"/>
-           <text x="40" y="42" text-anchor="middle" font-size="7.5" font-family="ui-monospace,monospace" fill="#96bac4">Planctomycetes</text>`;
+        ? `<path d="M16 23 C16 11, 34 9, 44 15 C38 19, 38 27, 44 31 C34 37, 16 35, 16 23 Z" fill="rgba(106,212,188,0.15)" stroke="${stroke}" stroke-width="1.4" stroke-dasharray="3 2"/>
+           <circle cx="52" cy="23" r="8" fill="rgba(114,207,227,0.22)" stroke="${accent}" stroke-width="1.3"/>`
+        : `<path d="M18 23 C18 11, 36 9, 46 15 C40 19, 40 27, 46 31 C36 37, 18 35, 18 23 Z" fill="rgba(229,186,98,0.14)" stroke="${stroke}" stroke-width="2"/>
+           <circle cx="54" cy="23" r="7" fill="none" stroke="${accent}" stroke-width="1.4"/>
+           <text x="40" y="42" text-anchor="middle" font-size="7.4" font-family="ui-monospace,monospace" fill="#9ab2b6">Planctomycetes</text>`;
       break;
     case 'local_oxygen_scaling':
       art = isCodon
-        ? `<circle cx="28" cy="22" r="10" fill="rgba(94,228,245,0.22)" stroke="${accent}" stroke-width="1.5"/>
-           <circle cx="54" cy="26" r="11" fill="rgba(240,106,122,0.24)" stroke="#f06a7a" stroke-width="1.3" stroke-dasharray="3 2"/>
-           <text x="28" y="25" text-anchor="middle" font-size="8" font-weight="700" fill="${accent}">O₂</text>`
-        : `<line x1="12" y1="22" x2="68" y2="22" stroke="${stroke}" stroke-width="1.6" stroke-dasharray="4 3"/>
-           <circle cx="22" cy="22" r="3" fill="${accent}"/>
-           <circle cx="40" cy="22" r="3" fill="${accent}" opacity="0.6"/>
-           <circle cx="58" cy="22" r="3" fill="${accent}" opacity="0.3"/>
-           <text x="40" y="38" text-anchor="middle" font-size="7.5" font-family="ui-monospace,monospace" fill="${stroke}">100+ µm biofilm</text>`;
+        ? `<circle cx="28" cy="22" r="10" fill="rgba(114,207,227,0.16)" stroke="${accent}" stroke-width="1.3"/>
+           <circle cx="54" cy="26" r="11" fill="rgba(224,108,117,0.16)" stroke="#e06c75" stroke-width="1.2" stroke-dasharray="3 2"/>
+           <text x="28" y="25" text-anchor="middle" font-size="7.8" font-weight="500" fill="${accent}">O₂</text>`
+        : `<line x1="12" y1="22" x2="68" y2="22" stroke="${stroke}" stroke-width="1.4" stroke-dasharray="4 3"/>
+           <circle cx="22" cy="22" r="2.8" fill="${accent}"/>
+           <circle cx="40" cy="22" r="2.8" fill="${accent}" opacity="0.58"/>
+           <circle cx="58" cy="22" r="2.8" fill="${accent}" opacity="0.28"/>
+           <text x="40" y="38" text-anchor="middle" font-size="7.4" font-family="ui-monospace,monospace" fill="${stroke}">100+ µm biofilm</text>`;
       break;
     case 'codon_chimera_tools':
       art = isCodon
-        ? `<circle cx="18" cy="23" r="6" fill="rgba(76,224,192,0.25)" stroke="${stroke}" stroke-width="1.5"/>
-           <line x1="24" y1="23" x2="58" y2="23" stroke="${accent}" stroke-width="1.8"/>
-           <polygon points="58,18 67,23 58,28" fill="${accent}"/>`
-        : `<path d="M14 25 Q24 14, 34 25" fill="none" stroke="${stroke}" stroke-width="1.8"/>
-           <line x1="40" y1="12" x2="40" y2="34" stroke="rgba(148,184,194,0.35)" stroke-width="1" stroke-dasharray="2 2"/>
-           <path d="M48 18 L54 15 M56 26 L64 24 M49 30 L57 31" stroke="${accent}" stroke-width="1.8" stroke-linecap="round"/>`;
+        ? `<circle cx="18" cy="23" r="6" fill="rgba(106,212,188,0.18)" stroke="${stroke}" stroke-width="1.3"/>
+           <line x1="24" y1="23" x2="58" y2="23" stroke="${accent}" stroke-width="1.5"/>
+           <polygon points="58,18.5 67,23 58,27.5" fill="${accent}"/>`
+        : `<path d="M14 25 Q24 14, 34 25" fill="none" stroke="${stroke}" stroke-width="1.5"/>
+           <line x1="40" y1="12" x2="40" y2="34" stroke="rgba(214,236,232,0.26)" stroke-width="0.9" stroke-dasharray="2 2"/>
+           <path d="M48 18 L54 15 M56 26 L64 24 M49 30 L57 31" stroke="${accent}" stroke-width="1.5" stroke-linecap="round"/>`;
       break;
     case 'visible_lux_and_caustics':
       art = isCodon
-        ? `<circle cx="40" cy="23" r="16" fill="rgba(94,228,245,0.22)" stroke="${accent}" stroke-width="1.1" stroke-dasharray="3 3"/>
+        ? `<circle cx="40" cy="23" r="16" fill="rgba(114,207,227,0.14)" stroke="${accent}" stroke-width="1" stroke-dasharray="3 3"/>
            <rect x="26" y="18" width="12" height="5" rx="2.5" fill="${stroke}"/>
            <rect x="42" y="24" width="12" height="5" rx="2.5" fill="${accent}"/>`
-        : `<g fill="${stroke}" opacity="0.85">
-             <circle cx="28" cy="18" r="2.1"/><circle cx="34" cy="16" r="2.1"/><circle cx="40" cy="18" r="2.1"/>
-             <circle cx="46" cy="16" r="2.1"/><circle cx="52" cy="19" r="2.1"/><circle cx="31" cy="24" r="2.1"/>
-             <circle cx="37" cy="23" r="2.1"/><circle cx="43" cy="24" r="2.1"/><circle cx="49" cy="25" r="2.1"/>
-             <circle cx="34" cy="29" r="2.1"/><circle cx="41" cy="30" r="2.1"/><circle cx="47" cy="29" r="2.1"/>
+        : `<g fill="${stroke}" opacity="0.82">
+             <circle cx="28" cy="18" r="1.9"/><circle cx="34" cy="16" r="1.9"/><circle cx="40" cy="18" r="1.9"/>
+             <circle cx="46" cy="16" r="1.9"/><circle cx="52" cy="19" r="1.9"/><circle cx="31" cy="24" r="1.9"/>
+             <circle cx="37" cy="23" r="1.9"/><circle cx="43" cy="24" r="1.9"/><circle cx="49" cy="25" r="1.9"/>
+             <circle cx="34" cy="29" r="1.9"/><circle cx="41" cy="30" r="1.9"/><circle cx="47" cy="29" r="1.9"/>
            </g>
-           <text x="40" y="42" text-anchor="middle" font-size="7.5" font-family="ui-monospace,monospace" fill="${stroke}">10⁶+ quorum</text>`;
+           <text x="40" y="42" text-anchor="middle" font-size="7.4" font-family="ui-monospace,monospace" fill="${stroke}">10⁶+ quorum</text>`;
       break;
     default:
-      art = `<circle cx="40" cy="23" r="11" fill="rgba(76,224,192,0.2)" stroke="${stroke}" stroke-width="1.6"/>`;
+      art = `<circle cx="40" cy="23" r="11" fill="rgba(106,212,188,0.16)" stroke="${stroke}" stroke-width="1.4"/>`;
       break;
   }
 
-  return `<svg viewBox="0 0 80 46" width="80" height="46" aria-hidden="true">${art}</svg>`;
+  return `<svg viewBox="0 0 80 46" width="68" height="39" aria-hidden="true">${art}</svg>`;
 }
 
 function injectStyles() {
@@ -435,53 +395,39 @@ function injectStyles() {
   const style = document.createElement('style');
   style.id = STYLE_ID;
   style.textContent = /* css */ `
-/* Unified Dark-Field Optical Glass Instrument Tokens (ZERO backdrop-filter: blur) */
-:root {
-  --cdx-surface: linear-gradient(168deg, rgba(10, 22, 33, 0.96), rgba(6, 14, 22, 0.98));
-  --cdx-surface-solid: rgba(10, 21, 32, 0.96);
-  --cdx-surface-2: rgba(13, 27, 40, 0.94);
-  --cdx-card: rgba(12, 26, 38, 0.92);
-  --cdx-card-hover: rgba(18, 37, 53, 0.98);
-  --cdx-backdrop: rgba(3, 9, 15, 0.64);
-  --cdx-border: rgba(130, 224, 212, 0.17);
-  --cdx-border-strong: rgba(76, 224, 192, 0.52);
-  --cdx-ink: #eaf6f5;
-  --cdx-ink-soft: #97bcc4;
-  --cdx-ink-dim: #648794;
-  --cdx-jade: #4ce0c0;
-  --cdx-jade-soft: rgba(76, 224, 192, 0.14);
-  --cdx-cyan: #5ee4f5;
-  --cdx-amber: #f2ba49;
-  --cdx-amber-soft: rgba(242, 186, 73, 0.16);
-  --cdx-orchid: #b78bfa;
-  --cdx-orchid-soft: rgba(183, 139, 250, 0.16);
-  --cdx-coral: #f06a7a;
-  --cdx-coral-soft: rgba(240, 106, 122, 0.16);
-  --cdx-float-bg: rgba(9, 21, 32, 0.88);
-  --cdx-shadow: 0 22px 54px rgba(1, 7, 13, 0.62), 0 2px 12px rgba(1, 7, 13, 0.36);
-  --cdx-shadow-sm: 0 8px 24px rgba(1, 7, 13, 0.45);
-  --cdx-input-bg: rgba(8, 18, 28, 0.92);
-  --cdx-text-shadow: 0 1px 4px rgba(2, 9, 15, 0.88);
+/* Etched Glass & Light Optical Codex Tokens */
+.cdx-overlay,
+.cdx-toast-host,
+.cdx-corner-chip,
+.cdx-drawer-backdrop {
+  --c-ink: var(--ink, #e6f0ee);
+  --c-dim: var(--ink-dim, #9ab2b6);
+  --c-quiet: var(--ink-quiet, #6b838a);
+  --c-line: var(--hairline, rgba(214, 236, 232, 0.16));
+  --c-line-hi: var(--hairline-hi, rgba(214, 236, 232, 0.48));
+  --c-plate: var(--plate, rgba(6, 13, 19, 0.90));
+  --c-plate-soft: var(--plate-soft, rgba(6, 13, 19, 0.72));
+  --c-plate-deep: color-mix(in srgb, var(--plate, rgba(6, 13, 19, 0.90)) 94%, #02060a);
+  --c-atp: var(--accent-atp, #6ad4bc);
+  --c-dna: var(--accent-dna, #e5ba62);
+  --c-pmf: var(--accent-pmf, #b394e6);
+  --c-danger: var(--accent-danger, #e06c75);
+  --c-cyan: var(--accent-cyan, #72cfe3);
+  --c-font: var(--font, "Avenir Next", "Helvetica Neue", Inter, "DejaVu Sans", sans-serif);
+  --c-serif: var(--serif, "Iowan Old Style", Georgia, "Times New Roman", serif);
+  --c-mono: var(--mono, ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace);
+  --c-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --c-shadow: 0 1px 4px rgba(2, 7, 11, 0.92);
 }
 
-html[data-theme="dusk"] {
-  --cdx-float-bg: rgba(18, 22, 33, 0.88);
-  --cdx-border: rgba(212, 180, 150, 0.22);
-}
-
-html[data-theme="night"] {
-  --cdx-float-bg: rgba(7, 16, 27, 0.92);
-  --cdx-border: rgba(120, 224, 214, 0.19);
-}
-
-/* ----------------------------------------------------- Overlay Layer (Hairline Reticle + Sensor+) */
+/* ----------------------------------------------------- Quiet Optical Reticle (Zero Box at Rest) */
 .cdx-overlay {
   position: fixed;
   inset: 0;
   pointer-events: none;
   z-index: 24;
-  font-family: var(--font, "Avenir Next", "Helvetica Neue", Inter, sans-serif);
-  color: var(--cdx-ink);
+  font-family: var(--c-font);
+  color: var(--c-ink);
 }
 
 .cdx-reticle {
@@ -492,18 +438,16 @@ html[data-theme="night"] {
   height: 0;
   will-change: transform, opacity;
   opacity: 0;
-  transition: opacity 0.16s ease-out;
+  transition: opacity 0.18s var(--c-ease);
 }
 .cdx-reticle.vis { opacity: 1; }
-.cdx-reticle.vis.over-hero:not(.scanning) { opacity: 0.52; }
-.cdx-reticle.vis.over-hero:hover { opacity: 1; }
 
 .cdx-reticle-core {
   position: absolute;
-  left: -34px;
-  top: -34px;
-  width: 68px;
-  height: 68px;
+  left: -32px;
+  top: -32px;
+  width: 64px;
+  height: 64px;
   pointer-events: auto;
   cursor: pointer;
   background: none;
@@ -513,92 +457,80 @@ html[data-theme="night"] {
 }
 .cdx-reticle-core svg {
   display: block;
-  width: 68px;
-  height: 68px;
+  width: 64px;
+  height: 64px;
   overflow: visible;
 }
 .cdx-reticle-brackets {
-  stroke: rgba(154, 236, 240, 0.85);
-  stroke-width: 1.35;
+  stroke: rgba(230, 240, 238, 0.42);
+  stroke-width: 0.9;
   fill: none;
-  stroke-linecap: round;
-  transition: stroke 0.16s;
+  stroke-linecap: square;
+  transition: stroke 0.16s var(--c-ease), stroke-width 0.16s var(--c-ease);
+}
+.cdx-reticle-core:hover .cdx-reticle-brackets {
+  stroke: rgba(230, 240, 238, 0.78);
 }
 .cdx-reticle.scanning .cdx-reticle-brackets {
-  stroke: var(--cdx-jade);
-}
-.cdx-reticle-track {
-  fill: none;
-  stroke: rgba(130, 224, 212, 0.18);
-  stroke-width: 1.25;
+  stroke: var(--c-atp);
+  stroke-width: 1.05;
 }
 .cdx-reticle-ring {
   fill: none;
-  stroke: var(--cdx-jade);
-  stroke-width: 2.3;
-  stroke-linecap: round;
+  stroke: var(--c-atp);
+  stroke-width: 1.25;
+  stroke-linecap: butt;
   transform: rotate(-90deg);
-  transform-origin: 34px 34px;
+  transform-origin: 32px 32px;
+  opacity: 0;
+  transition: opacity 0.14s var(--c-ease);
+}
+.cdx-reticle.scanning .cdx-reticle-ring {
+  opacity: 0.92;
 }
 
-/* Sleek hairline smoked dark-glass readout pill beneath the optical reticle */
-.cdx-reticle-tag {
+/* Single frameless monospace label — revealed ONLY while actively scanning */
+.cdx-reticle-label {
   position: absolute;
   left: 0;
-  top: 38px;
+  top: 36px;
   transform: translateX(-50%);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  text-align: center;
-  gap: 2px;
-  padding: 4px 9px;
-  border-radius: 9px;
-  background: rgba(6, 16, 24, 0.72);
-  border: 1px solid rgba(130, 224, 212, 0.24);
-  box-shadow: 0 4px 14px rgba(2, 9, 15, 0.42);
   white-space: nowrap;
   pointer-events: none;
-  text-shadow: var(--cdx-text-shadow);
-}
-.cdx-reticle-title {
-  font-size: 11.5px;
-  font-weight: 700;
-  color: var(--cdx-ink);
-  letter-spacing: 0.02em;
-  padding-bottom: 2px;
-  border-bottom: 1px solid rgba(130, 224, 212, 0.26);
-}
-.cdx-reticle-title.cipher {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  color: var(--cdx-cyan);
-  letter-spacing: 0.06em;
-}
-.cdx-reticle-meta {
-  display: flex;
-  align-items: center;
-  gap: 6px;
+  font-family: var(--c-mono);
   font-size: 10.5px;
-  color: var(--cdx-ink-soft);
-  font-variant-numeric: tabular-nums;
+  font-weight: 400;
+  letter-spacing: 0.05em;
+  color: var(--c-ink);
+  text-shadow: var(--c-shadow);
+  opacity: 0;
+  transition: opacity 0.16s var(--c-ease);
 }
-.cdx-key-pill {
-  display: inline-grid;
-  place-items: center;
-  min-width: 18px;
-  height: 17px;
-  padding: 0 5px;
-  border-radius: 5px;
-  background: rgba(76, 224, 192, 0.22);
-  border: 1px solid rgba(76, 224, 192, 0.55);
-  color: var(--cdx-jade);
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.03em;
-  text-shadow: none;
+.cdx-reticle.scanning .cdx-reticle-label {
+  opacity: 0.94;
 }
 
-/* ----------------------------------------------------- Chemotactic Sensor+ Indicator */
+/* Subtle 120ms optical shutter glint on photo retakes (zero toast spam) */
+.cdx-shutter-glint {
+  position: fixed;
+  left: var(--gx, -9999px);
+  top: var(--gy, -9999px);
+  width: 56px;
+  height: 56px;
+  margin: -28px 0 0 -28px;
+  border: 1px solid rgba(230, 240, 238, 0.88);
+  border-radius: 2px;
+  pointer-events: none;
+  opacity: 0;
+  transform: scale(1.08);
+  transition: opacity 0.12s ease-out, transform 0.12s ease-out;
+}
+.cdx-shutter-glint.flash {
+  opacity: 0.92;
+  transform: scale(0.95);
+}
+
+/* ----------------------------------------------------- Whisper Hairline Tracker */
 .cdx-sensor {
   position: fixed;
   left: 0;
@@ -607,137 +539,130 @@ html[data-theme="night"] {
   height: 0;
   opacity: 0;
   will-change: transform, opacity;
-  transition: opacity 0.2s ease;
+  transition: opacity 0.2s var(--c-ease);
 }
 .cdx-sensor.vis { opacity: 1; }
 
 .cdx-sensor-ring {
   position: absolute;
-  left: -17px;
-  top: -17px;
-  width: 34px;
-  height: 34px;
+  left: -14px;
+  top: -14px;
+  width: 28px;
+  height: 28px;
   border-radius: 50%;
-  border: 1.6px solid var(--cdx-jade);
-  box-shadow: 0 0 12px rgba(76, 224, 192, 0.28);
+  border: 1px solid var(--c-atp);
   transform-origin: center;
 }
 .cdx-sensor-arrow {
   position: absolute;
-  left: -11px;
-  top: -11px;
-  width: 22px;
-  height: 22px;
+  left: -9px;
+  top: -9px;
+  width: 18px;
+  height: 18px;
   display: grid;
   place-items: center;
   transform-origin: center;
 }
 .cdx-sensor-arrow svg {
-  width: 20px;
-  height: 20px;
-  fill: var(--cdx-jade);
+  width: 14px;
+  height: 14px;
+  fill: var(--c-atp);
 }
 .cdx-sensor-label {
   position: absolute;
-  left: 22px;
-  top: -12px;
-  display: flex;
-  align-items: center;
+  left: 18px;
+  top: -8px;
+  display: inline-flex;
+  align-items: baseline;
   gap: 6px;
-  padding: 3px 9px;
-  border-radius: 999px;
-  background: var(--cdx-float-bg);
-  border: 1px solid var(--cdx-border-strong);
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--cdx-ink);
+  font-family: var(--c-mono);
+  font-size: 10.5px;
+  font-weight: 400;
+  color: var(--c-ink);
   white-space: nowrap;
-  box-shadow: var(--cdx-shadow-sm);
+  text-shadow: var(--c-shadow);
   font-variant-numeric: tabular-nums;
 }
 .cdx-sensor.flip-x .cdx-sensor-label {
   left: auto;
-  right: 22px;
+  right: 18px;
 }
 .cdx-sensor-label .cdx-s-dist {
-  color: var(--cdx-jade);
-  font-weight: 700;
+  color: var(--c-atp);
 }
 
 .cdx-sensor-search {
   position: fixed;
-  bottom: 60px;
+  bottom: 18px;
   right: 18px;
   display: none;
   align-items: center;
-  gap: 8px;
-  padding: 6px 12px;
-  border-radius: 999px;
-  background: var(--cdx-float-bg);
-  border: 1px solid var(--cdx-border-strong);
-  font-size: 11.5px;
-  font-weight: 600;
-  color: var(--cdx-ink);
-  box-shadow: var(--cdx-shadow-sm);
+  gap: 7px;
+  padding: 2px 0 3px;
+  border-bottom: 1px solid var(--c-line);
+  font-family: var(--c-mono);
+  font-size: 10.5px;
+  font-weight: 400;
+  letter-spacing: 0.04em;
+  color: var(--c-dim);
+  text-shadow: var(--c-shadow);
 }
 .cdx-sensor-search.vis { display: inline-flex; }
 .cdx-pulse-dot {
-  width: 7px;
-  height: 7px;
+  width: 5px;
+  height: 5px;
   border-radius: 50%;
-  background: var(--cdx-jade);
-  animation: cdx-pulse 1.5s ease-in-out infinite;
+  background: var(--c-atp);
+  animation: cdx-pulse 2.2s ease-in-out infinite;
 }
 @keyframes cdx-pulse {
-  0%, 100% { transform: scale(0.85); opacity: 0.5; }
-  50% { transform: scale(1.25); opacity: 1; }
+  0%, 100% { opacity: 0.36; }
+  50% { opacity: 0.95; }
 }
 
-/* ----------------------------------------------------- Darkfield Slide Toast & Sight Ping */
+/* ----------------------------------------------------- Quiet Frameless Film-Plate Whisper Toast */
 .cdx-toast-host {
   position: fixed;
-  top: 16px;
+  top: 48px;
   left: 50%;
   transform: translateX(-50%);
   z-index: 32;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   pointer-events: none;
-  max-width: min(460px, calc(100vw - 28px));
-  font-family: var(--font, "Avenir Next", "Helvetica Neue", Inter, sans-serif);
+  font-family: var(--c-font);
 }
 
 .cdx-toast {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: 12px;
-  padding: 8px 12px 8px 8px;
-  border-radius: 13px;
-  background: var(--cdx-float-bg);
-  border: 1px solid var(--cdx-border-strong);
-  box-shadow: var(--cdx-shadow);
-  color: var(--cdx-ink);
+  gap: 10px;
+  padding: 4px 10px 5px 4px;
+  border: 0;
+  border-bottom: 1px solid var(--c-line-hi);
+  background: var(--c-plate-soft);
+  border-radius: 2px;
+  color: var(--c-ink);
+  cursor: pointer;
   pointer-events: auto;
-  transform: translateY(-16px);
+  transform: translateY(-8px);
   opacity: 0;
-  transition: transform 0.26s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.24s ease;
+  transition: transform 0.24s var(--c-ease), opacity 0.22s var(--c-ease);
 }
 .cdx-toast.show {
   transform: translateY(0);
   opacity: 1;
 }
-
 .cdx-toast-thumb {
-  position: relative;
-  width: 58px;
-  height: 58px;
-  border-radius: 9px;
+  width: 36px;
+  height: 36px;
+  border-radius: 2px;
   overflow: hidden;
   flex: none;
-  background: #081520;
-  border: 1px solid rgba(130, 224, 212, 0.26);
+  background: #060d13;
+  border: 1px solid var(--c-line);
 }
 .cdx-toast-thumb img {
   display: block;
@@ -745,114 +670,24 @@ html[data-theme="night"] {
   height: 100%;
   object-fit: cover;
 }
-.cdx-toast-body {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  min-width: 0;
-}
 .cdx-toast-name {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-}
-.cdx-toast-name strong {
-  font-size: 14px;
-  font-weight: 700;
-  color: var(--cdx-ink);
+  font-size: 12.5px;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  color: var(--c-ink);
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  text-shadow: var(--c-shadow);
 }
-.cdx-toast-meta {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
+.cdx-toast-dna {
+  font-family: var(--c-mono);
   font-size: 11px;
-}
-.cdx-dna-orb {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 2px 8px 2px 5px;
-  border-radius: 999px;
-  background: rgba(76, 224, 192, 0.18);
-  border: 1px solid rgba(76, 224, 192, 0.5);
-  color: var(--cdx-jade);
-  font-weight: 700;
+  font-weight: 500;
+  color: var(--c-dna);
   font-variant-numeric: tabular-nums;
-}
-.cdx-dna-orb svg { display: block; width: 13px; height: 13px; }
-.cdx-pips-3 {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-.cdx-pip {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: rgba(148, 184, 194, 0.22);
-  border: 1px solid rgba(148, 184, 194, 0.28);
-}
-.cdx-pip.s1 { background: var(--cdx-cyan); border-color: var(--cdx-cyan); }
-.cdx-pip.s2 { background: var(--cdx-jade); border-color: var(--cdx-jade); }
-.cdx-pip.s3 { background: var(--cdx-orchid); border-color: var(--cdx-amber); }
-
-.cdx-toast-disc {
-  font-size: 10.5px;
-  font-weight: 700;
-  color: var(--cdx-amber);
-}
-.cdx-toast-btn {
-  margin-left: 2px;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 7px 10px;
-  border-radius: 9px;
-  border: 1px solid var(--cdx-border);
-  background: rgba(16, 33, 48, 0.9);
-  color: var(--cdx-ink);
-  font: 600 11px/1 var(--font, sans-serif);
-  cursor: pointer;
   white-space: nowrap;
-  flex: none;
-  transition: border-color 0.15s, background 0.15s;
-}
-.cdx-toast-btn:hover {
-  border-color: var(--cdx-border-strong);
-  background: rgba(22, 46, 65, 0.96);
 }
 
-.cdx-sight-ping {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 5px 12px;
-  border-radius: 999px;
-  background: var(--cdx-float-bg);
-  border: 1px solid var(--cdx-border);
-  box-shadow: var(--cdx-shadow-sm);
-  color: var(--cdx-ink);
-  font-size: 11.5px;
-  font-weight: 600;
-  opacity: 0;
-  transform: translateY(-10px);
-  transition: opacity 0.22s ease, transform 0.22s ease;
-}
-.cdx-sight-ping.show {
-  opacity: 1;
-  transform: translateY(0);
-}
-.cdx-sight-ping code {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  color: var(--cdx-cyan);
-  font-weight: 700;
-}
-
-/* ----------------------------------------------------- Corner Trigger Chip */
+/* ----------------------------------------------------- Corner Trigger (hidden when HUD owns dock) */
 .cdx-corner-chip {
   position: fixed;
   right: 18px;
@@ -860,263 +695,214 @@ html[data-theme="night"] {
   z-index: 26;
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  padding: 7px 12px;
-  border-radius: 999px;
-  border: 1px solid var(--cdx-border);
-  background: var(--cdx-float-bg);
-  color: var(--cdx-ink);
-  font: 600 12px/1 var(--font, sans-serif);
-  box-shadow: var(--cdx-shadow-sm);
+  gap: 7px;
+  padding: 6px 10px;
+  border-radius: 2px;
+  border: 1px solid var(--c-line);
+  background: var(--c-plate);
+  color: var(--c-ink);
+  font: 500 11px/1 var(--c-font);
+  letter-spacing: 0.06em;
   cursor: pointer;
   pointer-events: auto;
-  transition: transform 0.15s, border-color 0.15s, background 0.15s;
+  transition: border-color 0.16s var(--c-ease);
 }
-.cdx-corner-chip:hover {
-  border-color: var(--cdx-border-strong);
-  background: rgba(16, 34, 49, 0.96);
-  transform: translateY(-1px);
-}
+.cdx-corner-chip:hover { border-color: var(--c-line-hi); }
 .cdx-corner-chip .cdx-chip-count {
-  color: var(--cdx-jade);
-  font-weight: 700;
+  font-family: var(--c-mono);
+  color: var(--c-atp);
   font-variant-numeric: tabular-nums;
 }
 .cdx-corner-chip .cdx-chip-dot {
-  width: 7px;
-  height: 7px;
+  width: 5px;
+  height: 5px;
   border-radius: 50%;
-  background: var(--cdx-jade);
+  background: var(--c-dna);
   display: none;
 }
 .cdx-corner-chip.has-new .cdx-chip-dot { display: inline-block; }
 
-/* ----------------------------------------------------- Honesty Chips & Badges */
-.cdx-gem-pill {
+/* ----------------------------------------------------- Sharp 2px Honesty Tag */
+.cdx-honesty-tag {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 3px 8px 3px 6px;
-  border-radius: 999px;
-  font-size: 10.5px;
-  font-weight: 700;
-  letter-spacing: 0.02em;
+  padding: 2px 6px 2px 5px;
+  border-radius: 2px;
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.03em;
   white-space: nowrap;
-  border: 1px solid rgba(130, 224, 212, 0.18);
-  background: rgba(16, 33, 48, 0.86);
-  color: var(--cdx-ink);
+  border: 1px solid var(--c-line);
+  background: rgba(6, 13, 19, 0.72);
+  color: var(--c-dim);
 }
-.cdx-gem-pill svg { display: block; flex: none; }
-.cdx-gem-pill.established { border-color: rgba(76, 224, 192, 0.36); color: #7ef0d6; }
-.cdx-gem-pill.debated { border-color: rgba(242, 186, 73, 0.4); color: #f8d27d; }
-.cdx-gem-pill.hypothesis { border-color: rgba(183, 139, 250, 0.4); color: #d3baff; }
-.cdx-gem-pill.staging { border-color: rgba(242, 148, 86, 0.42); color: #f9ba8f; }
-.cdx-gem-pill.invention { border-color: rgba(240, 106, 122, 0.42); color: #ff9eb0; }
-.cdx-gem-pill.road { border-color: rgba(212, 134, 206, 0.42); color: #f0b2ea; }
+.cdx-honesty-tag svg { display: block; flex: none; }
+.cdx-honesty-tag.established { border-color: rgba(106, 212, 188, 0.34); color: var(--c-atp); }
+.cdx-honesty-tag.debated { border-color: rgba(229, 186, 98, 0.36); color: var(--c-dna); }
+.cdx-honesty-tag.hypothesis { border-color: rgba(179, 148, 230, 0.36); color: var(--c-pmf); }
+.cdx-honesty-tag.staging { border-color: rgba(214, 152, 104, 0.38); color: #dfb18c; }
+.cdx-honesty-tag.invention { border-color: rgba(224, 108, 117, 0.38); color: #e89aa1; }
+.cdx-honesty-tag.road { border-color: rgba(199, 140, 192, 0.38); color: #d8a8d2; }
 
-/* ----------------------------------------------------- Field Codex Drawer Modal */
+/* ----------------------------------------------------- Archival Plate Cabinet Modal */
 .cdx-drawer-backdrop {
   position: fixed;
   inset: 0;
   z-index: 75;
   display: none;
   place-items: center;
-  padding: 18px;
-  background: var(--cdx-backdrop);
-  font-family: var(--font, "Avenir Next", "Helvetica Neue", Inter, sans-serif);
-  color: var(--cdx-ink);
+  padding: 16px;
+  background: var(--plate-veil, rgba(4, 9, 14, 0.74));
+  font-family: var(--c-font);
+  font-weight: 400;
+  color: var(--c-ink);
+  user-select: none;
 }
 .cdx-drawer-backdrop.open { display: grid; }
 
 .cdx-drawer {
   width: min(1180px, 100%);
-  height: min(770px, calc(100vh - 36px));
+  height: min(748px, calc(100vh - 32px));
   display: flex;
   flex-direction: column;
-  border-radius: 16px;
-  background: var(--cdx-surface);
-  border: 1px solid var(--cdx-border);
-  box-shadow: var(--cdx-shadow);
+  border-radius: 2px;
+  background: var(--c-plate);
+  border: 1px solid var(--c-line);
   overflow: hidden;
 }
 
+/* Single 44px Hairline Header Bar (Title · Tabs · Replay · Close) */
 .cdx-header {
+  height: 44px;
   display: flex;
-  align-items: center;
+  align-items: stretch;
   justify-content: space-between;
   gap: 14px;
-  padding: 12px 18px;
-  border-bottom: 1px solid var(--cdx-border);
-  background: rgba(8, 18, 28, 0.92);
+  padding: 0 16px;
+  border-bottom: 1px solid var(--c-line);
+  background: var(--c-plate-deep);
+  flex: none;
 }
 .cdx-header-left {
   display: flex;
   align-items: center;
-  gap: 12px;
-  min-width: 0;
-}
-.cdx-header-emblem {
-  width: 34px;
-  height: 34px;
-  border-radius: 10px;
-  display: grid;
-  place-items: center;
-  background: rgba(76, 224, 192, 0.12);
-  border: 1px solid rgba(76, 224, 192, 0.34);
-  color: var(--cdx-jade);
+  gap: 8px;
   flex: none;
 }
-.cdx-header-emblem svg { display: block; width: 20px; height: 20px; }
-.cdx-title-group {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
+.cdx-kicker {
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--c-ink);
 }
-.cdx-title {
-  margin: 0;
-  font-size: 16.5px;
-  font-weight: 700;
-  letter-spacing: 0.02em;
-  color: var(--cdx-ink);
+.cdx-dot-sep {
+  color: var(--c-quiet);
+  font-size: 11px;
 }
-.cdx-subtitle {
-  font-size: 11.5px;
-  color: var(--cdx-ink-soft);
+.cdx-count {
+  font-family: var(--c-mono);
+  font-size: 11px;
+  color: var(--c-dim);
   font-variant-numeric: tabular-nums;
 }
-.cdx-progress-bar {
-  width: 150px;
-  height: 6px;
-  border-radius: 999px;
-  background: rgba(130, 224, 212, 0.12);
-  overflow: hidden;
+
+.cdx-tabs {
   display: flex;
+  align-items: stretch;
+  gap: 2px;
+  overflow-x: auto;
+  scrollbar-width: none;
 }
-.cdx-pb-seq { background: linear-gradient(90deg, #b78bfa, #f2ba49); height: 100%; transition: width 0.25s; }
-.cdx-pb-scan { background: var(--cdx-jade); height: 100%; transition: width 0.25s; }
-.cdx-pb-sight { background: rgba(94, 228, 245, 0.42); height: 100%; transition: width 0.25s; }
+.cdx-tabs::-webkit-scrollbar { display: none; }
+
+.cdx-tab {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 10px;
+  border: 0;
+  border-bottom: 1.5px solid transparent;
+  background: transparent;
+  color: var(--c-quiet);
+  font: 400 11.5px/1 var(--c-font);
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color 0.16s var(--c-ease), border-color 0.16s var(--c-ease);
+}
+.cdx-tab:hover { color: var(--c-dim); }
+.cdx-tab.active {
+  color: var(--c-ink);
+  font-weight: 500;
+  border-bottom-color: var(--c-atp);
+}
 
 .cdx-header-right {
   display: flex;
   align-items: center;
   gap: 10px;
+  flex: none;
 }
-.cdx-active-track-pill {
-  display: inline-flex;
+.cdx-active-track {
+  display: none;
   align-items: center;
-  gap: 7px;
-  padding: 5px 10px;
-  border-radius: 999px;
-  background: var(--cdx-jade-soft);
-  border: 1px solid var(--cdx-border-strong);
-  font-size: 11.5px;
-  font-weight: 600;
-  color: var(--cdx-ink);
+  gap: 6px;
+  font-family: var(--c-mono);
+  font-size: 10.5px;
+  color: var(--c-atp);
 }
-.cdx-active-track-pill button {
+.cdx-active-track.vis { display: inline-flex; }
+.cdx-active-track button {
   border: 0;
   background: none;
-  color: var(--cdx-ink-soft);
+  color: var(--c-quiet);
   font-size: 14px;
   line-height: 1;
   cursor: pointer;
   padding: 0 2px;
 }
-.cdx-close-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 6px 11px;
-  border-radius: 9px;
-  border: 1px solid var(--cdx-border);
-  background: var(--cdx-card);
-  color: var(--cdx-ink);
-  font: 600 12px/1 var(--font, sans-serif);
-  cursor: pointer;
-  transition: border-color 0.15s;
-}
-.cdx-close-btn:hover { border-color: var(--cdx-border-strong); }
+.cdx-active-track button:hover { color: var(--c-ink); }
 
-/* Tabs & Filter Bar */
-.cdx-nav {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 10px;
-  padding: 9px 18px;
-  border-bottom: 1px solid var(--cdx-border);
-  background: rgba(11, 23, 35, 0.88);
-}
-.cdx-tabs {
-  display: flex;
+.cdx-morning-btn {
+  display: none;
   align-items: center;
   gap: 5px;
-  flex-wrap: wrap;
-}
-.cdx-tab {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 6px 11px;
-  border-radius: 999px;
-  border: 1px solid transparent;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 2px;
+  border: 1px solid var(--c-line);
   background: transparent;
-  color: var(--cdx-ink-soft);
-  font: 600 12px/1 var(--font, sans-serif);
+  color: var(--c-dim);
+  font: 400 10.5px/1 var(--c-font);
+  letter-spacing: 0.04em;
   cursor: pointer;
-  transition: background 0.15s, color 0.15s, border-color 0.15s;
+  white-space: nowrap;
+  transition: border-color 0.16s var(--c-ease), color 0.16s var(--c-ease);
 }
-.cdx-tab:hover {
-  color: var(--cdx-ink);
-  background: rgba(130, 224, 212, 0.08);
-}
-.cdx-tab.active {
-  background: rgba(76, 224, 192, 0.18);
-  border-color: rgba(76, 224, 192, 0.48);
-  color: var(--cdx-ink);
-}
-.cdx-tab-cnt {
-  font-size: 10.5px;
-  color: var(--cdx-jade);
-  font-variant-numeric: tabular-nums;
+.cdx-morning-btn.vis { display: inline-flex; }
+.cdx-morning-btn:hover {
+  border-color: var(--c-line-hi);
+  color: var(--c-ink);
 }
 
-.cdx-filters {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-.cdx-search {
-  width: 176px;
-  padding: 5px 11px;
-  border-radius: 999px;
-  border: 1px solid var(--cdx-border);
-  background: var(--cdx-input-bg);
-  color: var(--cdx-ink);
-  font: 500 11.5px/1.2 var(--font, sans-serif);
-  outline: none;
-}
-.cdx-search::placeholder { color: var(--cdx-ink-dim); }
-.cdx-search:focus { border-color: var(--cdx-border-strong); }
-.cdx-filter-pills {
-  display: inline-flex;
-  gap: 4px;
-}
-.cdx-fpill {
-  padding: 5px 9px;
-  border-radius: 999px;
-  border: 1px solid var(--cdx-border);
+.cdx-close-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: 2px;
+  border: 1px solid transparent;
   background: transparent;
-  color: var(--cdx-ink-soft);
-  font: 600 11px/1 var(--font, sans-serif);
+  color: var(--c-dim);
+  font: 300 19px/1 var(--c-font);
   cursor: pointer;
+  transition: color 0.16s var(--c-ease), border-color 0.16s var(--c-ease);
 }
-.cdx-fpill.active {
-  background: var(--cdx-jade-soft);
-  border-color: var(--cdx-border-strong);
-  color: var(--cdx-jade);
+.cdx-close-btn:hover {
+  color: var(--c-ink);
+  border-color: var(--c-line);
 }
 
 /* Main Split Workspace */
@@ -1124,55 +910,53 @@ html[data-theme="night"] {
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: minmax(0, 1.48fr) minmax(320px, 0.92fr);
+  grid-template-columns: minmax(0, 1.54fr) minmax(308px, 0.88fr);
 }
 
 .cdx-grid-pane {
   overflow-y: auto;
-  padding: 14px 16px 20px;
-  border-right: 1px solid var(--cdx-border);
+  padding: 16px 18px 20px;
+  border-right: 1px solid var(--c-line);
 }
 .cdx-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(158px, 1fr));
-  gap: 11px;
+  grid-template-columns: repeat(auto-fill, minmax(156px, 1fr));
+  gap: 10px;
 }
 .cdx-empty {
   padding: 36px 20px;
   text-align: center;
-  color: var(--cdx-ink-soft);
-  font-size: 13px;
+  color: var(--c-quiet);
+  font-size: 12px;
 }
 
-/* Plate-Dominant Specimen Card (~85% plate, minimal 1-line footer) */
+/* Archival Specimen Plate Card (Zero Corner Badges — Only 3 Tiny Stage Dots) */
 .cdx-card {
   position: relative;
   display: flex;
   flex-direction: column;
   text-align: left;
   padding: 0;
-  border-radius: 11px;
-  border: 1px solid var(--cdx-border);
-  background: var(--cdx-card);
-  color: var(--cdx-ink);
+  border-radius: 2px;
+  border: 1px solid var(--c-line);
+  background: var(--c-plate-deep);
+  color: var(--c-ink);
   overflow: hidden;
   cursor: pointer;
-  transition: transform 0.14s, border-color 0.14s, box-shadow 0.14s;
+  transition: border-color 0.16s var(--c-ease), transform 0.16s var(--c-ease);
 }
 .cdx-card:hover {
-  transform: translateY(-2px);
-  border-color: var(--cdx-border-strong);
-  background: var(--cdx-card-hover);
+  border-color: var(--c-line-hi);
+  transform: translateY(-1px);
 }
 .cdx-card.selected {
-  border-color: var(--cdx-jade);
-  box-shadow: 0 0 0 1px var(--cdx-jade), 0 8px 22px rgba(76, 224, 192, 0.16);
+  border-color: var(--c-atp);
 }
 .cdx-card-plate {
   position: relative;
   width: 100%;
   aspect-ratio: 160 / 112;
-  background: #081520;
+  background: #060d13;
   overflow: hidden;
 }
 .cdx-card-plate img {
@@ -1181,68 +965,52 @@ html[data-theme="night"] {
   height: 100%;
   object-fit: cover;
 }
-.cdx-card-ring {
-  position: absolute;
-  top: 6px;
-  left: 6px;
-  width: 22px;
-  height: 22px;
-  pointer-events: none;
-}
-.cdx-card-ring svg { display: block; }
-
-.cdx-card-trophic {
+.cdx-stage-dots {
   position: absolute;
   top: 6px;
   right: 6px;
-  width: 22px;
-  height: 22px;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  pointer-events: none;
+}
+.cdx-sdot {
+  width: 4px;
+  height: 4px;
   border-radius: 50%;
-  display: grid;
-  place-items: center;
-  background: rgba(7, 16, 25, 0.8);
-  border: 1px solid rgba(130, 224, 212, 0.24);
-  color: var(--cdx-ink-soft);
+  background: rgba(214, 236, 232, 0.16);
 }
-.cdx-card-trophic svg { display: block; width: 13px; height: 13px; }
-.cdx-card-trophic.photo { color: var(--cdx-jade); border-color: rgba(76, 224, 192, 0.42); }
-.cdx-card-trophic.predator { color: var(--cdx-coral); border-color: rgba(240, 106, 122, 0.45); }
-.cdx-card-trophic.phage { color: var(--cdx-orchid); border-color: rgba(183, 139, 250, 0.45); }
-.cdx-card-trophic.forager { color: var(--cdx-cyan); border-color: rgba(94, 228, 245, 0.36); }
-.cdx-card-trophic.struct { color: #b5ddd4; border-color: rgba(181, 221, 212, 0.32); }
-.cdx-card-trophic.phenom { color: var(--cdx-amber); border-color: rgba(242, 186, 73, 0.42); }
-.cdx-card-trophic.tracked {
-  box-shadow: 0 0 0 2px var(--cdx-jade);
-}
+.cdx-sdot.s1 { background: var(--c-cyan); }
+.cdx-sdot.s2 { background: var(--c-atp); }
+.cdx-sdot.s3 { background: var(--c-pmf); }
 
 .cdx-card-foot {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   justify-content: space-between;
   gap: 6px;
   padding: 6px 8px;
-  background: rgba(8, 18, 28, 0.94);
-  border-top: 1px solid rgba(130, 224, 212, 0.1);
+  background: var(--c-plate-deep);
+  border-top: 1px solid rgba(214, 236, 232, 0.08);
 }
 .cdx-card-name {
-  font-size: 11.5px;
-  font-weight: 700;
-  color: var(--cdx-ink);
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--c-ink);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
   min-width: 0;
 }
-.cdx-card-name.cipher {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  color: var(--cdx-cyan);
-  font-size: 10.5px;
-  letter-spacing: 0.03em;
+.cdx-card-name.muted {
+  font-weight: 400;
+  color: var(--c-quiet);
+  letter-spacing: 0.04em;
 }
 .cdx-card-um {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 10px;
-  color: var(--cdx-ink-soft);
+  font-family: var(--c-mono);
+  font-size: 9.5px;
+  color: var(--c-quiet);
   white-space: nowrap;
   flex: none;
 }
@@ -1252,58 +1020,51 @@ html[data-theme="night"] {
   display: none;
   flex-direction: column;
   min-height: 0;
-  border-right: 1px solid var(--cdx-border);
-  background: radial-gradient(circle at 48% 36%, rgba(16, 36, 52, 0.94), rgba(7, 16, 25, 0.98));
+  border-right: 1px solid var(--c-line);
+  background: radial-gradient(circle at 48% 36%, rgba(12, 26, 36, 0.88), rgba(4, 10, 15, 0.98));
 }
 .cdx-web-bar {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 8px;
-  padding: 9px 14px;
-  border-bottom: 1px solid var(--cdx-border);
-  background: rgba(8, 19, 29, 0.88);
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--c-line);
+  background: var(--c-plate-deep);
 }
 .cdx-web-legend {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 14px;
   flex-wrap: wrap;
 }
 .cdx-flow-btn {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 4px 9px;
-  border-radius: 999px;
-  border: 1px solid var(--cdx-border);
-  background: rgba(12, 26, 39, 0.86);
-  color: var(--cdx-ink-soft);
-  font: 600 11px/1 var(--font, sans-serif);
+  padding: 3px 0;
+  border: 0;
+  border-bottom: 1px solid transparent;
+  background: transparent;
+  color: var(--c-quiet);
+  font: 400 11px/1 var(--c-font);
+  letter-spacing: 0.04em;
   cursor: pointer;
-  transition: border-color 0.14s, color 0.14s, background 0.14s;
+  transition: color 0.15s var(--c-ease), border-color 0.15s var(--c-ease);
 }
-.cdx-flow-btn:hover { color: var(--cdx-ink); border-color: var(--cdx-border-strong); }
+.cdx-flow-btn:hover { color: var(--c-dim); }
 .cdx-flow-btn.active {
-  color: var(--cdx-ink);
-  border-color: var(--fc, var(--cdx-jade));
-  background: rgba(76, 224, 192, 0.14);
+  color: var(--c-ink);
+  border-bottom-color: var(--fc, var(--c-atp));
 }
 .cdx-flow-dot {
-  width: 7px;
-  height: 7px;
+  width: 5px;
+  height: 5px;
   border-radius: 50%;
-  background: var(--fc, var(--cdx-jade));
-}
-.cdx-web-hint {
-  font-size: 11px;
-  color: var(--cdx-ink-dim);
+  background: var(--fc, var(--c-atp));
 }
 .cdx-web-canvas {
   flex: 1;
   min-height: 0;
-  padding: 8px 10px;
+  padding: 8px 12px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1315,43 +1076,37 @@ html[data-theme="night"] {
   max-height: 580px;
   display: block;
 }
-.cdx-web-node {
-  cursor: pointer;
-}
+.cdx-web-node { cursor: pointer; }
 .cdx-web-node:hover .cdx-web-node-ring {
-  stroke: var(--cdx-jade);
-  stroke-width: 2.4;
+  stroke: var(--c-atp);
+  stroke-width: 1.8;
 }
 .cdx-web-node.selected .cdx-web-node-ring {
-  stroke: #ffffff;
-  stroke-width: 2.5;
+  stroke: var(--c-ink);
+  stroke-width: 2;
 }
-.cdx-web-edge {
-  transition: opacity 0.16s ease;
-}
+.cdx-web-edge { transition: opacity 0.16s var(--c-ease); }
 
-/* ----------------------------------------------------- Visual-First Specimen Inspector */
+/* ----------------------------------------------------- Archival Specimen Inspector */
 .cdx-inspector {
   overflow-y: auto;
-  padding: 15px 18px 20px;
+  padding: 16px 18px 18px;
   display: flex;
   flex-direction: column;
-  gap: 11px;
-  background: rgba(8, 18, 28, 0.72);
+  gap: 12px;
+  background: var(--c-plate-deep);
 }
-.cdx-inspector > * {
-  flex-shrink: 0;
-}
+.cdx-inspector > * { flex-shrink: 0; }
 
 .cdx-plate-hero {
   position: relative;
   width: 100%;
   aspect-ratio: 160 / 112;
-  max-height: 210px;
-  border-radius: 12px;
+  max-height: 206px;
+  border-radius: 2px;
   overflow: hidden;
-  border: 1px solid rgba(130, 224, 212, 0.26);
-  background: #081520;
+  border: 1px solid var(--c-line);
+  background: #060d13;
 }
 .cdx-plate-hero img {
   display: block;
@@ -1359,30 +1114,8 @@ html[data-theme="night"] {
   height: 100%;
   object-fit: contain;
 }
-.cdx-plate-hero.live-photo img {
-  object-fit: cover;
-}
-.cdx-plate-reticles {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-}
-.cdx-plate-top-left {
-  position: absolute;
-  top: 8px;
-  left: 8px;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 3px 8px 3px 4px;
-  border-radius: 999px;
-  background: rgba(6, 15, 24, 0.84);
-  border: 1px solid rgba(130, 224, 212, 0.24);
-  font-size: 10px;
-  font-weight: 700;
-  color: var(--cdx-ink);
-}
-.cdx-plate-top-left svg { display: block; }
+.cdx-plate-hero.live-photo img { object-fit: cover; }
+
 .cdx-plate-scale {
   position: absolute;
   right: 10px;
@@ -1392,29 +1125,17 @@ html[data-theme="night"] {
   align-items: center;
   gap: 2px;
   pointer-events: none;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: var(--c-mono);
   font-size: 9px;
-  font-weight: 700;
-  color: #bceef4;
-  text-shadow: var(--cdx-text-shadow);
+  font-weight: 500;
+  color: var(--c-ink);
+  text-shadow: var(--c-shadow);
 }
 .cdx-plate-scale-bar {
-  width: 28px;
+  width: 26px;
   height: 4px;
-  border: 1.2px solid #9be4ec;
+  border: 1px solid rgba(230, 240, 238, 0.8);
   border-top: 0;
-}
-.cdx-plate-cap-tag {
-  position: absolute;
-  left: 9px;
-  bottom: 8px;
-  padding: 2px 7px;
-  border-radius: 6px;
-  background: rgba(6, 15, 24, 0.78);
-  border: 1px solid rgba(130, 224, 212, 0.16);
-  font-size: 9.5px;
-  font-weight: 600;
-  color: var(--cdx-ink-soft);
 }
 
 .cdx-insp-head {
@@ -1430,16 +1151,17 @@ html[data-theme="night"] {
 }
 .cdx-insp-name {
   margin: 0;
-  font-size: 17.5px;
-  font-weight: 700;
-  color: var(--cdx-ink);
-  line-height: 1.2;
+  font-size: 16.5px;
+  font-weight: 500;
+  color: var(--c-ink);
+  line-height: 1.22;
+  letter-spacing: 0.01em;
 }
 .cdx-insp-size {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 11px;
-  font-weight: 700;
-  color: var(--cdx-cyan);
+  font-family: var(--c-mono);
+  font-size: 10.5px;
+  font-weight: 400;
+  color: var(--c-dim);
   white-space: nowrap;
 }
 .cdx-insp-subrow {
@@ -1450,20 +1172,21 @@ html[data-theme="night"] {
   gap: 6px;
 }
 .cdx-insp-latin {
-  font-size: 12px;
+  font-family: var(--c-serif);
+  font-size: 13px;
   font-style: italic;
-  color: var(--cdx-ink-soft);
+  color: var(--c-dim);
 }
 
-/* Visual Telemetry Strip: 24h Dial + Codon Blocks + Threat Gauge */
+/* Telemetry Strip (24h Dial + Codon Triplets + Threat) */
 .cdx-telemetry {
   display: grid;
   grid-template-columns: auto 1fr;
-  gap: 10px;
+  gap: 12px;
   padding: 10px;
-  border-radius: 12px;
-  background: rgba(11, 24, 36, 0.88);
-  border: 1px solid var(--cdx-border);
+  border-radius: 2px;
+  background: rgba(6, 13, 19, 0.72);
+  border: 1px solid var(--c-line);
   align-items: center;
 }
 .cdx-dial-wrap {
@@ -1475,10 +1198,10 @@ html[data-theme="night"] {
 .cdx-dial-svg { display: block; }
 .cdx-mini-lbl {
   font-size: 9.5px;
-  font-weight: 700;
-  letter-spacing: 0.1em;
+  font-weight: 500;
+  letter-spacing: 0.12em;
   text-transform: uppercase;
-  color: var(--cdx-ink-dim);
+  color: var(--c-quiet);
 }
 
 .cdx-tele-right {
@@ -1490,7 +1213,7 @@ html[data-theme="night"] {
 .cdx-codon-blocks {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   flex-wrap: wrap;
 }
 .cdx-triplet {
@@ -1499,11 +1222,11 @@ html[data-theme="night"] {
   align-items: center;
   gap: 2px;
   padding: 4px 5px;
-  border-radius: 7px;
-  background: rgba(7, 16, 25, 0.84);
-  border: 1px solid rgba(130, 224, 212, 0.18);
+  border-radius: 2px;
+  background: rgba(4, 10, 15, 0.85);
+  border: 1px solid var(--c-line);
 }
-.cdx-triplet.locked { opacity: 0.48; border-style: dashed; }
+.cdx-triplet.locked { opacity: 0.42; border-style: dashed; }
 .cdx-triplet-bars {
   display: flex;
   align-items: flex-end;
@@ -1518,26 +1241,24 @@ html[data-theme="night"] {
 .cdx-nt-bar::before {
   content: '';
   display: block;
-  width: 10px;
-  height: 7px;
-  border-radius: 2px;
-  background: var(--nt, #5ee4f5);
+  width: 9px;
+  height: 4px;
+  border-radius: 1px;
+  background: var(--nt, var(--c-cyan));
 }
-.cdx-nt-bar.dim::before {
-  background: rgba(148, 184, 194, 0.24);
-}
+.cdx-nt-bar.dim::before { background: rgba(214, 236, 232, 0.18); }
 .cdx-nt-bar i {
   font-style: normal;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 9.5px;
-  font-weight: 700;
-  color: var(--nt, var(--cdx-ink));
+  font-family: var(--c-mono);
+  font-size: 9px;
+  font-weight: 500;
+  color: var(--nt, var(--c-ink));
   line-height: 1;
 }
 .cdx-triplet-txt {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 9.5px;
-  color: var(--cdx-ink-soft);
+  font-family: var(--c-mono);
+  font-size: 9px;
+  color: var(--c-quiet);
   line-height: 1;
 }
 
@@ -1550,308 +1271,264 @@ html[data-theme="night"] {
 .cdx-threat-gauge {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 7px;
 }
 .cdx-threat-pips {
   display: flex;
   align-items: flex-end;
-  gap: 3px;
-  height: 16px;
+  gap: 2.5px;
+  height: 14px;
 }
 .cdx-tpip {
-  width: 5px;
-  height: 10px;
-  border-radius: 2px;
-  background: rgba(148, 184, 194, 0.18);
+  width: 4px;
+  height: 8px;
+  border-radius: 1px;
+  background: rgba(214, 236, 232, 0.14);
 }
-.cdx-tpip.on {
-  background: var(--pc, var(--cdx-amber));
-}
+.cdx-tpip.on { background: var(--pc, var(--c-dna)); }
 .cdx-threat-lbl {
-  font-size: 11px;
-  font-weight: 700;
-  color: var(--cdx-ink-soft);
-}
-.cdx-threat-gauge.safe .cdx-threat-lbl { color: var(--cdx-jade); }
-.cdx-threat-gauge.warn .cdx-threat-lbl { color: var(--cdx-amber); }
-.cdx-threat-gauge.danger .cdx-threat-lbl { color: var(--cdx-coral); }
-
-.cdx-role-tag {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 2px 7px;
-  border-radius: 999px;
-  background: rgba(16, 34, 49, 0.88);
-  border: 1px solid rgba(130, 224, 212, 0.2);
   font-size: 10.5px;
-  font-weight: 600;
-  color: var(--cdx-ink-soft);
+  font-weight: 500;
+  color: var(--c-dim);
 }
-.cdx-role-tag svg { display: block; width: 12px; height: 12px; }
+.cdx-threat-gauge.safe .cdx-threat-lbl { color: var(--c-atp); }
+.cdx-threat-gauge.warn .cdx-threat-lbl { color: var(--c-dna); }
+.cdx-threat-gauge.danger .cdx-threat-lbl { color: var(--c-danger); }
 
-/* Concise 1-line observation + Collapsible Field Notes */
+.cdx-role-plain {
+  font-size: 10.5px;
+  color: var(--c-quiet);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Concise 1-line summary / quiet unresolved cue */
 .cdx-obs-line {
   margin: 0;
-  font-size: 12.5px;
+  font-size: 12px;
   line-height: 1.5;
-  color: var(--cdx-ink);
+  color: var(--c-ink);
 }
-.cdx-locked-note {
-  padding: 9px 11px;
-  border-radius: 10px;
-  background: rgba(183, 139, 250, 0.1);
-  border: 1px solid rgba(183, 139, 250, 0.24);
+.cdx-unresolved-cue {
+  margin: 0;
+  padding-top: 6px;
+  border-top: 1px solid var(--c-line);
   font-size: 11.5px;
   line-height: 1.45;
-  color: var(--cdx-ink-soft);
+  color: var(--c-quiet);
 }
 
+/* Collapsible Field Notes */
 .cdx-details {
-  border-radius: 10px;
-  border: 1px solid var(--cdx-border);
-  background: rgba(11, 24, 36, 0.72);
+  border-radius: 2px;
+  border: 1px solid var(--c-line);
+  background: rgba(6, 13, 19, 0.55);
   overflow: hidden;
 }
 .cdx-details summary {
   display: flex;
   align-items: center;
-  gap: 7px;
-  padding: 9px 11px;
-  font-size: 11.5px;
-  font-weight: 700;
-  color: var(--cdx-ink-soft);
+  gap: 6px;
+  padding: 7px 10px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--c-dim);
   cursor: pointer;
   list-style: none;
-  user-select: none;
 }
 .cdx-details summary::-webkit-details-marker { display: none; }
-.cdx-details summary:hover { color: var(--cdx-ink); }
-.cdx-details summary svg { display: block; width: 14px; height: 14px; color: var(--cdx-jade); flex: none; }
+.cdx-details summary:hover { color: var(--c-ink); }
+.cdx-details summary svg { display: block; width: 12px; height: 12px; color: var(--c-atp); flex: none; }
 .cdx-details-caret {
   margin-left: auto;
-  font-size: 10px;
-  transition: transform 0.16s;
+  font-size: 9px;
+  color: var(--c-quiet);
+  transition: transform 0.16s var(--c-ease);
 }
 .cdx-details[open] .cdx-details-caret { transform: rotate(90deg); }
 .cdx-details-body {
-  padding: 0 11px 11px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  border-top: 1px solid rgba(130, 224, 212, 0.1);
-}
-.cdx-detail-block {
-  padding-top: 8px;
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-}
-.cdx-detail-block strong {
-  font-size: 10px;
-  font-weight: 800;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  color: var(--cdx-jade);
-}
-.cdx-detail-block p {
-  margin: 0;
-  font-size: 11.5px;
-  line-height: 1.5;
-  color: var(--cdx-ink-soft);
-}
-.cdx-detail-cite {
-  font-size: 10.5px;
-  color: var(--cdx-ink-dim);
-}
-
-/* Clickable Knowledge-Gate Evolution Medallions */
-.cdx-kg-section {
+  padding: 0 10px 10px;
   display: flex;
   flex-direction: column;
   gap: 7px;
+  border-top: 1px solid var(--c-line);
+}
+.cdx-detail-block {
+  padding-top: 7px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.cdx-detail-block strong {
+  font-size: 9.5px;
+  font-weight: 500;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--c-atp);
+}
+.cdx-detail-block p {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.48;
+  color: var(--c-dim);
+}
+
+/* Clickable Knowledge-Gate Evolution Links */
+.cdx-kg-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
 }
 .cdx-kg-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 7px;
+  gap: 6px;
 }
 .cdx-evo-medallion {
-  position: relative;
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 6px 9px 6px 7px;
-  border-radius: 10px;
-  border: 1px solid var(--cdx-border);
-  background: rgba(12, 26, 39, 0.9);
-  color: var(--cdx-ink);
+  padding: 6px 8px 6px 6px;
+  border-radius: 2px;
+  border: 1px solid var(--c-line);
+  background: rgba(6, 13, 19, 0.72);
+  color: var(--c-ink);
   text-align: left;
   cursor: default;
-  transition: border-color 0.15s, background 0.15s, transform 0.14s;
+  transition: border-color 0.16s var(--c-ease);
 }
 .cdx-evo-medallion.clickable { cursor: pointer; }
-.cdx-evo-medallion.clickable:hover {
-  border-color: var(--cdx-amber);
-  background: rgba(19, 39, 56, 0.96);
-  transform: translateY(-1px);
-}
+.cdx-evo-medallion.clickable:hover { border-color: var(--c-dna); }
 .cdx-evo-medallion.unlocked {
-  border-color: rgba(242, 186, 73, 0.42);
-  background: rgba(242, 186, 73, 0.08);
+  border-color: rgba(229, 186, 98, 0.36);
+  background: rgba(229, 186, 98, 0.06);
 }
 .cdx-evo-icon {
-  position: relative;
-  width: 34px;
-  height: 34px;
+  width: 28px;
+  height: 28px;
   border-radius: 50%;
   display: grid;
   place-items: center;
-  background: #081520;
-  border: 1px solid rgba(130, 224, 212, 0.24);
+  background: #060d13;
+  border: 1px solid var(--c-line);
   flex: none;
 }
-.cdx-evo-medallion:not(.unlocked) .cdx-evo-icon { opacity: 0.52; filter: grayscale(0.75); }
-.cdx-evo-medallion.unlocked .cdx-evo-icon { border-color: rgba(242, 186, 73, 0.65); }
-.cdx-evo-icon svg { display: block; width: 24px; height: 24px; }
-.cdx-disc-pip {
-  position: absolute;
-  top: -4px;
-  right: -6px;
-  padding: 1px 4px;
-  border-radius: 999px;
-  background: var(--cdx-amber);
-  color: #091520;
-  font-size: 8.5px;
-  font-weight: 800;
-  line-height: 1.1;
+.cdx-evo-medallion:not(.unlocked) .cdx-evo-icon { opacity: 0.48; filter: grayscale(0.8); }
+.cdx-evo-medallion.unlocked .cdx-evo-icon { border-color: rgba(229, 186, 98, 0.55); }
+.cdx-evo-icon svg { display: block; width: 20px; height: 20px; }
+.cdx-evo-text {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
 }
 .cdx-evo-lbl {
   font-size: 10.5px;
-  font-weight: 600;
-  line-height: 1.25;
-  color: var(--cdx-ink);
-  min-width: 0;
+  font-weight: 500;
+  line-height: 1.2;
+  color: var(--c-ink);
   overflow-wrap: break-word;
+}
+.cdx-evo-disc {
+  font-family: var(--c-mono);
+  font-size: 9px;
+  color: var(--c-dna);
 }
 
 .cdx-actions {
   margin-top: auto;
   padding-top: 4px;
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
 }
 .cdx-track-btn {
   width: 100%;
-  padding: 9px 14px;
-  border-radius: 10px;
-  border: 1px solid rgba(76, 224, 192, 0.6);
-  background: rgba(76, 224, 192, 0.18);
-  color: var(--cdx-jade);
-  font: 700 12.5px/1 var(--font, sans-serif);
+  padding: 8px 12px;
+  border-radius: 2px;
+  border: 1px solid var(--c-atp);
+  background: rgba(106, 212, 188, 0.12);
+  color: var(--c-ink);
+  font: 500 11.5px/1 var(--c-font);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
   cursor: pointer;
-  transition: background 0.15s, border-color 0.15s;
+  transition: background 0.16s var(--c-ease), border-color 0.16s var(--c-ease);
 }
-.cdx-track-btn:hover:not(:disabled) {
-  background: rgba(76, 224, 192, 0.28);
-  border-color: var(--cdx-jade);
-}
+.cdx-track-btn:hover { background: rgba(106, 212, 188, 0.22); }
 .cdx-track-btn.tracking {
-  background: rgba(240, 106, 122, 0.12);
-  border-color: rgba(240, 106, 122, 0.45);
-  color: #ff9eaa;
-}
-.cdx-track-btn:disabled {
-  opacity: 0.42;
-  cursor: not-allowed;
-  background: rgba(12, 25, 36, 0.7);
-  border-color: var(--cdx-border);
-  color: var(--cdx-ink-soft);
-}
-.cdx-track-hint {
-  font-size: 10.5px;
-  color: var(--cdx-ink-dim);
-  text-align: center;
+  border-color: var(--c-danger);
+  background: rgba(224, 108, 117, 0.12);
+  color: var(--c-ink);
 }
 
-/* ----------------------------------------------------- Visual-First Honesty Tab */
+/* ----------------------------------------------------- Notes (Honesty) Tab */
 .cdx-cheated-pane {
+  position: relative;
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 18px 20px 24px;
+  padding: 12px 16px 14px;
   display: flex;
   flex-direction: column;
-  gap: 14px;
-}
-.cdx-cheated-intro {
-  margin: 0;
-  max-width: 780px;
-  font-size: 12.5px;
-  line-height: 1.5;
-  color: var(--cdx-ink-soft);
 }
 .cdx-cheated-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(360px, 1fr));
-  gap: 13px;
+  grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
+  gap: 9px;
 }
 .cdx-cheat-card {
-  padding: 14px 15px;
-  border-radius: 13px;
-  background: var(--cdx-card);
-  border: 1px solid var(--cdx-border);
+  padding: 9px 12px;
+  border-radius: 2px;
+  background: var(--c-plate-deep);
+  border: 1px solid var(--c-line);
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 7px;
 }
 .cdx-cheat-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 8px;
 }
 .cdx-cheat-head h3 {
   margin: 0;
-  font-size: 14px;
-  font-weight: 700;
-  color: var(--cdx-ink);
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--c-ink);
 }
 .cdx-cheat-split {
   display: grid;
   grid-template-columns: 1fr auto 1fr;
   align-items: center;
-  gap: 8px;
-  padding: 10px 10px;
-  border-radius: 10px;
-  background: #081520;
-  border: 1px solid rgba(130, 224, 212, 0.14);
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 2px;
+  background: #060d13;
+  border: 1px solid rgba(214, 236, 232, 0.10);
 }
 .cdx-cheat-side {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 6px;
+  gap: 3px;
 }
 .cdx-cheat-side svg { display: block; }
 .cdx-cheat-side span {
-  font-size: 9.5px;
-  font-weight: 700;
-  letter-spacing: 0.08em;
+  font-size: 8.5px;
+  font-weight: 500;
+  letter-spacing: 0.1em;
   text-transform: uppercase;
-  color: var(--cdx-ink-soft);
+  color: var(--c-quiet);
 }
-.cdx-cheat-side.codon span { color: var(--cdx-jade); }
-.cdx-cheat-side.bio span { color: var(--cdx-amber); }
+.cdx-cheat-side.codon span { color: var(--c-atp); }
+.cdx-cheat-side.bio span { color: var(--c-dna); }
 .cdx-cheat-bridge {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 3px;
-  color: var(--cdx-ink-dim);
-  font-size: 13px;
-  font-weight: 700;
+  gap: 2px;
+  color: var(--c-quiet);
+  font-size: 11px;
 }
 .cdx-cheat-bullets {
   margin: 0;
@@ -1859,39 +1536,39 @@ html[data-theme="night"] {
   list-style: none;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 4px;
 }
 .cdx-cheat-bullets li {
-  display: flex;
+  display: grid;
+  grid-template-columns: 52px minmax(0, 1fr);
   align-items: baseline;
-  gap: 7px;
-  font-size: 11.5px;
-  line-height: 1.45;
-  color: var(--cdx-ink);
+  gap: 8px;
+  font-size: 10.8px;
+  line-height: 1.38;
+  color: var(--c-dim);
 }
 .cdx-cb-tag {
-  font-size: 9.5px;
-  font-weight: 800;
+  font-family: var(--c-mono);
+  font-size: 9.2px;
+  font-weight: 500;
   letter-spacing: 0.06em;
   text-transform: uppercase;
-  padding: 1px 6px;
-  border-radius: 5px;
-  white-space: nowrap;
-  flex: none;
 }
-.cdx-cb-tag.codon { background: var(--cdx-jade-soft); color: var(--cdx-jade); }
-.cdx-cb-tag.bio { background: var(--cdx-amber-soft); color: var(--cdx-amber); }
-.cdx-cb-tag.alt { background: var(--cdx-orchid-soft); color: var(--cdx-orchid); }
-.cdx-cheat-src {
-  font-size: 10.5px;
-  color: var(--cdx-ink-dim);
+.cdx-cb-tag.codon { color: var(--c-atp); }
+.cdx-cb-tag.bio { color: var(--c-dna); }
+
+@media (max-height: 675px) {
+  .cdx-cheated-pane {
+    padding-bottom: 24px;
+    -webkit-mask-image: linear-gradient(to bottom, #000 91%, transparent 100%);
+    mask-image: linear-gradient(to bottom, #000 91%, transparent 100%);
+  }
 }
 
 @media (max-width: 960px), (max-height: 620px) {
-  .cdx-drawer-backdrop { padding: 10px; }
-  .cdx-drawer { height: min(770px, calc(100vh - 20px)); }
-  .cdx-header { padding: 10px 14px; gap: 10px; }
-  .cdx-nav { padding: 8px 14px; gap: 8px; }
+  .cdx-drawer-backdrop { padding: 8px; }
+  .cdx-drawer { height: min(748px, calc(100vh - 16px)); }
+  .cdx-header { padding: 0 10px; gap: 8px; }
   .cdx-main {
     grid-template-columns: 1fr;
     grid-template-rows: auto auto;
@@ -1900,14 +1577,14 @@ html[data-theme="night"] {
   .cdx-grid-pane,
   .cdx-web-pane {
     border-right: 0;
-    border-bottom: 1px solid var(--cdx-border);
-    min-height: 140px;
+    border-bottom: 1px solid var(--c-line);
+    min-height: 150px;
     max-height: 250px;
   }
   .cdx-inspector {
     min-height: 0;
     overflow-y: visible;
-    padding: 14px 16px 20px;
+    padding: 14px 16px 18px;
   }
   .cdx-plate-hero { max-height: 165px; }
   .cdx-cheated-grid { grid-template-columns: 1fr; }
@@ -1925,27 +1602,24 @@ export class DiscoveryUI {
     this.onToggleOpen = typeof options.onToggleOpen === 'function' ? options.onToggleOpen : null;
     this.onScanRequest = typeof options.onScanRequest === 'function' ? options.onScanRequest : null;
     this.onOpenTree = typeof options.onOpenTree === 'function' ? options.onOpenTree : null;
+    this.onPlayMorning = typeof options.onPlayMorning === 'function' ? options.onPlayMorning : null;
     this.bindKeys = options.bindKeys !== false;
     this.showCornerChip = options.showCornerChip !== false;
 
     this._container = options.container || (typeof document !== 'undefined' ? document.body : null);
     this._open = false;
     this._activeTab = 'all'; // 'all' | 'organism' | 'dew' | 'phenomenon' | 'web' | 'cheated'
-    this._statusFilter = 'all'; // 'all' | 'discovered' | 'unscanned' | 'sequenced'
     this._webFlowFilter = 'all'; // 'all' | 'o2' | 'nutrient' | 'predation' | 'symbiosis'
-    this._searchQuery = '';
     this._selectedId = null;
     this._unreadCount = 0;
 
-    // Reticle & Sensor+ dirty-check state (zero DOM writes when stationary/hidden)
+    // Reticle & tracker dirty-check state (zero DOM writes when stationary/hidden)
     this._rVis = false;
     this._rx = -9999;
     this._ry = -9999;
-    this._rKey = '';
-    this._rDist = '';
+    this._rLabel = '';
     this._rProg = -1;
     this._rScanning = false;
-    this._rOverHero = false;
 
     this._tVis = false;
     this._tx = -9999;
@@ -1959,12 +1633,12 @@ export class DiscoveryUI {
     this._tSearchName = '';
     this._tLastPulse = -1;
 
-    // Toast queue
+    // Toast queue & shutter glint timer
     this._toastQueue = [];
     this._activeToast = null;
     this._toastTimer = null;
     this._toastExitTimer = null;
-    this._sightPingTimer = null;
+    this._shutterTimer = null;
 
     this._unsubs = [];
     this._dom = {};
@@ -1977,31 +1651,30 @@ export class DiscoveryUI {
     }
   }
 
+  setAudio(audio) {
+    this.audio = audio || null;
+  }
+
+  setOnPlayMorning(fn) {
+    this.onPlayMorning = typeof fn === 'function' ? fn : null;
+    if (this._open) this.renderDrawer();
+  }
+
   _buildDom() {
-    // 1. Live world overlay: hairline optical reticle + Sensor+ indicator
+    // 1. Live world overlay: quiet hairline 4-corner bracket + shutter glint + tracker
     const overlay = document.createElement('div');
     overlay.className = 'cdx-overlay';
     overlay.innerHTML = `
       <div class="cdx-reticle" aria-hidden="true">
         <button type="button" class="cdx-reticle-core" title="Scan specimen (V)">
-          <svg viewBox="0 0 68 68">
-            <path class="cdx-reticle-brackets" d="M13 21 V13 H21 M47 13 H55 V21 M13 47 V55 H21 M47 55 H55 V47"/>
-            <line x1="34" y1="6" x2="34" y2="10" stroke="rgba(130,224,212,0.42)" stroke-width="1"/>
-            <line x1="34" y1="58" x2="34" y2="62" stroke="rgba(130,224,212,0.42)" stroke-width="1"/>
-            <line x1="6" y1="34" x2="10" y2="34" stroke="rgba(130,224,212,0.42)" stroke-width="1"/>
-            <line x1="58" y1="34" x2="62" y2="34" stroke="rgba(130,224,212,0.42)" stroke-width="1"/>
-            <circle class="cdx-reticle-track" cx="34" cy="34" r="${RING_RADIUS}"/>
-            <circle class="cdx-reticle-ring" cx="34" cy="34" r="${RING_RADIUS}" stroke-dasharray="${RING_CIRCUMFERENCE.toFixed(2)}" stroke-dashoffset="${RING_CIRCUMFERENCE.toFixed(2)}"/>
+          <svg viewBox="0 0 64 64">
+            <path class="cdx-reticle-brackets" d="M12 20 V12 H20 M44 12 H52 V20 M12 44 V52 H20 M44 52 H52 V44"/>
+            <circle class="cdx-reticle-ring" cx="32" cy="32" r="${RING_RADIUS}" stroke-dasharray="${RING_CIRCUMFERENCE.toFixed(2)}" stroke-dashoffset="${RING_CIRCUMFERENCE.toFixed(2)}"/>
           </svg>
         </button>
-        <div class="cdx-reticle-tag">
-          <div class="cdx-reticle-title"></div>
-          <div class="cdx-reticle-meta">
-            <span class="cdx-r-dist"></span>
-            <span class="cdx-r-prompt"></span>
-          </div>
-        </div>
+        <div class="cdx-reticle-label"></div>
       </div>
+      <div class="cdx-shutter-glint" aria-hidden="true"></div>
       <div class="cdx-sensor" aria-hidden="true">
         <div class="cdx-sensor-ring"></div>
         <div class="cdx-sensor-arrow">
@@ -2018,27 +1691,25 @@ export class DiscoveryUI {
       </div>`;
     this._container.appendChild(overlay);
 
-    // 2. Top-center Darkfield Slide Toast Host
+    // 2. Top-center Frameless Film-Plate Whisper Toast Host (zero sight ping!)
     const toastHost = document.createElement('div');
     toastHost.className = 'cdx-toast-host';
     toastHost.setAttribute('aria-live', 'polite');
-    toastHost.innerHTML = `<div class="cdx-sight-ping"></div>`;
     this._container.appendChild(toastHost);
 
-    // 3. Corner Field Codex trigger chip (hidden when hud.js owns the bottom dock)
+    // 3. Optional Corner Codex trigger (hidden when hud.js owns the bottom dock)
     const cornerChip = document.createElement('button');
     cornerChip.type = 'button';
     cornerChip.className = 'cdx-corner-chip';
     cornerChip.innerHTML = `
       <span class="cdx-chip-dot"></span>
-      ${getHudGlyph('codex', 16)}
+      ${getHudGlyph('codex', 15)}
       <span>Codex</span>
-      <span class="cdx-chip-count">0 / 0</span>
-      <span class="cdx-key-pill">J</span>`;
+      <span class="cdx-chip-count">0/0</span>`;
     if (!this.showCornerChip) cornerChip.style.display = 'none';
     this._container.appendChild(cornerChip);
 
-    // 4. Interactive Field Codex Drawer
+    // 4. Archival Plate Cabinet Modal (Single 44px Hairline Header — zero search/filter chrome)
     const backdrop = document.createElement('div');
     backdrop.className = 'cdx-drawer-backdrop';
     backdrop.setAttribute('role', 'dialog');
@@ -2046,40 +1717,23 @@ export class DiscoveryUI {
     backdrop.setAttribute('aria-label', 'Field Codex');
     backdrop.innerHTML = `
       <div class="cdx-drawer">
-        <div class="cdx-header">
+        <header class="cdx-header">
           <div class="cdx-header-left">
-            <div class="cdx-header-emblem">${getHudGlyph('codex', 20)}</div>
-            <div class="cdx-title-group">
-              <h2 class="cdx-title">Field Codex</h2>
-              <div class="cdx-subtitle"></div>
-            </div>
-            <div class="cdx-progress-bar" title="Codex completion">
-              <div class="cdx-pb-seq"></div>
-              <div class="cdx-pb-scan"></div>
-              <div class="cdx-pb-sight"></div>
-            </div>
+            <span class="cdx-kicker">Codex</span>
+            <span class="cdx-dot-sep">·</span>
+            <span class="cdx-count"></span>
           </div>
+          <nav class="cdx-tabs" role="tablist"></nav>
           <div class="cdx-header-right">
-            <div class="cdx-active-track-pill" style="display:none">
+            <span class="cdx-active-track">
               <span class="cdx-pulse-dot"></span>
               <span class="cdx-at-text"></span>
-              <button type="button" class="cdx-at-clear" title="Stop tracking">&times;</button>
-            </div>
-            <button type="button" class="cdx-close-btn">Close <span class="cdx-key-pill">J</span></button>
+              <button type="button" class="cdx-at-clear" title="Stop tracking" aria-label="Stop tracking">×</button>
+            </span>
+            <button type="button" class="cdx-morning-btn" title="Replay First Morning">First Morning</button>
+            <button type="button" class="cdx-close-btn" aria-label="Close Codex" title="Close (J / Esc)">×</button>
           </div>
-        </div>
-        <div class="cdx-nav">
-          <div class="cdx-tabs" role="tablist"></div>
-          <div class="cdx-filters">
-            <input type="search" class="cdx-search" placeholder="Search specimen, codon…" aria-label="Search codex" />
-            <div class="cdx-filter-pills">
-              <button type="button" class="cdx-fpill active" data-filter="all">All</button>
-              <button type="button" class="cdx-fpill" data-filter="discovered">Discovered</button>
-              <button type="button" class="cdx-fpill" data-filter="unscanned">Unscanned</button>
-              <button type="button" class="cdx-fpill" data-filter="sequenced">Sequenced</button>
-            </div>
-          </div>
-        </div>
+        </header>
         <div class="cdx-main">
           <div class="cdx-grid-pane"><div class="cdx-grid"></div></div>
           <div class="cdx-web-pane"></div>
@@ -2094,9 +1748,8 @@ export class DiscoveryUI {
       reticle: overlay.querySelector('.cdx-reticle'),
       reticleCore: overlay.querySelector('.cdx-reticle-core'),
       reticleRing: overlay.querySelector('.cdx-reticle-ring'),
-      reticleTitle: overlay.querySelector('.cdx-reticle-title'),
-      reticleDist: overlay.querySelector('.cdx-r-dist'),
-      reticlePrompt: overlay.querySelector('.cdx-r-prompt'),
+      reticleLabel: overlay.querySelector('.cdx-reticle-label'),
+      shutterGlint: overlay.querySelector('.cdx-shutter-glint'),
       sensor: overlay.querySelector('.cdx-sensor'),
       sensorRing: overlay.querySelector('.cdx-sensor-ring'),
       sensorArrow: overlay.querySelector('.cdx-sensor-arrow'),
@@ -2105,23 +1758,17 @@ export class DiscoveryUI {
       sensorSearch: overlay.querySelector('.cdx-sensor-search'),
       sensorSearchText: overlay.querySelector('.cdx-ss-text'),
       toastHost,
-      sightPing: toastHost.querySelector('.cdx-sight-ping'),
       cornerChip,
       chipCount: cornerChip.querySelector('.cdx-chip-count'),
       backdrop,
       drawer: backdrop.querySelector('.cdx-drawer'),
-      subtitle: backdrop.querySelector('.cdx-subtitle'),
-      pbSeq: backdrop.querySelector('.cdx-pb-seq'),
-      pbScan: backdrop.querySelector('.cdx-pb-scan'),
-      pbSight: backdrop.querySelector('.cdx-pb-sight'),
-      activeTrackPill: backdrop.querySelector('.cdx-active-track-pill'),
+      count: backdrop.querySelector('.cdx-count'),
+      tabs: backdrop.querySelector('.cdx-tabs'),
+      activeTrack: backdrop.querySelector('.cdx-active-track'),
       activeTrackText: backdrop.querySelector('.cdx-at-text'),
       activeTrackClear: backdrop.querySelector('.cdx-at-clear'),
+      morningBtn: backdrop.querySelector('.cdx-morning-btn'),
       closeBtn: backdrop.querySelector('.cdx-close-btn'),
-      tabs: backdrop.querySelector('.cdx-tabs'),
-      filtersWrap: backdrop.querySelector('.cdx-filters'),
-      searchInput: backdrop.querySelector('.cdx-search'),
-      filterPills: Array.from(backdrop.querySelectorAll('.cdx-fpill')),
       mainSplit: backdrop.querySelector('.cdx-main'),
       gridPane: backdrop.querySelector('.cdx-grid-pane'),
       grid: backdrop.querySelector('.cdx-grid'),
@@ -2132,7 +1779,6 @@ export class DiscoveryUI {
   }
 
   _bindEvents() {
-    // Clicking the in-world optical reticle triggers an optical scan lock without jittering OrbitControls.
     this._onReticlePointerDown = (e) => {
       e.stopPropagation();
     };
@@ -2157,63 +1803,90 @@ export class DiscoveryUI {
 
     this._onClearTrack = () => {
       this.discovery?.setTracked?.(null);
+      this.audio?.playUiTick?.();
       if (this._open) this.renderDrawer();
     };
     this._dom.activeTrackClear.addEventListener('click', this._onClearTrack);
 
-    this._onSearchInput = (e) => {
-      this._searchQuery = e.target.value.trim().toLowerCase();
-      if (this._open) this._renderGrid();
+    this._onMorningClick = () => {
+      if (!this.onPlayMorning) return;
+      this.audio?.playUiTick?.();
+      this.close();
+      this.onPlayMorning();
     };
-    this._onSearchKeydown = (e) => {
-      if (e.key === 'Escape') {
-        if (this._searchQuery) {
-          this._searchQuery = '';
-          this._dom.searchInput.value = '';
-          this._renderGrid();
-        } else {
-          this.close();
-        }
-      }
-      e.stopPropagation();
-    };
-    this._dom.searchInput.addEventListener('input', this._onSearchInput);
-    this._dom.searchInput.addEventListener('keydown', this._onSearchKeydown);
+    this._dom.morningBtn.addEventListener('click', this._onMorningClick);
 
-    this._onFilterClick = (e) => {
-      const btn = e.currentTarget;
-      this._statusFilter = btn.dataset.filter || 'all';
-      for (const p of this._dom.filterPills) {
-        p.classList.toggle('active', p === btn);
-      }
-      if (this._open) this._renderGrid();
-    };
-    for (const p of this._dom.filterPills) {
-      p.addEventListener('click', this._onFilterClick);
-    }
-
-    // Keyboard toggle (J / K / Escape)
+    // Keyboard: modal Arrow/Enter/[ ] navigation whenever open; J/K/Escape when bindKeys is true.
     this._onKeyDown = (e) => {
-      if (!this.bindKeys) return;
       const tag = e.target?.tagName;
-      const editing = tag === 'INPUT' || tag === 'TEXTAREA' || e.target?.isContentEditable;
-      if (editing) return;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || e.target?.isContentEditable) return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
 
-      if (e.code === 'KeyJ' || e.code === 'KeyK') {
+      if (this.bindKeys) {
+        if (e.code === 'KeyJ' || e.code === 'KeyK') {
+          e.preventDefault();
+          this.toggle();
+          return;
+        }
+        if (e.code === 'Escape' && this._open) {
+          e.preventDefault();
+          e.stopPropagation();
+          this.close();
+          return;
+        }
+      }
+
+      if (!this._open) return;
+
+      if (e.key === '[') {
         e.preventDefault();
-        this.toggle();
-      } else if (e.code === 'Escape' && this._open) {
+        const idx = TAB_ORDER.indexOf(this._activeTab);
+        this._activeTab = TAB_ORDER[(idx - 1 + TAB_ORDER.length) % TAB_ORDER.length];
+        this.audio?.playUiTick?.('select');
+        this.renderDrawer();
+        return;
+      }
+      if (e.key === ']') {
+        e.preventDefault();
+        const idx = TAB_ORDER.indexOf(this._activeTab);
+        this._activeTab = TAB_ORDER[(idx + 1) % TAB_ORDER.length];
+        this.audio?.playUiTick?.('select');
+        this.renderDrawer();
+        return;
+      }
+
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+        if (this._activeTab === 'cheated') return;
+        e.preventDefault();
+        this._navigateArrow(e.key);
+        return;
+      }
+
+      if (e.key === 'Enter') {
+        const inModal = Boolean(this._dom.drawer && this._dom.drawer.contains(e.target));
+        // Allow native clicks ONLY when the user specifically focused a non-card button INSIDE the drawer
+        if (tag === 'BUTTON' && inModal && !e.target.dataset.id) return;
+        if (!inModal && typeof e.target?.blur === 'function') {
+          e.target.blur();
+        }
         e.preventDefault();
         e.stopPropagation();
-        this.close();
+        if (!this._selectedId || this._activeTab === 'cheated') return;
+        const entry = this.discovery?.getEntry?.(this._selectedId);
+        if (!entry) return;
+        const canTrack = entry.stage >= DISCOVERY_STAGES.SIGHTED && entry.category !== 'phenomenon';
+        if (canTrack) {
+          this.discovery.setTracked(entry.tracked ? null : entry.id);
+          this.audio?.playUiTick?.('select');
+          this.renderDrawer();
+        }
       }
     };
     if (typeof window !== 'undefined') {
       window.addEventListener('keydown', this._onKeyDown);
     }
 
-    // Subscribe to DiscoverySystem events.
+    // Subscribe to DiscoverySystem events (zero sight pings, zero photo retake toasts).
     if (this.discovery?.on) {
       this._unsubs.push(
         this.discovery.on('discover', (payload) => {
@@ -2223,18 +1896,16 @@ export class DiscoveryUI {
           this.showToast(payload);
           if (this._open) this.renderDrawer();
         }),
-        this.discovery.on('photo', (payload) => {
-          this.audio?.playDiscover?.(false);
-          this.showToast(payload);
+        this.discovery.on('photo', () => {
+          // Subtle 120ms shutter glint instead of toast spam on retakes
+          this._flashShutterGlint();
           if (this._open) this.renderDrawer();
         }),
-        this.discovery.on('sight', (payload) => {
+        this.discovery.on('sight', () => {
           this._refreshCornerChip();
-          this._showSightPing(payload);
           if (this._open) this.renderDrawer();
         }),
         this.discovery.on('snapshot', (payload) => {
-          // Hot-swap active toast thumbnail if a post-render WebGL capture just landed.
           if (this._activeToast && this._activeToast.catalogId === payload.catalogId && this._activeToast.imgEl) {
             this._activeToast.imgEl.src = payload.thumbnail;
           }
@@ -2254,6 +1925,66 @@ export class DiscoveryUI {
         }),
       );
     }
+  }
+
+  _navigateArrow(key) {
+    if (this._activeTab === 'web') {
+      const ids = DROP_WEB_NODES.map((n) => n.id).filter((id) => Boolean(this.discovery?.getEntry?.(id)));
+      if (!ids.length) return;
+      const curIdx = Math.max(0, ids.indexOf(this._selectedId));
+      const step = (key === 'ArrowRight' || key === 'ArrowDown') ? 1 : -1;
+      const nextId = ids[(curIdx + step + ids.length) % ids.length];
+      if (nextId !== this._selectedId) {
+        this._selectedId = nextId;
+        this.audio?.playUiTick?.();
+        this._renderDropWeb();
+      }
+      return;
+    }
+
+    const entries = this._getFilteredEntries();
+    if (!entries.length) return;
+    const curIdx = Math.max(0, entries.findIndex((e) => e.id === this._selectedId));
+
+    let cols = 1;
+    if (this._dom.grid) {
+      const style = typeof getComputedStyle === 'function' ? getComputedStyle(this._dom.grid) : null;
+      const tpl = style?.gridTemplateColumns || '';
+      const count = tpl.split(/\s+/).filter(Boolean).length;
+      if (count > 0) cols = count;
+    }
+
+    let nextIdx = curIdx;
+    if (key === 'ArrowRight') nextIdx = (curIdx + 1) % entries.length;
+    else if (key === 'ArrowLeft') nextIdx = (curIdx - 1 + entries.length) % entries.length;
+    else if (key === 'ArrowDown') nextIdx = Math.min(entries.length - 1, curIdx + cols);
+    else if (key === 'ArrowUp') nextIdx = Math.max(0, curIdx - cols);
+
+    if (nextIdx !== curIdx) {
+      this._selectedId = entries[nextIdx].id;
+      this.audio?.playUiTick?.();
+      for (const c of this._dom.grid.querySelectorAll('.cdx-card')) {
+        const isSel = c.dataset.id === this._selectedId;
+        c.classList.toggle('selected', isSel);
+        if (isSel) c.scrollIntoView?.({ block: 'nearest' });
+      }
+      this._renderInspector(entries[nextIdx]);
+    }
+  }
+
+  _flashShutterGlint() {
+    const el = this._dom.shutterGlint;
+    if (!el || this._open) return;
+    const x = this._rx > -1000 ? this._rx : (typeof window !== 'undefined' ? window.innerWidth * 0.5 : 640);
+    const y = this._ry > -1000 ? this._ry : (typeof window !== 'undefined' ? window.innerHeight * 0.5 : 360);
+    el.style.setProperty('--gx', `${x.toFixed(1)}px`);
+    el.style.setProperty('--gy', `${y.toFixed(1)}px`);
+    el.classList.add('flash');
+    if (this._shutterTimer) clearTimeout(this._shutterTimer);
+    this._shutterTimer = setTimeout(() => {
+      el.classList.remove('flash');
+      this._shutterTimer = null;
+    }, SHUTTER_GLINT_MS);
   }
 
   setCornerChipVisible(visible) {
@@ -2282,14 +2013,21 @@ export class DiscoveryUI {
     this._unreadCount = 0;
     this._refreshCornerChip();
     this._dom.backdrop.classList.add('open');
+    if (typeof document !== 'undefined' && document.activeElement && !this._dom.drawer?.contains(document.activeElement)) {
+      document.activeElement.blur?.();
+    }
     this.renderDrawer();
-    if (!wasOpen) this.onToggleOpen?.(true);
+    if (!wasOpen) {
+      this.audio?.playUiTick?.('open');
+      this.onToggleOpen?.(true);
+    }
   }
 
   close() {
     if (!this._open) return;
     this._open = false;
     if (this._dom.backdrop) this._dom.backdrop.classList.remove('open');
+    this.audio?.playUiTick?.('close');
     this.onToggleOpen?.(false);
   }
 
@@ -2302,8 +2040,7 @@ export class DiscoveryUI {
     if (this._rVis) {
       this._rVis = false;
       this._rScanning = false;
-      this._rOverHero = false;
-      this._dom.reticle.classList.remove('vis', 'scanning', 'over-hero');
+      this._dom.reticle.classList.remove('vis', 'scanning');
     }
     if (this._tVis) {
       this._tVis = false;
@@ -2315,7 +2052,7 @@ export class DiscoveryUI {
     }
   }
 
-  // Per-frame live overlay updater (reticle + Sensor+ only; ZERO drawer work when closed!).
+  // Per-frame live overlay updater (reticle + tracker only; ZERO drawer work when closed!).
   update(state, { inspect = false, hidden = false } = {}) {
     if (!this._dom.reticle) return;
     if (hidden) {
@@ -2330,20 +2067,35 @@ export class DiscoveryUI {
   }
 
   _updateReticle(lt, scanning, inspect) {
+    const prog = lt?.progress || 0;
+    const activeScan = Boolean(scanning || prog > 0.01);
+
+    // Exclude hero cell's screen-space ellipse from passive reticle targeting (never deface hero!).
+    let inHeroEllipse = false;
+    if (lt && lt.active && !activeScan) {
+      const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
+      const vh = typeof window !== 'undefined' ? window.innerHeight : 720;
+      const hx = Number.isFinite(lt.heroScreenX) ? lt.heroScreenX : vw * 0.5;
+      const hy = Number.isFinite(lt.heroScreenY) ? lt.heroScreenY : vh * 0.5;
+      const ex = (lt.screenX - hx) / (vw * 0.19);
+      const ey = (lt.screenY - hy) / (vh * 0.21);
+      inHeroEllipse = ex * ex + ey * ey < 1.0;
+    }
+
     const show = Boolean(
       !this._open
       && lt
       && lt.active
-      && (!inspect || scanning || lt.progress > 0.01)
-      && (lt.stage < DISCOVERY_STAGES.SCANNED || scanning || lt.progress > 0.01),
+      && !inHeroEllipse
+      && (!inspect || activeScan)
+      && (lt.stage < DISCOVERY_STAGES.SCANNED || activeScan),
     );
 
     if (!show) {
       if (this._rVis) {
         this._rVis = false;
         this._rScanning = false;
-        this._rOverHero = false;
-        this._dom.reticle.classList.remove('vis', 'scanning', 'over-hero');
+        this._dom.reticle.classList.remove('vis', 'scanning');
       }
       return;
     }
@@ -2353,9 +2105,9 @@ export class DiscoveryUI {
       this._dom.reticle.classList.add('vis');
     }
 
-    if (this._rScanning !== scanning) {
-      this._rScanning = scanning;
-      this._dom.reticle.classList.toggle('scanning', scanning);
+    if (this._rScanning !== activeScan) {
+      this._rScanning = activeScan;
+      this._dom.reticle.classList.toggle('scanning', activeScan);
     }
 
     // Dirty-check position (> 0.5px threshold prevents compositor churn).
@@ -2365,50 +2117,22 @@ export class DiscoveryUI {
       this._dom.reticle.style.transform = `translate3d(${lt.screenX.toFixed(1)}px, ${lt.screenY.toFixed(1)}px, 0)`;
     }
 
-    // Dirty-check progress ring stroke.
-    const prog = lt.progress || 0;
+    // Dirty-check progress ring stroke (visible ONLY while actively scanning).
     if (Math.abs(prog - this._rProg) > 0.005) {
       this._rProg = prog;
       const offset = RING_CIRCUMFERENCE * (1 - prog);
       this._dom.reticleRing.style.strokeDashoffset = offset.toFixed(2);
     }
 
-    // Gently soften passive reticle when overlapping the screen-center hero cell; full opacity when scanning.
-    const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
-    const vh = typeof window !== 'undefined' ? window.innerHeight : 720;
-    const overHero = !scanning
-      && prog <= 0.01
-      && Math.abs(lt.screenX - vw * 0.5) < vw * 0.16
-      && Math.abs(lt.screenY - vh * 0.5) < vh * 0.17;
-    if (overHero !== this._rOverHero) {
-      this._rOverHero = overHero;
-      this._dom.reticle.classList.toggle('over-hero', overHero);
-    }
-
-    // Dirty-check label text only when target/stage/scanning changes.
-    const key = `${lt.catalogId}|${lt.stage}|${scanning ? 1 : 0}`;
-    if (key !== this._rKey) {
-      this._rKey = key;
+    // Single frameless monospace label updated ONLY while actively scanning.
+    if (activeScan) {
       const scanned = lt.stage >= DISCOVERY_STAGES.SCANNED;
-      if (scanned) {
-        this._dom.reticleTitle.textContent = lt.entry.name;
-        this._dom.reticleTitle.classList.remove('cipher');
-        this._dom.reticlePrompt.innerHTML = lt.stage >= DISCOVERY_STAGES.SEQUENCED
-          ? `<span style="color:var(--cdx-orchid);font-weight:700">Sequenced</span> · <span class="cdx-key-pill">V</span>`
-          : `<span style="color:var(--cdx-jade);font-weight:700">Scanned</span> · <span class="cdx-key-pill">V</span>`;
-      } else {
-        this._dom.reticleTitle.textContent = formatCodonRibbon(lt.catalogId, lt.stage);
-        this._dom.reticleTitle.classList.add('cipher');
-        this._dom.reticlePrompt.innerHTML = scanning
-          ? `<span style="color:var(--cdx-jade);font-weight:700">Scanning…</span>`
-          : `<span class="cdx-key-pill">V</span> Scan`;
+      const name = scanned ? lt.entry.name : formatCodonRibbon(lt.catalogId, lt.stage);
+      const label = `${name} · ${fmtDist(lt.dist)}`;
+      if (label !== this._rLabel) {
+        this._rLabel = label;
+        this._dom.reticleLabel.textContent = label;
       }
-    }
-
-    const distText = fmtDist(lt.dist);
-    if (distText !== this._rDist) {
-      this._rDist = distText;
-      this._dom.reticleDist.textContent = distText;
     }
   }
 
@@ -2437,7 +2161,7 @@ export class DiscoveryUI {
       if (!this._tSearchVis || this._tSearchName !== displayName) {
         this._tSearchVis = true;
         this._tSearchName = displayName;
-        this._dom.sensorSearchText.textContent = `Sensor+: Searching for ${displayName}`;
+        this._dom.sensorSearchText.textContent = `Tracking · ${displayName}`;
         this._dom.sensorSearch.classList.add('vis');
       }
       return;
@@ -2463,7 +2187,7 @@ export class DiscoveryUI {
       this._ty = clampedY;
       this._dom.sensor.style.transform = `translate3d(${clampedX.toFixed(1)}px, ${clampedY.toFixed(1)}px, 0)`;
 
-      const flip = clampedX > Math.max(210, vw - 270);
+      const flip = clampedX > Math.max(210, vw - 240);
       if (flip !== this._tFlip) {
         this._tFlip = flip;
         this._dom.sensor.classList.toggle('flip-x', flip);
@@ -2480,12 +2204,11 @@ export class DiscoveryUI {
       this._dom.sensorArrow.style.transform = `rotate(${ts.offscreenAngle.toFixed(2)}rad)`;
     }
 
-    // Pulse scale updates smoothly at ~3% quantized steps.
     const pulseQ = Math.round(ts.pulse * 32) / 32;
     if (pulseQ !== this._tLastPulse) {
       this._tLastPulse = pulseQ;
-      const sc = (0.78 + pulseQ * 0.44).toFixed(3);
-      const op = (0.28 + (1 - pulseQ) * 0.65).toFixed(2);
+      const sc = (0.82 + pulseQ * 0.36).toFixed(3);
+      const op = (0.24 + (1 - pulseQ) * 0.58).toFixed(2);
       this._dom.sensorRing.style.transform = `scale(${sc})`;
       this._dom.sensorRing.style.opacity = op;
     }
@@ -2502,23 +2225,8 @@ export class DiscoveryUI {
     }
   }
 
-  _showSightPing(payload) {
-    if (!this._dom.sightPing || this._activeToast) return;
-    const ribbon = formatCodonRibbon(payload.entry.id, DISCOVERY_STAGES.SIGHTED);
-    this._dom.sightPing.innerHTML = `
-      <span class="cdx-pulse-dot"></span>
-      <span><code>${esc(ribbon)}</code></span>
-      <span class="cdx-key-pill">V</span>`;
-    this._dom.sightPing.classList.add('show');
-    if (this._sightPingTimer) clearTimeout(this._sightPingTimer);
-    this._sightPingTimer = setTimeout(() => {
-      this._dom.sightPing?.classList.remove('show');
-      this._sightPingTimer = null;
-    }, SIGHT_PING_DURATION_MS);
-  }
-
   showToast(payload) {
-    if (!this._dom.toastHost || !payload?.entry) return;
+    if (!this._dom.toastHost || !payload?.entry || payload.type === 'photo') return;
     this._toastQueue.push(payload);
     if (!this._activeToast) this._drainToastQueue();
   }
@@ -2530,69 +2238,45 @@ export class DiscoveryUI {
     }
 
     const payload = this._toastQueue.shift();
-    const { entry, dnaAwarded = 0, type, thumbnail, knowledgeUnlocks = [] } = payload;
-    const honesty = HONESTY_META[entry.honesty] || HONESTY_META.Established;
+    const { entry, dnaAwarded = 0, thumbnail } = payload;
     const liveEntry = this.discovery?.getEntry?.(entry.id);
-    const stage = liveEntry?.stage ?? (type === 'sequenced' ? 3 : 2);
     const thumbSrc = thumbnail || liveEntry?.thumbnail || '';
 
-    // Hide whisper sight ping while full slide toast is showing.
-    this._dom.sightPing?.classList.remove('show');
-
-    const el = document.createElement('div');
+    const el = document.createElement('button');
+    el.type = 'button';
     el.className = 'cdx-toast';
-    const pipsHtml = `<span class="cdx-pips-3" title="${esc(STAGE_LABELS[stage] || 'Scanned')}">
-      <span class="cdx-pip ${stage >= 1 ? 's1' : ''}"></span>
-      <span class="cdx-pip ${stage >= 2 ? 's2' : ''}"></span>
-      <span class="cdx-pip ${stage >= 3 ? 's3' : ''}"></span>
-    </span>`;
-
+    el.title = 'Open in Codex';
     el.innerHTML = `
-      <div class="cdx-toast-thumb">
-        <img alt="${esc(entry.name)}" src="${esc(thumbSrc)}" />
-      </div>
-      <div class="cdx-toast-body">
-        <div class="cdx-toast-name">
-          <strong>${esc(entry.name)}</strong>
-          <span title="${esc(honesty.label)}">${getHonestyGem(honesty.tone, 12)}</span>
-        </div>
-        <div class="cdx-toast-meta">
-          ${dnaAwarded > 0 ? `<span class="cdx-dna-orb">${getHudGlyph('dna', 13)}+${dnaAwarded}</span>` : ''}
-          ${pipsHtml}
-          ${knowledgeUnlocks.length > 0 ? `<span class="cdx-toast-disc">−25% ${esc(this._nodeLabel(knowledgeUnlocks[0]))}</span>` : ''}
-        </div>
-      </div>
-      <button type="button" class="cdx-toast-btn" title="Open in Field Codex"><span class="cdx-key-pill">J</span></button>`;
+      <span class="cdx-toast-thumb"><img alt="${esc(entry.name)}" src="${esc(thumbSrc)}" /></span>
+      <span class="cdx-toast-name">${esc(entry.name)}</span>
+      ${dnaAwarded > 0 ? `<span class="cdx-toast-dna">+${dnaAwarded} DNA</span>` : ''}`;
 
     const imgEl = el.querySelector('img');
-    const openBtn = el.querySelector('.cdx-toast-btn');
-    openBtn.addEventListener('click', () => this.open(entry.id));
+    el.addEventListener('click', () => this.open(entry.id));
 
-    this._dom.toastHost.insertBefore(el, this._dom.sightPing);
+    this._dom.toastHost.appendChild(el);
     this._activeToast = { el, imgEl, catalogId: entry.id };
 
-    // Trigger transition on next frame.
     if (typeof requestAnimationFrame === 'function') {
       requestAnimationFrame(() => el.classList.add('show'));
     } else {
       el.classList.add('show');
     }
 
-    const duration = type === 'photo' ? 2400 : TOAST_DURATION_MS;
     this._toastTimer = setTimeout(() => {
       el.classList.remove('show');
       this._toastExitTimer = setTimeout(() => {
         el.remove();
         this._toastExitTimer = null;
         this._drainToastQueue();
-      }, 280);
-    }, duration);
+      }, 240);
+    }, TOAST_DURATION_MS);
   }
 
   _refreshCornerChip() {
     if (!this._dom.cornerChip || !this.discovery) return;
     const stats = this.discovery.getStats();
-    this._dom.chipCount.textContent = `${stats.scanned} / ${stats.total}`;
+    this._dom.chipCount.textContent = `${stats.scanned}/${stats.total}`;
     this._dom.cornerChip.classList.toggle('has-new', this._unreadCount > 0);
   }
 
@@ -2606,56 +2290,48 @@ export class DiscoveryUI {
     if (!this._open || !this.discovery) return;
     const stats = this.discovery.getStats();
 
-    // Header progress & Sensor+ active pill
-    this._dom.subtitle.textContent = `${stats.scanned} / ${stats.total} Scanned · ${stats.sequenced} Sequenced`;
-    const total = Math.max(1, stats.total);
-    const seqPct = (stats.sequenced / total) * 100;
-    const scanOnlyPct = (Math.max(0, stats.scanned - stats.sequenced) / total) * 100;
-    const sightOnlyPct = (stats.sighted / total) * 100;
-    this._dom.pbSeq.style.width = `${seqPct.toFixed(1)}%`;
-    this._dom.pbScan.style.width = `${scanOnlyPct.toFixed(1)}%`;
-    this._dom.pbSight.style.width = `${sightOnlyPct.toFixed(1)}%`;
+    this._dom.count.textContent = `${stats.scanned}/${stats.total}`;
 
     const tracked = this.discovery.getTracked();
     if (tracked) {
       const tStage = tracked.record?.stage ?? 0;
       const tName = tStage >= DISCOVERY_STAGES.SCANNED ? tracked.entry.name : formatCodonRibbon(tracked.catalogId, tStage);
-      this._dom.activeTrackText.textContent = `Sensor+: ${tName}`;
-      this._dom.activeTrackPill.style.display = 'inline-flex';
+      this._dom.activeTrackText.textContent = `Tracking · ${tName}`;
+      this._dom.activeTrack.classList.add('vis');
     } else {
-      this._dom.activeTrackPill.style.display = 'none';
+      this._dom.activeTrack.classList.remove('vis');
     }
 
-    // Navigation Tabs (including Drop Web & Honesty)
-    const cheatedCount = this.discovery.getWhereWeCheated().length;
+    this._dom.morningBtn.classList.toggle('vis', Boolean(this.onPlayMorning));
+
+    // Hairline underline tabs (keeps data-tab="web" and data-tab="cheated" for verification hooks)
     const tabs = [
-      { id: 'all', label: 'All', count: `${stats.scanned}/${stats.total}` },
-      { id: 'organism', label: 'Organisms', count: `${stats.byCategory.organism.scanned}/${stats.byCategory.organism.total}` },
-      { id: 'dew', label: 'Dew World', count: `${stats.byCategory.dew.scanned}/${stats.byCategory.dew.total}` },
-      { id: 'phenomenon', label: 'Phenomena', count: `${stats.byCategory.phenomenon.scanned}/${stats.byCategory.phenomenon.total}` },
-      { id: 'web', label: 'Drop Web', count: `${stats.total}` },
-      { id: 'cheated', label: 'Honesty', count: `${cheatedCount}` },
+      { id: 'all', label: 'All' },
+      { id: 'organism', label: 'Organisms' },
+      { id: 'dew', label: 'Dew' },
+      { id: 'phenomenon', label: 'Phenomena' },
+      { id: 'web', label: 'Web' },
+      { id: 'cheated', label: 'Notes' },
     ];
 
     this._dom.tabs.innerHTML = tabs
       .map(
-        (t) => `<button type="button" class="cdx-tab ${this._activeTab === t.id ? 'active' : ''}" data-tab="${t.id}" role="tab" aria-selected="${this._activeTab === t.id}">
-          <span>${esc(t.label)}</span>
-          <span class="cdx-tab-cnt">${esc(t.count)}</span>
-        </button>`,
+        (t) => `<button type="button" class="cdx-tab ${this._activeTab === t.id ? 'active' : ''}" data-tab="${t.id}" role="tab" aria-selected="${this._activeTab === t.id}">${esc(t.label)}</button>`,
       )
       .join('');
 
     for (const btn of this._dom.tabs.querySelectorAll('.cdx-tab')) {
       btn.addEventListener('click', () => {
-        this._activeTab = btn.dataset.tab;
-        this.renderDrawer();
+        if (this._activeTab !== btn.dataset.tab) {
+          this._activeTab = btn.dataset.tab;
+          this.audio?.playUiTick?.();
+          this.renderDrawer();
+        }
       });
     }
 
     const isCheated = this._activeTab === 'cheated';
     const isWeb = this._activeTab === 'web';
-    this._dom.filtersWrap.style.display = isCheated || isWeb ? 'none' : 'flex';
     this._dom.mainSplit.style.display = isCheated ? 'none' : 'grid';
     this._dom.gridPane.style.display = isCheated || isWeb ? 'none' : 'block';
     this._dom.webPane.style.display = isWeb ? 'flex' : 'none';
@@ -2671,32 +2347,20 @@ export class DiscoveryUI {
   }
 
   _getFilteredEntries() {
-    const list = this.discovery.getEntries(this._activeTab === 'all' ? null : this._activeTab);
-    return list.filter((entry) => {
-      if (this._statusFilter === 'discovered' && entry.stage < DISCOVERY_STAGES.SIGHTED) return false;
-      if (this._statusFilter === 'unscanned' && entry.stage >= DISCOVERY_STAGES.SCANNED) return false;
-      if (this._statusFilter === 'sequenced' && entry.stage < DISCOVERY_STAGES.SEQUENCED) return false;
-
-      if (this._searchQuery) {
-        const q = this._searchQuery;
-        const searchable = entry.stage >= DISCOVERY_STAGES.SCANNED
-          ? `${entry.name} ${entry.latin} ${entry.role} ${entry.summary} ${entry.ecology} ${entry.codonCipher}`.toLowerCase()
-          : `${entry.codonCipher} ${categoryLabel(entry.category)}`.toLowerCase();
-        if (!searchable.includes(q)) return false;
-      }
-      return true;
-    });
+    return this.discovery.getEntries(this._activeTab === 'all' ? null : this._activeTab);
   }
 
   _renderGrid() {
     const entries = this._getFilteredEntries();
     if (entries.length === 0) {
-      this._dom.grid.innerHTML = `<div class="cdx-empty">No matching plates yet. Hold <strong>V</strong> in the drop to scan specimens.</div>`;
+      this._dom.grid.innerHTML = `<div class="cdx-empty">No plates recorded in this category.</div>`;
       this._renderInspector(null);
       return;
     }
 
-    let selected = entries.find((e) => e.id === this._selectedId) || entries[0];
+    const selected = entries.find((e) => e.id === this._selectedId)
+      || entries.find((e) => e.stage >= DISCOVERY_STAGES.SCANNED)
+      || entries[0];
     this._selectedId = selected.id;
 
     this._dom.grid.innerHTML = entries
@@ -2704,20 +2368,21 @@ export class DiscoveryUI {
         const scanned = entry.stage >= DISCOVERY_STAGES.SCANNED;
         const sighted = entry.stage >= DISCOVERY_STAGES.SIGHTED;
         const stageLabel = STAGE_LABELS[entry.stage] || 'Undiscovered';
-        const title = scanned ? entry.name : entry.codonCipher;
+        // Avoid duplicating [AUG ···] beneath SVG plates that already print the codon cipher
+        const footTitle = scanned ? entry.name : categoryLabel(entry.category);
         const umText = sighted ? fmtSizeShort(entry.sizeUm) : '';
-        const tm = trophicMeta(entry);
 
-        return `<button type="button" class="cdx-card ${entry.id === selected.id ? 'selected' : ''}" data-id="${esc(entry.id)}" title="${esc(title)} · ${esc(stageLabel)}">
+        return `<button type="button" class="cdx-card ${entry.id === selected.id ? 'selected' : ''}" data-id="${esc(entry.id)}" title="${esc(scanned ? entry.name : stageLabel)}">
           <div class="cdx-card-plate">
-            <img alt="${esc(title)}" src="${esc(entry.thumbnail)}" />
-            <span class="cdx-card-ring" title="${esc(stageLabel)}">${buildStageRingSvg(entry.stage, 22)}</span>
-            <span class="cdx-card-trophic ${tm.tone} ${entry.tracked ? 'tracked' : ''}" title="${esc(tm.title)}${entry.tracked ? ' · Tracked' : ''}">
-              ${getHudGlyph(tm.glyph, 13)}
+            <img alt="${esc(scanned ? entry.name : entry.codonCipher)}" src="${esc(entry.thumbnail)}" />
+            <span class="cdx-stage-dots" aria-label="${esc(stageLabel)}">
+              <i class="cdx-sdot ${entry.stage >= 1 ? 's1' : ''}"></i>
+              <i class="cdx-sdot ${entry.stage >= 2 ? 's2' : ''}"></i>
+              <i class="cdx-sdot ${entry.stage >= 3 ? 's3' : ''}"></i>
             </span>
           </div>
           <div class="cdx-card-foot">
-            <span class="cdx-card-name ${scanned ? '' : 'cipher'}">${esc(title)}</span>
+            <span class="cdx-card-name ${scanned ? '' : 'muted'}">${esc(footTitle)}</span>
             ${umText ? `<span class="cdx-card-um">${esc(umText)}</span>` : ''}
           </div>
         </button>`;
@@ -2726,12 +2391,15 @@ export class DiscoveryUI {
 
     for (const card of this._dom.grid.querySelectorAll('.cdx-card')) {
       card.addEventListener('click', () => {
-        this._selectedId = card.dataset.id;
-        for (const c of this._dom.grid.querySelectorAll('.cdx-card')) {
-          c.classList.toggle('selected', c === card);
+        if (this._selectedId !== card.dataset.id) {
+          this._selectedId = card.dataset.id;
+          this.audio?.playUiTick?.();
+          for (const c of this._dom.grid.querySelectorAll('.cdx-card')) {
+            c.classList.toggle('selected', c === card);
+          }
+          const picked = this.discovery.getEntry(this._selectedId);
+          this._renderInspector(picked);
         }
-        const picked = this.discovery.getEntry(this._selectedId);
-        this._renderInspector(picked);
       });
     }
 
@@ -2749,7 +2417,6 @@ export class DiscoveryUI {
     const selId = this._selectedId;
     const flowFilter = this._webFlowFilter;
 
-    // Build curved ecological flow arrows with exact circle-rim termination.
     const nodeR = 23;
     const edgesSvg = DROP_WEB_EDGES
       .map((edge, idx) => {
@@ -2768,7 +2435,6 @@ export class DiscoveryUI {
         const ex = b.x - ux * (nodeR + 6);
         const ey = b.y - uy * (nodeR + 6);
 
-        // Gentle deterministic perpendicular bow so parallel/crossing edges separate cleanly
         const bendSign = idx % 2 === 0 ? 1 : -1;
         const bow = Math.min(28, len * 0.14) * bendSign;
         const mx = (sx + ex) * 0.5 - uy * bow;
@@ -2777,11 +2443,11 @@ export class DiscoveryUI {
         const matchesFlow = flowFilter === 'all' || flowFilter === edge.type;
         if (!matchesFlow) return '';
         const touchesSel = selId && (edge.from === selId || edge.to === selId);
-        let opacity = 0.56;
-        let width = 1.45;
+        let opacity = 0.5;
+        let width = 1.25;
         if (selId) {
-          opacity = touchesSel ? 0.96 : flowFilter === 'all' ? 0.16 : 0.45;
-          width = touchesSel ? 2.3 : 1.35;
+          opacity = touchesSel ? 0.92 : flowFilter === 'all' ? 0.14 : 0.42;
+          width = touchesSel ? 1.85 : 1.15;
         }
 
         return `<path class="cdx-web-edge" data-from="${esc(edge.from)}" data-to="${esc(edge.to)}" data-flow="${edge.type}"
@@ -2797,13 +2463,14 @@ export class DiscoveryUI {
 
     const strataLinesSvg = DROP_WEB_STRATA
       .map(
-        (s) => `<line x1="14" y1="${s.y}" x2="728" y2="${s.y}" stroke="rgba(130,224,212,0.08)" stroke-width="1" stroke-dasharray="3 5" pointer-events="none"/>`,
+        (s) => `<line x1="14" y1="${s.y}" x2="728" y2="${s.y}" stroke="rgba(214,236,232,0.07)" stroke-width="0.9" stroke-dasharray="2 5" pointer-events="none"/>`,
       )
       .join('');
 
+    // Clean unstroked strata labels
     const strataLabelsSvg = DROP_WEB_STRATA
       .map(
-        (s) => `<text x="16" y="${s.y - 34}" font-size="8.5" font-weight="800" letter-spacing="1.4" fill="rgba(166,208,216,0.66)" stroke="#081520" stroke-width="5" stroke-linejoin="round" paint-order="stroke" pointer-events="none">${esc(s.label)}</text>`,
+        (s) => `<text x="16" y="${s.y - 34}" font-size="8.5" font-weight="500" letter-spacing="1.6" fill="rgba(154,178,182,0.56)" pointer-events="none">${esc(s.label)}</text>`,
       )
       .join('');
 
@@ -2815,32 +2482,32 @@ export class DiscoveryUI {
         const sighted = entry.stage >= DISCOVERY_STAGES.SIGHTED;
         const isSel = n.id === selId;
         const ringColor = sequenced
-          ? '#c89bff'
+          ? '#b394e6'
           : scanned
-            ? '#4ce0c0'
+            ? '#6ad4bc'
             : sighted
-              ? '#5ee4f5'
-              : 'rgba(130,224,212,0.28)';
-        const label = scanned ? n.short : sighted ? '[AUG·]' : '[AUG]';
+              ? '#72cfe3'
+              : 'rgba(214,236,232,0.22)';
+        const label = scanned ? n.short : '';
         const nodeTip = scanned
           ? `${entry.name}${entry.role ? ` · ${entry.role}` : ''}`
           : `${STAGE_LABELS[entry.stage]} · ${categoryLabel(entry.category)}`;
         const imgW = (nodeR - 2) * 2.85;
         const imgH = (nodeR - 2) * 2.02;
 
-        return `<g class="cdx-web-node ${isSel ? 'selected' : ''}" data-id="${esc(n.id)}" role="button" tabindex="0" aria-label="${esc(scanned ? entry.name : 'Undiscovered specimen')}">
+        return `<g class="cdx-web-node ${isSel ? 'selected' : ''}" data-id="${esc(n.id)}" role="button" tabindex="0" aria-label="${esc(scanned ? entry.name : 'Unresolved specimen')}">
           <title>${esc(nodeTip)}</title>
-          ${isSel ? `<circle cx="${n.x}" cy="${n.y}" r="${nodeR + 5}" fill="none" stroke="#4ce0c0" stroke-width="1.4" stroke-dasharray="4 3" opacity="0.88"/>` : ''}
-          <circle cx="${n.x}" cy="${n.y}" r="${nodeR}" fill="#081520"/>
+          ${isSel ? `<circle cx="${n.x}" cy="${n.y}" r="${nodeR + 4.5}" fill="none" stroke="#e6f0ee" stroke-width="1.1" stroke-dasharray="3 3" opacity="0.82"/>` : ''}
+          <circle cx="${n.x}" cy="${n.y}" r="${nodeR}" fill="#060d13"/>
           <image href="${esc(entry.thumbnail)}" x="${(n.x - imgW * 0.5).toFixed(1)}" y="${(n.y - imgH * 0.5).toFixed(1)}" width="${imgW.toFixed(1)}" height="${imgH.toFixed(1)}" preserveAspectRatio="xMidYMid slice" clip-path="url(#cdx_clip_${esc(n.id)})"/>
-          <circle class="cdx-web-node-ring" cx="${n.x}" cy="${n.y}" r="${nodeR}" fill="none" stroke="${ringColor}" stroke-width="${isSel ? 2.4 : 1.7}"/>
-          <text x="${n.x}" y="${n.y + nodeR + 13}" text-anchor="middle" font-size="9.5" font-weight="${isSel ? '700' : '600'}" fill="${isSel ? '#ffffff' : scanned ? '#d8eef0' : '#7ba6b8'}" stroke="#081520" stroke-width="3.5" stroke-linejoin="round" paint-order="stroke">${esc(label)}</text>
+          <circle class="cdx-web-node-ring" cx="${n.x}" cy="${n.y}" r="${nodeR}" fill="none" stroke="${ringColor}" stroke-width="${isSel ? 1.8 : 1.25}"/>
+          ${label ? `<text x="${n.x}" y="${n.y + nodeR + 12}" text-anchor="middle" font-size="9.5" font-weight="${isSel ? '500' : '400'}" fill="${isSel ? '#e6f0ee' : '#9ab2b6'}">${esc(label)}</text>` : ''}
         </g>`;
       })
       .join('');
 
     const flowChipsHtml = [
-      `<button type="button" class="cdx-flow-btn ${flowFilter === 'all' ? 'active' : ''}" data-flow="all">All Flows</button>`,
+      `<button type="button" class="cdx-flow-btn ${flowFilter === 'all' ? 'active' : ''}" data-flow="all">All</button>`,
       ...Object.entries(FLOW_META).map(
         ([k, m]) => `<button type="button" class="cdx-flow-btn ${flowFilter === k ? 'active' : ''}" data-flow="${k}" style="--fc:${m.color}">
           <span class="cdx-flow-dot"></span>${esc(m.label)}
@@ -2851,15 +2518,14 @@ export class DiscoveryUI {
     this._dom.webPane.innerHTML = `
       <div class="cdx-web-bar">
         <div class="cdx-web-legend">${flowChipsHtml}</div>
-        <span class="cdx-web-hint">Click any specimen to inspect its links</span>
       </div>
       <div class="cdx-web-canvas">
         <svg class="cdx-web-svg" viewBox="0 0 740 520" role="img" aria-label="Dew Drop Ecological Web">
           <defs>
             ${Object.entries(FLOW_META)
               .map(
-                ([k, m]) => `<marker id="cdx_arr_${k}" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-                  <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="${m.color}"/>
+                ([k, m]) => `<marker id="cdx_arr_${k}" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto-start-reverse">
+                  <path d="M 0 1.8 L 8.5 5 L 0 8.2 z" fill="${m.color}"/>
                 </marker>`,
               )
               .join('')}
@@ -2875,14 +2541,18 @@ export class DiscoveryUI {
     for (const btn of this._dom.webPane.querySelectorAll('.cdx-flow-btn')) {
       btn.addEventListener('click', () => {
         this._webFlowFilter = btn.dataset.flow || 'all';
+        this.audio?.playUiTick?.();
         this._renderDropWeb();
       });
     }
 
     for (const node of this._dom.webPane.querySelectorAll('.cdx-web-node')) {
       const pick = () => {
-        this._selectedId = node.dataset.id;
-        this._renderDropWeb();
+        if (this._selectedId !== node.dataset.id) {
+          this._selectedId = node.dataset.id;
+          this.audio?.playUiTick?.();
+          this._renderDropWeb();
+        }
       };
       node.addEventListener('click', pick);
       node.addEventListener('keydown', (e) => {
@@ -2898,7 +2568,7 @@ export class DiscoveryUI {
 
   _renderInspector(entry) {
     if (!entry) {
-      this._dom.inspector.innerHTML = `<div class="cdx-empty">Select a plate to inspect its field record.</div>`;
+      this._dom.inspector.innerHTML = `<div class="cdx-empty">Select a plate to inspect.</div>`;
       return;
     }
 
@@ -2908,57 +2578,50 @@ export class DiscoveryUI {
     const sighted = stage >= DISCOVERY_STAGES.SIGHTED;
     const honesty = HONESTY_META[entry.honesty] || HONESTY_META.Established;
     const codons = codonCipherFor(entry.id);
-    const tm = trophicMeta(entry);
+    const stampText = visibleDateStamp(entry.dateStamp);
 
     const plateSrc = !entry.hasLivePhoto
       ? `data:image/svg+xml;charset=utf-8,${encodeURIComponent(generateSpecimenPlateSvg(entry, stage))}`
       : entry.thumbnail;
 
-    const captureTag = entry.hasLivePhoto
-      ? 'Live Capture'
-      : scanned
-        ? 'Dark-Field Plate'
-        : sighted
-          ? 'Rim Silhouette'
-          : 'Unresolved';
-
-    const nextHint = !sighted
-      ? 'Spot this specimen in the drop to unlock its silhouette and Sensor+ tracking.'
+    const unresolvedCue = !sighted
+      ? 'Observe in the drop to resolve.'
       : !scanned
-        ? 'Center it and hold V (or click the reticle) to capture a scan and earn DNA.'
-        : !sequenced
-          ? entry.category === 'organism'
-            ? 'Engulf, dissect, or lyse this species to sequence its full ecological record (+30 DNA).'
-            : entry.category === 'dew'
-              ? 'Shelter beside, grapple onto, or forage near this structure to sequence it (+30 DNA).'
-              : 'Experience this phenomenon directly in the drop to complete its sequence (+30 DNA).'
-          : '';
-
-    const canTrack = sighted && entry.category !== 'phenomenon';
-    const trackLabel = entry.tracked ? 'Stop Sensor+ Tracking' : 'Track with Sensor+';
-    const trackDisabledReason = entry.category === 'phenomenon'
-      ? 'Phenomena occur across the drop rather than at a single object.'
-      : !sighted
-        ? 'Sight this specimen in the drop to enable Sensor+ tracking.'
+        ? 'Press V or click the bracket to scan.'
         : '';
+
+    const seqCue = scanned && !sequenced
+      ? entry.category === 'organism'
+        ? 'Engulf, dissect, or lyse to sequence (+30 DNA).'
+        : entry.category === 'dew'
+          ? 'Forage, shelter, or grapple beside it to sequence (+30 DNA).'
+          : 'Experience directly in the drop to sequence (+30 DNA).'
+      : '';
+
+    // Omit the Track button completely when inapplicable (no disabled button + excuse sentence!)
+    const canTrack = sighted && entry.category !== 'phenomenon';
+    const trackBtnHtml = canTrack
+      ? `<div class="cdx-actions">
+          <button type="button" class="cdx-track-btn ${entry.tracked ? 'tracking' : ''}">
+            ${entry.tracked ? 'Stop Tracking' : 'Track'}
+          </button>
+        </div>`
+      : '';
 
     const knowledgeHtml = entry.knowledgeUnlocks.length > 0
       ? `<div class="cdx-kg-section">
-          <div class="cdx-mini-lbl">Knowledge Gate Unlocks</div>
+          <div class="cdx-mini-lbl">Knowledge Gate</div>
           <div class="cdx-kg-grid">
             ${entry.knowledgeUnlocks
               .map((nid) => {
                 const label = this._nodeLabel(nid);
                 const clickable = Boolean(this.onOpenTree);
-                const tip = scanned
-                  ? `${label} · −25% DNA observed discount${clickable ? ' (click to open Evolution Tree)' : ''}`
-                  : `Scan to unlock −25% DNA discount on ${label}`;
-                return `<button type="button" class="cdx-evo-medallion ${scanned ? 'unlocked' : ''} ${clickable ? 'clickable' : ''}" data-node-id="${esc(nid)}" title="${esc(tip)}">
-                  <span class="cdx-evo-icon">
-                    ${getNodeGlyph(nid, 24)}
-                    ${scanned ? '<span class="cdx-disc-pip">−25%</span>' : ''}
+                return `<button type="button" class="cdx-evo-medallion ${scanned ? 'unlocked' : ''} ${clickable ? 'clickable' : ''}" data-node-id="${esc(nid)}">
+                  <span class="cdx-evo-icon">${getNodeGlyph(nid, 20)}</span>
+                  <span class="cdx-evo-text">
+                    <span class="cdx-evo-lbl">${esc(label)}</span>
+                    ${scanned ? '<span class="cdx-evo-disc">−25% DNA</span>' : ''}
                   </span>
-                  <span class="cdx-evo-lbl">${esc(label)}</span>
                 </button>`;
               })
               .join('')}
@@ -2966,96 +2629,78 @@ export class DiscoveryUI {
         </div>`
       : '';
 
-    // Collapsible <details> holds deeper Ecology, Field Tip, and Honesty rationale.
+    // Collapsible <details> holds Field Tip, Ecology, and Honesty note when scanned.
     const detailsBlocks = [];
     if (scanned && entry.gameplayTip) {
-      detailsBlocks.push(`<div class="cdx-detail-block"><strong>Field Tip</strong><p>${esc(entry.gameplayTip)}</p></div>`);
+      detailsBlocks.push(`<div class="cdx-detail-block"><strong>Field Note</strong><p>${esc(entry.gameplayTip)}</p></div>`);
     }
     if (sequenced && entry.ecology) {
-      detailsBlocks.push(`<div class="cdx-detail-block"><strong>Ecology &amp; Gene Transfer</strong><p>${esc(entry.ecology)}</p></div>`);
-    } else if (scanned && entry.ecology) {
-      detailsBlocks.push(`<div class="cdx-detail-block"><strong>Ecology Locked</strong><p>${esc(nextHint)}</p></div>`);
+      detailsBlocks.push(`<div class="cdx-detail-block"><strong>Ecology</strong><p>${esc(entry.ecology)}</p></div>`);
+    } else if (seqCue) {
+      detailsBlocks.push(`<div class="cdx-detail-block"><strong>Sequencing</strong><p>${esc(seqCue)}</p></div>`);
     }
     if (scanned) {
       detailsBlocks.push(`<div class="cdx-detail-block">
-        <strong>Scientific Honesty · ${esc(honesty.label)} (${esc(entry.dateStamp)})</strong>
+        <strong>${esc(honesty.short)}${stampText ? ` · ${esc(stampText)}` : ''}</strong>
         <p>${esc(honesty.note)}</p>
-        ${entry.sourceLabel ? `<span class="cdx-detail-cite">${esc(entry.sourceLabel)}</span>` : ''}
       </div>`);
     }
 
     const detailsHtml = detailsBlocks.length > 0
       ? `<details class="cdx-details">
-          <summary>${getHudGlyph('info', 14)}<span>Ecology, Field Tip &amp; Honesty</span><span class="cdx-details-caret">▸</span></summary>
+          <summary>${getHudGlyph('info', 12)}<span>Field Notes</span><span class="cdx-details-caret">▸</span></summary>
           <div class="cdx-details-body">${detailsBlocks.join('')}</div>
         </details>`
       : '';
 
-    const stagePips = `<span class="cdx-pips-3" title="${esc(STAGE_LABELS[stage])}">
-      <span class="cdx-pip ${stage >= 1 ? 's1' : ''}"></span>
-      <span class="cdx-pip ${stage >= 2 ? 's2' : ''}"></span>
-      <span class="cdx-pip ${stage >= 3 ? 's3' : ''}"></span>
-    </span>`;
+    const titleText = scanned ? entry.name : sighted ? 'Sighted Specimen' : 'Unresolved Plate';
+    const subText = scanned ? (entry.latin || categoryLabel(entry.category)) : categoryLabel(entry.category);
 
     this._dom.inspector.innerHTML = `
       <div class="cdx-plate-hero ${entry.hasLivePhoto ? 'live-photo' : ''}">
-        <img alt="${esc(scanned ? entry.name : 'Undiscovered specimen')}" src="${esc(plateSrc)}" />
-        <svg class="cdx-plate-reticles" viewBox="0 0 160 112" preserveAspectRatio="none" aria-hidden="true">
-          <path d="M8 18 V8 H18 M142 8 H152 V18 M8 94 V104 H18 M142 104 H152 V94" fill="none" stroke="rgba(130,224,212,0.42)" stroke-width="1.1"/>
-        </svg>
-        <div class="cdx-plate-top-left" title="${esc(STAGE_LABELS[stage])}">
-          ${buildStageRingSvg(stage, 18)}
-          ${stagePips}
-        </div>
-        <span class="cdx-plate-cap-tag">${esc(captureTag)}</span>
+        <img alt="${esc(scanned ? entry.name : 'Unresolved specimen')}" src="${esc(plateSrc)}" />
         ${entry.hasLivePhoto && scanned ? `<div class="cdx-plate-scale"><span>${esc(scaleLabelFor(entry))}</span><span class="cdx-plate-scale-bar"></span></div>` : ''}
       </div>
 
       <div class="cdx-insp-head">
         <div class="cdx-insp-title-row">
-          <h3 class="cdx-insp-name">${esc(scanned ? entry.name : sighted ? 'Sighted Specimen' : 'Undiscovered Entry')}</h3>
-          ${fmtSize(entry.sizeUm) && sighted ? `<span class="cdx-insp-size">${esc(fmtSizeShort(entry.sizeUm))}</span>` : ''}
+          <h3 class="cdx-insp-name">${esc(titleText)}</h3>
+          ${sighted && fmtSizeShort(entry.sizeUm) ? `<span class="cdx-insp-size">${esc(fmtSizeShort(entry.sizeUm))}</span>` : ''}
         </div>
         <div class="cdx-insp-subrow">
-          <span class="cdx-insp-latin">${esc(scanned ? (entry.latin || categoryLabel(entry.category)) : `${categoryLabel(entry.category)} · ${STAGE_LABELS[stage]}`)}</span>
-          ${scanned ? `<span class="cdx-gem-pill ${honesty.tone}" title="${esc(honesty.label)} · ${esc(entry.dateStamp)}">${getHonestyGem(honesty.tone, 11)}<span>${esc(honesty.short)}</span></span>` : ''}
+          <span class="cdx-insp-latin">${esc(subText)}</span>
+          ${scanned ? `<span class="cdx-honesty-tag ${honesty.tone}" title="${esc(honesty.note)}">${getHonestyGem(honesty.tone, 11)}<span>${esc(honesty.short)}</span></span>` : ''}
         </div>
       </div>
 
       <div class="cdx-telemetry">
         <div class="cdx-dial-wrap">
           ${buildDiurnalDialSvg(entry.dayActivity, entry.nightActivity, scanned && (entry.dayActivity !== null || entry.nightActivity !== null))}
-          <span class="cdx-mini-lbl">24h Cycle</span>
+          <span class="cdx-mini-lbl">24h</span>
         </div>
         <div class="cdx-tele-right">
           <div class="cdx-codon-blocks">${buildCodonBlocksHtml(codons, stage)}</div>
           <div class="cdx-threat-row">
             ${buildThreatGaugeHtml(entry, scanned)}
-            <span class="cdx-role-tag" title="${esc(tm.title)}">${getHudGlyph(tm.glyph, 12)}<span>${esc(scanned && entry.role ? entry.role : categoryLabel(entry.category))}</span></span>
+            ${scanned && entry.role ? `<span class="cdx-role-plain">${esc(entry.role)}</span>` : ''}
           </div>
         </div>
       </div>
 
       ${scanned && entry.summary
         ? `<p class="cdx-obs-line">${esc(firstSentence(entry.summary))}</p>`
-        : `<div class="cdx-locked-note">${esc(nextHint)}</div>`}
+        : `<p class="cdx-unresolved-cue">${esc(unresolvedCue)}</p>`}
 
       ${knowledgeHtml}
-
       ${detailsHtml}
-
-      <div class="cdx-actions">
-        <button type="button" class="cdx-track-btn ${entry.tracked ? 'tracking' : ''}" ${canTrack ? '' : 'disabled'}>
-          ${esc(trackLabel)}
-        </button>
-        ${trackDisabledReason ? `<div class="cdx-track-hint">${esc(trackDisabledReason)}</div>` : ''}
-      </div>`;
+      ${trackBtnHtml}`;
 
     const trackBtn = this._dom.inspector.querySelector('.cdx-track-btn');
     if (trackBtn && canTrack) {
       trackBtn.addEventListener('click', () => {
         if (entry.tracked) this.discovery.setTracked(null);
         else this.discovery.setTracked(entry.id);
+        this.audio?.playUiTick?.();
         this.renderDrawer();
       });
     }
@@ -3064,6 +2709,7 @@ export class DiscoveryUI {
       for (const med of this._dom.inspector.querySelectorAll('.cdx-evo-medallion[data-node-id]')) {
         med.addEventListener('click', () => {
           const nid = med.dataset.nodeId;
+          this.audio?.playUiTick?.();
           if (nid) this.onOpenTree?.(nid);
         });
       }
@@ -3073,20 +2719,14 @@ export class DiscoveryUI {
   _renderWhereWeCheated() {
     const items = this.discovery.getWhereWeCheated();
     this._dom.cheatedPane.innerHTML = `
-      <p class="cdx-cheated-intro">
-        Every organism, structure, and trait in Codon carries an Honesty Gem. Below is every place we compressed time, scaled grazers into one frame, or walked a road not seen in wild <em>E. coli</em>.
-      </p>
       <div class="cdx-cheated-grid">
         ${items
           .map((item) => {
             const meta = HONESTY_META[item.badge] || HONESTY_META['Codon staging'];
-            const shortCodon = firstSentence(item.whatWeDid);
-            const shortBio = firstSentence(item.realBiology);
-            const shortAlt = firstSentence(item.honestAlternative);
             return `<article class="cdx-cheat-card">
               <div class="cdx-cheat-head">
                 <h3>${esc(item.title)}</h3>
-                <span class="cdx-gem-pill ${meta.tone}" title="${esc(meta.label)}">${getHonestyGem(meta.tone, 11)}<span>${esc(meta.short)} · ${esc(item.code)}</span></span>
+                <span class="cdx-honesty-tag ${meta.tone}" title="${esc(meta.note)}">${getHonestyGem(meta.tone, 11)}<span>${esc(meta.short)}</span></span>
               </div>
               <div class="cdx-cheat-split">
                 <div class="cdx-cheat-side codon">
@@ -3095,7 +2735,7 @@ export class DiscoveryUI {
                 </div>
                 <div class="cdx-cheat-bridge">
                   <span>↔</span>
-                  ${getHonestyGem(meta.tone, 14)}
+                  ${getHonestyGem(meta.tone, 13)}
                 </div>
                 <div class="cdx-cheat-side bio">
                   ${buildCheatedDiagramSvg(item.id, 'bio')}
@@ -3103,11 +2743,9 @@ export class DiscoveryUI {
                 </div>
               </div>
               <ul class="cdx-cheat-bullets">
-                <li><span class="cdx-cb-tag codon">Codon</span><span>${esc(shortCodon)}</span></li>
-                <li><span class="cdx-cb-tag bio">Real</span><span>${esc(shortBio)}</span></li>
-                ${shortAlt ? `<li><span class="cdx-cb-tag alt">Path</span><span>${esc(shortAlt)}</span></li>` : ''}
+                <li><span class="cdx-cb-tag codon">Codon</span><span>${esc(firstSentence(item.whatWeDid))}</span></li>
+                <li><span class="cdx-cb-tag bio">Biology</span><span>${esc(firstSentence(item.realBiology))}</span></li>
               </ul>
-              ${item.sourceLabel ? `<div class="cdx-cheat-src">${esc(item.whereInGame)} · ${esc(item.sourceLabel)}</div>` : ''}
             </article>`;
           })
           .join('')}
@@ -3117,7 +2755,7 @@ export class DiscoveryUI {
   dispose() {
     if (this._toastTimer) clearTimeout(this._toastTimer);
     if (this._toastExitTimer) clearTimeout(this._toastExitTimer);
-    if (this._sightPingTimer) clearTimeout(this._sightPingTimer);
+    if (this._shutterTimer) clearTimeout(this._shutterTimer);
     for (const unsub of this._unsubs) {
       try { unsub(); } catch {}
     }
@@ -3132,11 +2770,7 @@ export class DiscoveryUI {
     this._dom.closeBtn?.removeEventListener('click', this._onCloseClick);
     this._dom.backdrop?.removeEventListener('click', this._onBackdropClick);
     this._dom.activeTrackClear?.removeEventListener('click', this._onClearTrack);
-    this._dom.searchInput?.removeEventListener('input', this._onSearchInput);
-    this._dom.searchInput?.removeEventListener('keydown', this._onSearchKeydown);
-    if (this._dom.filterPills) {
-      for (const p of this._dom.filterPills) p.removeEventListener('click', this._onFilterClick);
-    }
+    this._dom.morningBtn?.removeEventListener('click', this._onMorningClick);
 
     this._dom.overlay?.remove();
     this._dom.toastHost?.remove();

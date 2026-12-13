@@ -1,427 +1,623 @@
-/* Codon's optical instrument interface: smoked translucent dark-glass chrome with luminous
-   microscopy ink and hairline precision across Day, Dusk, and Night. Designed for deep wet-mount
-   oblique optics by day and dark-field bioluminescence by night — zero backdrop-filter blurs so
-   software WebGL and low-budget GPUs stay silky fast. */
+/* Codon — "Etched Glass & Light" Optical Cinema Stylesheet
+ * Zero backdrop-filter, zero 999px pill badges, zero bulky dark-glass SaaS cards.
+ * Precision 1px Leica/Zeiss optical hairlines, restrained warm ivory ink, subtle semantic accents.
+ */
+
 :root {
-  --ink: #eaf6f5;
-  --ink-soft: #96bbc1;
-  --plum: #b78bfa;
-  --mint: #4ce0c0;
-  --mint-deep: #7ef2d9;
-  --gold: #f2ba49;
-  --paper: 9 22 31;
-  --low: #f2aa52;
-  --ferment: #f06a7a;
-  --warn: #f27c63;
-  --uv: #f5b95b;
-  --halo: 0 1px 3px rgba(4, 13, 20, 0.92), 0 0 10px rgba(6, 18, 26, 0.65);
-  --font: "Avenir Next", "Futura", "Century Gothic", "Helvetica Neue", Inter, "DejaVu Sans", sans-serif;
+  /* Core Etched Glass & Light Tokens (shared across HUD, Genome Wheel, Field Codex) */
+  --ink: #e6f0ee;
+  --ink-dim: #9ab2b6;
+  --ink-quiet: #6b838a;
+  --ink-soft: var(--ink-dim);
+
+  --hairline: rgba(214, 236, 232, 0.16);
+  --hairline-hi: rgba(214, 236, 232, 0.48);
+  --hairline-sub: rgba(214, 236, 232, 0.08);
+
+  --plate: rgba(6, 13, 19, 0.90);
+  --plate-soft: rgba(6, 13, 19, 0.72);
+  --plate-veil: rgba(4, 9, 14, 0.84);
+
+  --accent-atp: #6ad4bc;
+  --accent-dna: #e5ba62;
+  --accent-pmf: #b394e6;
+  --accent-danger: #e06c75;
+  --accent-cyan: #72cfe3;
+
+  --font: "Avenir Next", "Helvetica Neue", Inter, "DejaVu Sans", system-ui, -apple-system, sans-serif;
+  --serif: "Iowan Old Style", Georgia, "Times New Roman", serif;
   --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
 
-  /* Smoked optical glass tokens (zero backdrop-filter blur) */
-  --bg-page: #183a42;
-  --chrome-bg: linear-gradient(165deg, rgba(16, 33, 44, 0.84), rgba(8, 19, 27, 0.9));
-  --chrome-bg-flat: rgba(11, 24, 34, 0.88);
-  --chrome-bg-strong: linear-gradient(165deg, rgba(16, 34, 46, 0.94), rgba(9, 20, 29, 0.97));
-  --chrome-hover: linear-gradient(165deg, rgba(24, 48, 62, 0.92), rgba(12, 27, 38, 0.95));
-  --chrome-soft: rgba(140, 218, 212, 0.1);
-  --chrome-mint-soft: rgba(76, 224, 192, 0.17);
-  --chrome-plum-soft: rgba(183, 139, 250, 0.17);
-  --chrome-gold-soft: rgba(242, 186, 73, 0.16);
-  --chrome-border: rgba(138, 224, 216, 0.2);
-  --chrome-border-strong: rgba(76, 224, 192, 0.54);
-  --chrome-inset: inset 0 1px 0 rgba(215, 252, 248, 0.1);
-  --chrome-shadow: 0 6px 20px rgba(3, 10, 16, 0.38), var(--chrome-inset);
-  --chrome-shadow-pop: 0 18px 46px rgba(2, 8, 14, 0.56), var(--chrome-inset);
-  --pill-key-bg: #4ce0c0;
-  --pill-key-ink: #071922;
-  --autopsy-backdrop: rgba(4, 12, 18, 0.64);
+  /* Shared Living Pulse scalar (0..1) driven gently from envState.pulse */
+  --codon-pulse: 0;
+
+  /* Compatibility aliases for companion panels */
+  --mint: var(--accent-atp);
+  --plum: var(--accent-pmf);
+  --gold: var(--accent-dna);
+  --danger: var(--accent-danger);
+  --chrome-bg: var(--plate);
+  --chrome-border: var(--hairline);
+  --chrome-border-strong: var(--hairline-hi);
+  --text-shadow: 0 1px 4px rgba(3, 9, 14, 0.86);
 }
 
-html[data-theme="dusk"] {
-  --ink: #f3eee9;
-  --ink-soft: #b8a8be;
-  --plum: #cb9eff;
-  --mint: #52dec2;
-  --mint-deep: #85f2dc;
-  --gold: #f5bf5b;
-  --paper: 16 18 32;
-  --bg-page: #182538;
-  --chrome-bg: linear-gradient(165deg, rgba(28, 26, 46, 0.86), rgba(14, 16, 30, 0.92));
-  --chrome-bg-flat: rgba(20, 20, 36, 0.9);
-  --chrome-bg-strong: linear-gradient(165deg, rgba(30, 28, 48, 0.95), rgba(15, 17, 32, 0.98));
-  --chrome-hover: linear-gradient(165deg, rgba(40, 36, 62, 0.94), rgba(20, 22, 40, 0.96));
-  --chrome-border: rgba(196, 172, 224, 0.22);
-  --chrome-border-strong: rgba(82, 222, 194, 0.54);
-  --autopsy-backdrop: rgba(8, 8, 18, 0.68);
+:root[data-theme="dusk"] {
+  --hairline: rgba(232, 206, 184, 0.18);
+  --hairline-hi: rgba(232, 206, 184, 0.48);
+  --plate: rgba(11, 13, 21, 0.90);
+  --plate-soft: rgba(11, 13, 21, 0.72);
 }
 
-html[data-theme="night"] {
-  --ink: #e8f4f8;
-  --ink-soft: #90b8c8;
-  --plum: #c49eff;
-  --mint: #5ce6c8;
-  --mint-deep: #88f7df;
-  --gold: #f6c459;
-  --paper: 6 14 23;
-  --low: #f2aa52;
-  --ferment: #ff7e9f;
-  --warn: #ff7c68;
-  --uv: #f5b95b;
-  --halo: 0 1px 3px rgba(2, 8, 14, 0.96), 0 0 12px rgba(4, 12, 22, 0.78);
-  --bg-page: #06121d;
-  --chrome-bg: linear-gradient(165deg, rgba(11, 24, 38, 0.88), rgba(6, 14, 24, 0.94));
-  --chrome-bg-flat: rgba(9, 19, 31, 0.9);
-  --chrome-bg-strong: linear-gradient(165deg, rgba(13, 28, 44, 0.96), rgba(6, 15, 25, 0.98));
-  --chrome-hover: linear-gradient(165deg, rgba(20, 41, 62, 0.95), rgba(10, 23, 37, 0.97));
-  --chrome-border: rgba(126, 218, 210, 0.2);
-  --chrome-border-strong: rgba(92, 230, 200, 0.58);
-  --pill-key-bg: #5ce6c8;
-  --pill-key-ink: #071923;
-  --autopsy-backdrop: rgba(2, 8, 15, 0.74);
+:root[data-theme="night"] {
+  --hairline: rgba(202, 228, 238, 0.16);
+  --hairline-hi: rgba(202, 228, 238, 0.46);
+  --plate: rgba(5, 11, 18, 0.92);
+  --plate-soft: rgba(5, 11, 18, 0.76);
 }
 
-html, body {
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
   margin: 0;
+  width: 100%;
   height: 100%;
   overflow: hidden;
-  background: var(--bg-page);
+  background: #060d13;
+  font-family: var(--font);
+  color: var(--ink);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+canvas {
+  display: block;
+}
+
+.labels {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 6;
+}
+
+/* ============================================================================
+ * 1. IN-WATER OPTICAL FLOATERS (CSS2DRenderer)
+ * ============================================================================ */
+
+.paper {
   color: var(--ink);
   font-family: var(--font);
-  -webkit-font-smoothing: antialiased;
-  font-kerning: normal;
-  transition: background-color 0.5s ease;
+  font-weight: 400;
+  letter-spacing: 0.02em;
+  text-shadow: var(--text-shadow);
+  white-space: nowrap;
+  user-select: none;
+  pointer-events: none;
 }
-#app, canvas { display: block; }
-.labels { position: fixed; inset: 0; pointer-events: none; z-index: 12; }
 
-/* Readouts in the water: crisp luminous typography over dark optical shadow halo. */
-.paper { position: relative; isolation: isolate; text-shadow: var(--halo); }
-.paper::before {
-  content: ""; position: absolute; inset: -4px -11px; z-index: -1; border-radius: 999px;
-  background: radial-gradient(closest-side, rgb(var(--paper) / 0.44), rgb(var(--paper) / 0.2) 64%, rgb(var(--paper) / 0));
+.vital {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  letter-spacing: 0.04em;
+  color: rgba(232, 244, 242, 0.94);
+  text-shadow: 0 1px 3px rgba(3, 10, 16, 0.80), 0 0 6px rgba(3, 10, 16, 0.42);
 }
-.floater { white-space: nowrap; }
+.vital .k {
+  font-family: var(--font);
+  font-size: 8.5px;
+  font-weight: 500;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  opacity: 0.78;
+}
+.vital.atp .k {
+  color: var(--accent-atp);
+}
+.vital.pmf .k {
+  color: var(--accent-pmf);
+}
+.vital .v {
+  opacity: 0.98;
+}
 
-/* Vitals beside the arcs: "ATP 72%", "Δp −165 mV". */
-.vital { display: flex; align-items: baseline; gap: 6px; white-space: nowrap; }
-.vital .k { font-size: 10.5px; font-weight: 700; letter-spacing: 0.11em; text-transform: uppercase; opacity: 0.92; }
-.vital .v { font-size: 16.5px; font-weight: 600; color: var(--ink); font-variant-numeric: tabular-nums; letter-spacing: 0.01em; }
-.vital.atp .k { color: var(--mint); }
-.vital.pmf .k { color: var(--plum); }
-
-/* Under the scale bar: 1 µm · speed · Gen N · Form icon. */
+/* Zeiss 1 µm scale caliper caption */
 .barlabel {
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  font-size: 11.5px;
-  color: var(--ink-soft);
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 400;
   font-variant-numeric: tabular-nums;
+  letter-spacing: 0.08em;
+  color: rgba(232, 244, 242, 0.80);
+  text-shadow: 0 1px 3px rgba(3, 10, 16, 0.76);
+  line-height: 1;
 }
-.barlabel b { font-weight: 700; color: var(--ink); font-size: 12px; }
-.barlabel i.sep { width: 2.5px; height: 2.5px; border-radius: 50%; background: var(--mint); opacity: 0.65; }
-.barlabel .bar-gen { color: var(--mint-deep); font-weight: 600; }
-.barlabel .bar-form-ico {
+.barlabel b {
+  font-weight: 500;
+  color: rgba(236, 246, 244, 0.92);
+}
+.barlabel .sep {
+  width: 1px;
+  height: 7px;
+  background: var(--hairline-hi);
+  opacity: 0.55;
+}
+.barlabel .bar-gen {
+  color: rgba(214, 232, 232, 0.78);
+  font-family: var(--font);
+  font-size: 9.5px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.barlabel .kin-dots {
   display: inline-flex;
   align-items: center;
-  color: var(--ink);
-  opacity: 0.92;
+  gap: 3px;
 }
-.barlabel .bar-form-ico svg { width: 15px; height: 15px; display: block; }
-
-/* Keybind pebbles inside floating prompts & mode notes. */
-.note kbd, .prompt .key {
-  display: grid; place-items: center; min-width: 21px; height: 19px; padding: 0 6px; box-sizing: border-box;
-  border-radius: 999px; background: var(--pill-key-bg); color: var(--pill-key-ink);
-  font: 700 10.5px/1 var(--font); text-shadow: none;
+.barlabel .kin-dot {
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: var(--ink);
+  opacity: 0.85;
+  filter: drop-shadow(0 1px 2px rgba(3, 10, 16, 0.65));
 }
 
-/* Contextual physiological note above the cell. */
-.note { display: flex; flex-direction: column; align-items: center; gap: 2px; text-align: center; }
-.note b { font-size: 13px; font-weight: 700; letter-spacing: 0.01em; }
-.note b::before {
-  content: ""; display: inline-block; width: 6px; height: 6px; margin: 0 6px 1px 0; border-radius: 50%;
-  background: currentColor; animation: breathe 2.4s ease-in-out infinite;
+/* Terse physiological micro-readout above the cell (optical ivory, frameless, crisp Day & Night) */
+.note {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 0 3px;
+  border-bottom: 1px solid rgba(214, 236, 232, 0.34);
+  font-family: var(--mono);
+  font-size: 9.5px;
+  font-weight: 500;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  line-height: 1;
+  color: rgba(232, 244, 242, 0.88);
+  text-shadow: 0 1px 4px rgba(3, 10, 16, 0.78), 0 0 8px rgba(3, 10, 16, 0.42);
 }
-.note b.low { color: var(--low); }
-.note b.ferment { color: var(--ferment); }
-.note b.weak { color: var(--plum); }
-.note span { font-size: 11px; color: var(--ink-soft); }
-.note em { display: flex; align-items: center; gap: 6px; margin-top: 3px; font-style: normal; font-size: 11.5px; font-weight: 700; color: var(--ink); }
-@keyframes breathe { 50% { opacity: 0.42; } }
+.note b {
+  font-weight: 500;
+}
+.note .ferment {
+  color: rgba(242, 214, 218, 0.94);
+}
+.note .low {
+  color: rgba(244, 230, 186, 0.92);
+}
+.note .weak {
+  color: rgba(226, 214, 246, 0.92);
+}
+.note.is-danger {
+  border-bottom-color: rgba(224, 108, 117, 0.65);
+}
+.note.is-warn {
+  border-bottom-color: rgba(229, 186, 98, 0.60);
+}
 
-/* Engulf prompt beside food/prey. */
+/* Diegetic Smart Action / Engulf hairline ring (zero pill box, zero bouncing ball) */
 .prompt {
-  display: flex; align-items: center; gap: 7px;
-  padding: 4px 10px 4px 5px;
-  border-radius: 999px;
-  background: rgba(9, 21, 30, 0.78);
-  border: 1px solid rgba(76, 224, 192, 0.36);
-  box-shadow: 0 6px 18px rgba(2, 9, 15, 0.42);
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-family: var(--mono);
+  line-height: 1;
 }
-.prompt::before { display: none; }
-.prompt .key { min-width: 22px; height: 22px; border-radius: 50%; font-size: 12px; animation: beckon 1.7s ease-in-out infinite; }
-.prompt .act { font-size: 12.5px; font-weight: 600; color: var(--ink); letter-spacing: 0.01em; }
-@keyframes beckon { 50% { transform: scale(1.07); } }
+.prompt .ring {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 1px solid rgba(230, 240, 238, 0.62);
+  color: var(--ink);
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  background: rgba(6, 13, 19, 0.42);
+  transition: transform 0.22s var(--ease-out);
+  transform: scale(calc(1 + var(--codon-pulse, 0) * 0.05));
+}
+.prompt .ring::after {
+  content: "";
+  position: absolute;
+  inset: -4px;
+  border-radius: 50%;
+  border: 1px solid rgba(214, 236, 232, 0.24);
+  transition: transform 0.12s linear, border-color 0.16s var(--ease-out), opacity 0.16s;
+}
+.prompt.is-seal .ring {
+  border-color: var(--accent-dna);
+  color: var(--accent-dna);
+  background: rgba(14, 18, 16, 0.56);
+  transform: scale(calc(1.04 - var(--seal-w, 0) * 0.08));
+}
+.prompt.is-seal .ring::after {
+  inset: -7px;
+  border-color: rgba(229, 186, 98, 0.78);
+  opacity: calc(0.45 + var(--seal-w, 0) * 0.55);
+  transform: scale(calc(1.16 - var(--seal-w, 0) * 0.34));
+}
+.prompt .act {
+  font-family: var(--font);
+  font-size: 10px;
+  font-weight: 400;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: rgba(230, 240, 238, 0.78);
+}
 
-/* =========================================================================
-   Interactive Optical Instrument HUD (#hud-chrome)
-   Wrapper never intercepts canvas orbit/drag; only active buttons/lenses do.
-   ========================================================================= */
+/* ============================================================================
+ * 2. OPTICAL HUD CHROME LAYER (#hud-chrome)
+ * ============================================================================ */
+
 #hud-chrome {
   position: fixed;
   inset: 0;
   pointer-events: none;
+  z-index: 22;
   font-family: var(--font);
   color: var(--ink);
-  transition: opacity 0.35s ease;
-  user-select: none;
-  z-index: 16;
+  opacity: 1;
+  transition: opacity 0.35s var(--ease-out);
 }
 #hud-chrome.is-hidden {
   opacity: 0;
   visibility: hidden;
 }
-#hud-chrome.is-hidden * {
+#hud-chrome button,
+#hud-chrome input {
+  font-family: inherit;
+}
+
+/* In Inspect (Tab) mode, fade all swimming chrome cleanly to pure eyepiece silence */
+#hud-chrome.is-inspect .codon-topbar,
+#hud-chrome.is-inspect .codon-dock,
+#hud-chrome.is-inspect .codon-uv-whisper,
+#hud-chrome.is-inspect .codon-divide-whisper {
+  opacity: 0 !important;
   pointer-events: none !important;
 }
 
-/* =========================================================================
-   Optical Focal Probe (Req #2 — Zero Textbook Wall-of-Labels)
-   ========================================================================= */
+/* ============================================================================
+ * 3. ZEISS OPTICAL FOCAL PROBE (Tab Inspect & Close Zoom)
+ * ============================================================================ */
+
 .probe-layer {
   position: fixed;
   inset: 0;
   pointer-events: none;
-  z-index: 14;
+  z-index: 23;
 }
 
-/* Subtle peripheral eyepiece frame visible only in Tab Inspect mode */
 .probe-eyepiece {
   position: fixed;
   inset: 0;
-  pointer-events: none;
   opacity: 0;
-  transition: opacity 0.28s ease;
+  pointer-events: none;
+  transition: opacity 0.28s var(--ease-out);
 }
 .probe-eyepiece.is-vis {
   opacity: 1;
 }
-.probe-eyepiece::before {
-  content: "";
-  position: fixed;
-  inset: 16px;
-  border-radius: 26px;
-  border: 1px solid rgba(138, 224, 216, 0.1);
-  box-shadow: inset 0 0 60px rgba(3, 10, 16, 0.32);
-  pointer-events: none;
-}
-.probe-tick {
-  position: fixed;
-  background: rgba(138, 224, 216, 0.34);
-  pointer-events: none;
-}
-.probe-tick.t-top    { top: 16px; left: 50%; width: 1px; height: 12px; transform: translateX(-0.5px); }
-.probe-tick.t-bottom { bottom: 16px; left: 50%; width: 1px; height: 12px; transform: translateX(-0.5px); }
-.probe-tick.t-left   { left: 16px; top: 50%; width: 12px; height: 1px; transform: translateY(-0.5px); }
-.probe-tick.t-right  { right: 16px; top: 50%; width: 12px; height: 1px; transform: translateY(-0.5px); }
 
-/* Top-center optical magnification badge in Inspect mode */
-.probe-lens-bar {
+/* Peripheral etched reticle ticks — ultra-delicate 1px optical framing */
+.probe-tick {
+  position: absolute;
+  background: rgba(214, 236, 232, 0.18);
+}
+.probe-tick.t-top {
+  top: 10px;
+  left: 50%;
+  width: 1px;
+  height: 7px;
+  transform: translateX(-50%);
+}
+.probe-tick.t-bottom {
+  bottom: 10px;
+  left: 50%;
+  width: 1px;
+  height: 7px;
+  transform: translateX(-50%);
+}
+.probe-tick.t-left {
+  left: 12px;
+  top: 50%;
+  width: 7px;
+  height: 1px;
+  transform: translateY(-50%);
+}
+.probe-tick.t-right {
+  right: 12px;
+  top: 50%;
+  width: 7px;
+  height: 1px;
+  transform: translateY(-50%);
+}
+
+/* Single unified frameless Zeiss top telemetry line (zero pill boxes, zero 2nd stacked bar) */
+.probe-top-strip {
   position: fixed;
-  top: 16px;
+  top: 14px;
   left: 50%;
   transform: translateX(-50%);
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  height: 28px;
-  padding: 0 6px 0 11px;
-  border-radius: 999px;
-  border: 1px solid var(--chrome-border);
-  background: var(--chrome-bg);
-  box-shadow: var(--chrome-shadow);
-  font-size: 11px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  letter-spacing: 0.04em;
-  color: var(--ink);
-  pointer-events: auto;
-}
-.probe-lens-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--mint);
-  box-shadow: 0 0 8px var(--mint);
-}
-.probe-lens-mag {
+  gap: 10px;
+  padding: 2px 4px 5px;
+  border-bottom: 1px solid rgba(214, 236, 232, 0.24);
   font-family: var(--mono);
-  color: var(--mint-deep);
-  font-weight: 700;
+  font-size: 10.5px;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.06em;
+  color: rgba(232, 244, 242, 0.92);
+  text-shadow: 0 1px 3px rgba(3, 10, 16, 0.78), 0 0 8px rgba(3, 10, 16, 0.38);
+  pointer-events: auto;
+  white-space: nowrap;
 }
-.probe-lens-sep {
+.probe-mag {
+  color: var(--ink);
+  font-weight: 500;
+}
+.probe-time {
+  color: rgba(220, 238, 236, 0.80);
+}
+.probe-sep {
   width: 1px;
-  height: 11px;
-  background: var(--chrome-border);
+  height: 10px;
+  background: var(--hairline-hi);
+  opacity: 0.55;
 }
-.probe-lens-time {
-  color: var(--ink-soft);
+.probe-step-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
 }
 .probe-step-btn {
   display: inline-grid;
   place-items: center;
-  width: 20px;
-  height: 20px;
-  padding: 0;
-  border-radius: 50%;
-  border: 1px solid var(--chrome-border);
-  background: var(--chrome-soft);
-  color: var(--ink);
-  font: 700 11px/1 var(--mono);
+  width: 18px;
+  height: 18px;
+  border: none;
+  background: transparent;
+  color: rgba(224, 240, 238, 0.78);
+  font-size: 13px;
+  line-height: 1;
+  text-shadow: 0 1px 3px rgba(3, 10, 16, 0.72);
   cursor: pointer;
-  transition: border-color 0.14s, background-color 0.14s, color 0.14s;
+  padding: 0;
+  transition: color 0.16s var(--ease-out);
 }
 .probe-step-btn:hover {
-  border-color: var(--chrome-border-strong);
-  color: var(--mint-deep);
+  color: #ffffff;
 }
 
-/* Pooled ambient cursor-torch glints (tiny 3px focal shimmers inside 140px of cursor) */
+.probe-flux-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+.probe-flux-metric {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  color: rgba(236, 246, 244, 0.96);
+}
+.probe-flux-metric small {
+  font-size: 9px;
+  letter-spacing: 0.08em;
+  color: rgba(220, 238, 236, 0.74);
+  text-transform: uppercase;
+}
+.probe-flux-dot {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--gc, var(--ink-dim));
+  align-self: center;
+  opacity: 0.9;
+  filter: drop-shadow(0 1px 2px rgba(3, 10, 16, 0.65));
+}
+
+.probe-pips-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.flux-pip {
+  position: relative;
+  width: 4.5px;
+  height: 4.5px;
+  border-radius: 50%;
+  background: var(--c, var(--ink-dim));
+  transition: opacity 0.25s var(--ease-out);
+}
+.flux-pip.is-off {
+  opacity: 0.16;
+}
+.flux-pip::after {
+  content: attr(data-tip);
+  position: absolute;
+  top: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 2px 6px;
+  border-radius: 2px;
+  background: var(--plate);
+  border: 1px solid var(--hairline);
+  color: var(--ink);
+  font-family: var(--font);
+  font-size: 9.5px;
+  font-weight: 400;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.16s;
+}
+.flux-pip:hover::after {
+  opacity: 1;
+}
+
+/* Ambient optical torch glints — ultra-quiet 4px crosshair dots near cursor */
+.probe-glints {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+}
 .probe-glint {
   position: fixed;
   left: 0;
   top: 0;
-  width: 6px;
-  height: 6px;
-  margin: -3px 0 0 -3px;
+  width: 5px;
+  height: 5px;
+  margin-left: -2.5px;
+  margin-top: -2.5px;
   border-radius: 50%;
-  background: radial-gradient(circle, #ffffff 0%, var(--g-c, #4ce0c0) 58%, transparent 100%);
-  box-shadow: 0 0 8px var(--g-c, #4ce0c0);
+  border: 1px solid var(--g-c, var(--ink));
+  background: transparent;
   opacity: 0;
   will-change: transform, opacity;
-  pointer-events: none;
+  transition: opacity 0.22s var(--ease-out);
 }
 
-/* Single GPU-transformed SVG autofocus reticle locking onto the 1 active organelle */
+/* Single sharp 0.9px Zeiss autofocus reticle + frameless hairline leader + plain organelle name */
 .probe-reticle {
+  --probe-c: var(--ink);
   position: fixed;
   left: 0;
   top: 0;
   width: 0;
   height: 0;
   opacity: 0;
-  will-change: transform, opacity;
-  transition: opacity 0.15s ease-out;
   pointer-events: none;
+  will-change: transform, opacity;
+  transition: opacity 0.18s var(--ease-out);
 }
 .probe-reticle.is-vis {
   opacity: 1;
 }
 .probe-reticle-svg {
   position: absolute;
-  left: -22px;
-  top: -22px;
-  width: 44px;
-  height: 44px;
+  left: -19px;
+  top: -19px;
+  width: 38px;
+  height: 38px;
   overflow: visible;
-  transform: scale(1.18);
-  transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
-}
-.probe-reticle.is-vis .probe-reticle-svg {
-  transform: scale(1);
-}
-.probe-reticle.is-pinned .probe-reticle-svg {
-  transform: scale(0.94);
+  filter: drop-shadow(0 1px 2px rgba(3, 10, 16, 0.65));
 }
 .probe-reticle-ring {
   fill: none;
-  stroke: var(--probe-c, #4ce0c0);
-  stroke-width: 1.3;
-  stroke-dasharray: 4 3;
-  opacity: 0.78;
+  stroke: var(--probe-c);
+  stroke-width: 0.9;
+  stroke-dasharray: 4 3.5;
+  opacity: 0.84;
+  transition: stroke-dasharray 0.2s var(--ease-out), opacity 0.2s;
 }
 .probe-reticle.is-pinned .probe-reticle-ring {
   stroke-dasharray: none;
-  stroke-width: 1.6;
   opacity: 0.96;
 }
 .probe-reticle-ticks {
-  fill: none;
-  stroke: var(--probe-c, #4ce0c0);
-  stroke-width: 1.6;
-  stroke-linecap: round;
+  stroke: var(--probe-c);
+  stroke-width: 0.9;
+  stroke-linecap: square;
+  opacity: 0.72;
 }
 .probe-reticle-core {
-  fill: var(--probe-c, #4ce0c0);
-  opacity: 0.95;
+  fill: var(--probe-c);
+  opacity: 0.9;
 }
 
-/* Minimal 1-line floating name micro-pill offset cleanly outside the reticle */
-.probe-pill {
+.probe-leader {
   position: absolute;
-  left: 24px;
-  top: -12px;
+  left: 16px;
+  top: 0;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  height: 24px;
-  padding: 0 9px;
-  border-radius: 999px;
-  border: 1px solid rgba(138, 224, 216, 0.28);
-  background: rgba(8, 19, 28, 0.86);
-  box-shadow: 0 6px 18px rgba(2, 8, 14, 0.45);
+  gap: 8px;
+  transform: translateY(-50%);
   white-space: nowrap;
-  font-size: 11.5px;
-  font-weight: 600;
-  color: var(--ink);
-  letter-spacing: 0.01em;
 }
-.probe-reticle.flip-x .probe-pill {
+.probe-reticle.flip-x .probe-leader {
   left: auto;
-  right: 24px;
+  right: 16px;
+  flex-direction: row-reverse;
 }
-.probe-pill-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--probe-c, #4ce0c0);
-  box-shadow: 0 0 6px var(--probe-c, #4ce0c0);
-  flex: none;
+.probe-leader-line {
+  width: 22px;
+  height: 1px;
+  background: var(--probe-c);
+  opacity: 0.72;
+  filter: drop-shadow(0 1px 2px rgba(3, 10, 16, 0.65));
 }
-.probe-pill-pin {
-  display: none;
-  font-size: 9px;
-  font-family: var(--mono);
-  font-weight: 700;
-  color: var(--probe-c, #4ce0c0);
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-}
-.probe-reticle.is-pinned .probe-pill-pin {
-  display: inline;
+.probe-name {
+  font-family: var(--font);
+  font-size: 11.5px;
+  font-weight: 400;
+  letter-spacing: 0.04em;
+  color: rgba(236, 246, 244, 0.96);
+  text-shadow: 0 1px 4px rgba(3, 10, 16, 0.82), 0 0 8px rgba(3, 10, 16, 0.40);
 }
 
-/* Compact Dark-Glass Optical Specimen Lens Panel (bottom-right, 248px) */
+/* Slim 228px Optical Specimen Lens Plate (sharp 2px corner, 1px hairline, zero manual footer) */
 .probe-lens {
+  --probe-c: var(--accent-atp);
   position: fixed;
-  right: 16px;
-  bottom: 16px;
-  width: 248px;
-  padding: 12px 13px;
-  border-radius: 16px;
-  border: 1px solid var(--chrome-border);
-  background: var(--chrome-bg-strong);
-  box-shadow: var(--chrome-shadow-pop);
-  display: flex;
-  flex-direction: column;
-  gap: 9px;
+  right: 22px;
+  bottom: 22px;
+  width: 228px;
+  padding: 12px 14px;
+  border-radius: 2px;
+  background: var(--plate);
+  border: 1px solid var(--hairline);
+  color: var(--ink);
   opacity: 0;
-  transform: translateY(10px);
+  transform: translateY(8px);
   pointer-events: none;
-  transition: opacity 0.2s ease, transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.2s ease;
-  z-index: 18;
+  transition: opacity 0.22s var(--ease-out), transform 0.24s var(--ease-out), border-color 0.22s;
+}
+.probe-lens::before,
+.probe-lens::after {
+  content: "";
+  position: absolute;
+  width: 7px;
+  height: 7px;
+  pointer-events: none;
+}
+.probe-lens::before {
+  top: -1px;
+  left: -1px;
+  border-top: 1px solid var(--probe-c);
+  border-left: 1px solid var(--probe-c);
+}
+.probe-lens::after {
+  bottom: -1px;
+  right: -1px;
+  border-bottom: 1px solid var(--probe-c);
+  border-right: 1px solid var(--probe-c);
 }
 .probe-lens.is-vis {
   opacity: 1;
@@ -429,721 +625,610 @@ html, body {
   pointer-events: auto;
 }
 .probe-lens.is-pinned {
-  border-color: var(--probe-c, var(--chrome-border-strong));
+  border-color: var(--hairline-hi);
 }
 
 .probe-lens-head {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 9px;
 }
 .probe-lens-glyph {
-  width: 42px;
-  height: 42px;
-  border-radius: 12px;
-  flex: none;
+  width: 28px;
+  height: 28px;
   display: grid;
   place-items: center;
-  background: radial-gradient(circle at 38% 35%, rgba(76, 224, 192, 0.18), rgba(6, 15, 23, 0.92));
-  border: 1px solid rgba(138, 224, 216, 0.24);
-  color: var(--probe-c, var(--mint));
+  flex: none;
 }
 .probe-lens-glyph svg {
-  width: 34px;
-  height: 34px;
+  width: 26px;
+  height: 26px;
   display: block;
 }
 .probe-lens-titles {
-  min-width: 0;
   flex: 1;
+  min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 2px;
-}
-.probe-lens-cat {
-  font-size: 9.5px;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.12em;
-  color: var(--probe-c, var(--mint));
+  gap: 1px;
 }
 .probe-lens-name {
-  font-size: 13.5px;
-  font-weight: 700;
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
   color: var(--ink);
-  line-height: 1.2;
+  white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
+}
+.probe-lens-cat {
+  font-size: 9px;
+  font-weight: 400;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--ink-quiet);
 }
 .probe-lens-controls {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 2px;
   flex: none;
 }
 .probe-icon-btn {
+  width: 22px;
+  height: 22px;
+  border-radius: 2px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ink-dim);
   display: grid;
   place-items: center;
-  width: 24px;
-  height: 24px;
-  padding: 0;
-  border-radius: 8px;
-  border: 1px solid var(--chrome-border);
-  background: var(--chrome-soft);
-  color: var(--ink-soft);
-  font: 700 12px/1 var(--font);
+  font-size: 13px;
+  line-height: 1;
   cursor: pointer;
-  transition: color 0.14s, border-color 0.14s, background-color 0.14s;
+  padding: 0;
+  transition: color 0.15s, border-color 0.15s;
 }
 .probe-icon-btn:hover,
 .probe-icon-btn.is-on {
-  color: var(--mint-deep);
-  border-color: var(--chrome-border-strong);
-  background: var(--chrome-mint-soft);
+  color: var(--ink);
+  border-color: var(--hairline);
 }
-.probe-icon-btn svg { width: 13px; height: 13px; display: block; }
-.probe-icon-btn.is-hidden { display: none; }
+.probe-icon-btn.is-hidden {
+  display: none;
+}
 
-/* Visual live activity spark bar inside Optical Specimen Lens */
 .probe-activity {
+  margin-top: 10px;
   display: flex;
   align-items: center;
   gap: 8px;
 }
 .probe-act-track {
   flex: 1;
-  height: 5px;
-  border-radius: 999px;
-  background: rgba(138, 224, 216, 0.12);
+  height: 1.5px;
+  background: var(--hairline);
   overflow: hidden;
 }
 .probe-act-fill {
-  height: 100%;
   width: 100%;
-  border-radius: 999px;
-  background: linear-gradient(90deg, var(--probe-c, var(--mint)), #ffffff);
+  height: 100%;
   transform-origin: left center;
-  transform: scaleX(0.35);
-  transition: transform 0.18s ease-out;
+  transform: scaleX(0.45);
+  background: var(--probe-c);
+  transition: transform 0.28s var(--ease-out);
 }
 .probe-act-val {
   font-family: var(--mono);
-  font-size: 10.5px;
-  font-weight: 700;
-  color: var(--ink-soft);
+  font-size: 10px;
+  font-weight: 400;
   font-variant-numeric: tabular-nums;
+  color: var(--ink-dim);
   white-space: nowrap;
 }
 
-/* Visual stoichiometry chip strip (colored metabolite pips + compact reaction formula) */
+/* Clean inline stoichiometry formula (no nested inner dark box) */
 .probe-formula {
+  margin-top: 8px;
+  padding-top: 7px;
+  border-top: 1px solid var(--hairline-sub);
+  font-family: var(--mono);
+  font-size: 10.5px;
+  font-weight: 400;
+  line-height: 1.4;
+  color: rgba(230, 240, 238, 0.88);
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 5px;
-  padding: 6px 8px;
-  border-radius: 10px;
-  background: rgba(6, 15, 23, 0.68);
-  border: 1px solid rgba(138, 224, 216, 0.13);
-  font-family: var(--mono);
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--ink);
-  line-height: 1.3;
+  gap: 4px;
 }
-.probe-formula i.p {
+.probe-formula .f-dot {
   display: inline-block;
-  width: 7px;
-  height: 7px;
+  width: 5px;
+  height: 5px;
   border-radius: 50%;
-  background: radial-gradient(circle at 35% 35%, #ffffff 0 18%, var(--c) 55%);
-  box-shadow: 0 0 5px var(--c);
-  vertical-align: middle;
-  margin-right: 2px;
+  background: var(--fc, var(--ink-dim));
+  flex: none;
 }
 
-.probe-brief {
-  margin: 0;
-  font-size: 11.5px;
-  line-height: 1.4;
-  color: var(--ink-soft);
-}
+/* Opt-in clinical note — hidden until [i] toggled */
 .probe-detail {
-  display: none;
   margin: 0;
-  padding-top: 6px;
-  border-top: 1px solid var(--chrome-border);
+  max-height: 0;
+  overflow: hidden;
+  opacity: 0;
   font-size: 11px;
+  font-weight: 400;
   line-height: 1.48;
-  color: var(--ink);
+  color: var(--ink-dim);
+  transition: max-height 0.24s var(--ease-out), opacity 0.2s, margin-top 0.2s, padding-top 0.2s;
 }
 .probe-lens.is-expanded .probe-detail {
-  display: block;
-}
-.probe-lens-hint {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  font-size: 10px;
-  color: var(--ink-soft);
-  opacity: 0.78;
+  margin-top: 8px;
+  padding-top: 7px;
+  border-top: 1px solid var(--hairline-sub);
+  max-height: 120px;
+  opacity: 1;
 }
 
-/* Compact Metabolic Flux & Active Bead Pip Ribbon (top-center under lens bar in Tab Inspect) */
-.probe-flux-ribbon {
-  position: fixed;
-  top: 54px;
-  left: 50%;
-  transform: translateX(-50%) translateY(-6px);
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-  padding: 5px 12px;
-  border-radius: 999px;
-  border: 1px solid var(--chrome-border);
-  background: var(--chrome-bg);
-  box-shadow: var(--chrome-shadow);
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 0.22s ease, transform 0.22s ease;
-  z-index: 16;
-}
-.probe-flux-ribbon.is-vis {
-  opacity: 1;
-  transform: translateX(-50%) translateY(0);
-  pointer-events: auto;
-}
-.flux-pips {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-}
-.flux-pip {
-  position: relative;
-  width: 9px;
-  height: 9px;
-  border-radius: 50%;
-  background: radial-gradient(circle at 36% 34%, #ffffff 0 16%, var(--c) 54%);
-  box-shadow: 0 0 6px var(--c);
-  cursor: default;
-  transition: transform 0.14s ease, opacity 0.25s ease, width 0.25s ease, margin 0.25s ease;
-}
-.flux-pip.is-off {
-  width: 0;
-  opacity: 0;
-  margin: 0 -2.5px;
-  pointer-events: none;
-}
-.flux-pip:hover {
-  transform: scale(1.35);
-}
-.flux-pip::after {
-  content: attr(data-tip);
-  position: absolute;
-  top: calc(100% + 9px);
-  left: 50%;
-  transform: translateX(-50%) translateY(-4px);
-  padding: 3px 7px;
-  border-radius: 6px;
-  border: 1px solid var(--chrome-border);
-  background: rgba(7, 17, 25, 0.96);
-  color: var(--ink);
-  font: 600 10.5px/1.2 var(--font);
-  white-space: nowrap;
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 0.12s, transform 0.12s;
-}
-.flux-pip:hover::after {
-  opacity: 1;
-  transform: translateX(-50%) translateY(0);
-}
-.flux-sep {
-  width: 1px;
-  height: 14px;
-  background: var(--chrome-border);
-}
-.flux-gauges {
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-  font-family: var(--mono);
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
-}
-.flux-g {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  color: var(--ink);
-  font-weight: 700;
-}
-.flux-g-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--gc, var(--mint));
-  box-shadow: 0 0 6px var(--gc, var(--mint));
-}
-.flux-g small {
-  font-size: 9.5px;
-  font-weight: 600;
-  color: var(--ink-soft);
-}
+/* ============================================================================
+ * 4. TOP-RIGHT FRAMELESS OPTICAL TELEMETRY + TIME & OPTICS POPOVER
+ * ============================================================================ */
 
-/* =========================================================================
-   Top-Right Optical Telemetry Strip (.codon-topbar)
-   ========================================================================= */
 .codon-topbar {
   position: fixed;
-  top: 14px;
-  right: 14px;
-  z-index: 18;
+  top: 16px;
+  right: 18px;
   display: flex;
   align-items: center;
+  gap: 14px;
+  opacity: 0.66;
+  pointer-events: auto;
+  z-index: 25;
+  transition: opacity 0.24s var(--ease-out);
+}
+.codon-topbar:hover,
+.codon-topbar.is-open {
+  opacity: 0.98;
+}
+
+.codon-top-btn {
+  display: inline-flex;
+  align-items: center;
   gap: 6px;
-  pointer-events: none;
+  padding: 2px;
+  border: none;
+  background: transparent;
+  color: rgba(236, 246, 244, 0.94);
+  font-size: 11px;
+  font-weight: 400;
+  letter-spacing: 0.06em;
+  line-height: 1;
+  text-shadow: 0 1px 3px rgba(3, 10, 16, 0.76), 0 0 6px rgba(3, 10, 16, 0.36);
+  cursor: pointer;
+  transition: color 0.16s var(--ease-out), opacity 0.16s;
+}
+.codon-top-btn:hover {
+  color: #ffffff;
+}
+.codon-top-btn svg {
+  display: block;
+  filter: drop-shadow(0 1px 2px rgba(3, 10, 16, 0.65));
 }
 
 .codon-clock-wrap {
   position: relative;
-  pointer-events: none;
-}
-
-.codon-chip {
-  pointer-events: auto;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 32px;
-  padding: 0 11px 0 7px;
-  border-radius: 999px;
-  border: 1px solid var(--chrome-border);
-  background: var(--chrome-bg);
-  color: var(--ink);
-  font: 600 12px/1 var(--font);
-  font-variant-numeric: tabular-nums;
-  letter-spacing: 0.02em;
-  box-shadow: var(--chrome-shadow);
-  cursor: pointer;
-  transition: background 0.16s ease, border-color 0.16s ease, transform 0.14s ease, color 0.16s ease;
-}
-.codon-chip:hover {
-  background: var(--chrome-hover);
-  border-color: var(--chrome-border-strong);
-  transform: translateY(-1px);
-}
-.codon-chip:active {
-  transform: translateY(0);
-}
-.codon-chip svg {
-  display: block;
-  flex: none;
-}
-
-/* 24h Orbital Sun/Moon Dial inside top-right clock chip */
-.codon-chip.clock {
-  padding: 0 10px 0 5px;
-  gap: 6px;
 }
 .clock-dial {
-  width: 24px;
-  height: 24px;
+  width: 15px;
+  height: 15px;
   display: grid;
   place-items: center;
-  border-radius: 50%;
-  background: rgba(6, 15, 23, 0.72);
-  border: 1px solid rgba(138, 224, 216, 0.18);
-  flex: none;
 }
 .clock-dial svg {
-  width: 22px;
-  height: 22px;
+  width: 15px;
+  height: 15px;
+  display: block;
 }
 .clock-txt {
   font-family: var(--mono);
-  font-size: 11.5px;
-  font-weight: 700;
-}
-.codon-chip.clock.is-live::after {
-  content: "";
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: var(--mint);
-  box-shadow: 0 0 6px var(--mint);
-}
-.codon-chip.clock.is-pinned::after {
-  content: "";
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: var(--gold);
-  box-shadow: 0 0 6px var(--gold);
-}
-
-.codon-chip.perf {
-  padding: 0 10px;
-  gap: 5px;
   font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.06em;
 }
-.codon-chip.perf .perf-dot {
-  width: 6px;
-  height: 6px;
+.clock-mode-dot {
+  width: 3.5px;
+  height: 3.5px;
   border-radius: 50%;
-  background: var(--mint);
-  box-shadow: 0 0 6px var(--mint);
-  flex: none;
+  background: var(--accent-atp);
+  opacity: 0.8;
 }
-.codon-chip.perf.is-mid .perf-dot { background: var(--low); box-shadow: 0 0 6px var(--low); }
-.codon-chip.perf.is-low .perf-dot { background: var(--ferment); box-shadow: 0 0 6px var(--ferment); }
-.codon-chip.perf .perf-fps { color: var(--ink-soft); font-family: var(--mono); font-weight: 600; }
+.codon-top-btn.is-cycle .clock-mode-dot {
+  background: var(--accent-dna);
+}
+.codon-top-btn.is-pinned .clock-mode-dot {
+  opacity: 0;
+}
 
-.codon-chip.mute {
-  padding: 0 9px;
-  gap: 5px;
-}
-.codon-chip.mute svg { width: 15px; height: 15px; }
-.codon-chip.mute .k {
+/* Optional ?perf / ?fps readout — hidden by default */
+.codon-top-fps {
+  display: none;
   font-family: var(--mono);
   font-size: 10px;
-  font-weight: 700;
-  color: var(--ink-soft);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.06em;
+  color: var(--ink-dim);
+  text-shadow: var(--text-shadow);
 }
-.codon-chip.mute.is-muted {
-  color: var(--ink-soft);
-  opacity: 0.72;
+.codon-top-fps.is-shown {
+  display: inline-block;
 }
 
-/* --- Visual 24h Sky/UV Gradient Time Popover --- */
+.codon-top-btn.is-muted {
+  color: var(--ink-quiet);
+}
+
+/* Unified Leica-style Time & Optics Calibration Plate */
 .codon-time-pop {
   position: absolute;
-  top: calc(100% + 8px);
+  top: 30px;
   right: 0;
-  width: 264px;
-  padding: 13px 14px;
-  border-radius: 16px;
-  border: 1px solid var(--chrome-border);
-  background: var(--chrome-bg-strong);
-  box-shadow: var(--chrome-shadow-pop);
-  pointer-events: auto;
-  display: none;
-  flex-direction: column;
-  gap: 10px;
+  width: 280px;
+  padding: 13px 15px;
+  border-radius: 2px;
+  background: var(--plate);
+  border: 1px solid var(--hairline);
+  opacity: 0;
+  visibility: hidden;
+  transform: translateY(-5px);
+  pointer-events: none;
+  transition: opacity 0.2s var(--ease-out), transform 0.22s var(--ease-out), visibility 0s linear 0.2s;
 }
 .codon-time-pop.open {
-  display: flex;
+  opacity: 1;
+  visibility: visible;
+  transform: translateY(0);
+  pointer-events: auto;
+  transition: opacity 0.2s var(--ease-out), transform 0.22s var(--ease-out), visibility 0s linear 0s;
 }
-.codon-time-head {
+
+.codon-pop-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  margin-bottom: 10px;
 }
 .codon-time-title {
-  font-size: 12px;
-  font-weight: 700;
+  font-size: 11.5px;
+  font-weight: 500;
+  letter-spacing: 0.04em;
   color: var(--ink);
   font-variant-numeric: tabular-nums;
 }
-.codon-time-live {
-  height: 23px;
-  padding: 0 9px;
-  border-radius: 999px;
-  border: 1px solid var(--chrome-border);
-  background: var(--chrome-soft);
-  color: var(--ink);
-  font: 700 10.5px/1 var(--font);
+.codon-clock-modes {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.codon-mode-link {
+  padding: 0 0 2px;
+  border: none;
+  border-bottom: 1px solid transparent;
+  background: transparent;
+  color: var(--ink-quiet);
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
   cursor: pointer;
-  transition: background-color 0.14s, color 0.14s, border-color 0.14s;
+  transition: color 0.16s, border-color 0.16s;
 }
-.codon-time-live.is-active {
-  background: var(--pill-key-bg);
-  color: var(--pill-key-ink);
-  border-color: transparent;
+.codon-mode-link:hover {
+  color: var(--ink);
 }
+.codon-mode-link.is-active {
+  color: var(--ink);
+  border-bottom-color: var(--accent-atp);
+}
+.codon-mode-link.is-cycle.is-active {
+  border-bottom-color: var(--accent-dna);
+}
+.codon-mode-link.is-hidden {
+  display: none;
+}
+
 .codon-time-band {
-  position: relative;
-  height: 14px;
-  border-radius: 999px;
+  height: 4px;
+  border-radius: 1px;
+  margin-bottom: 6px;
   background: linear-gradient(
     90deg,
-    #071220 0%,
-    #0b1d30 16%,
-    #585c82 25%,
-    #f0b37e 29%,
-    #4c9ca0 42%,
-    #88dcd2 52%,
-    #f2ba58 56%,
-    #50989a 64%,
-    #d98d5c 74%,
-    #32335c 82%,
-    #091727 92%,
-    #071220 100%
+    #0a1a2c 0%,
+    #1b2e46 18%,
+    #d49b6c 26%,
+    #78b8c4 38%,
+    #5298a8 52%,
+    #74b4be 64%,
+    #cf7e5e 77%,
+    #242a46 86%,
+    #0a1a2c 100%
   );
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  overflow: hidden;
+  opacity: 0.88;
 }
-.codon-time-band::after {
-  /* Midday UV peak indicator band around 11h–15h */
-  content: "";
-  position: absolute;
-  left: 44%;
-  width: 18%;
-  top: 0;
-  bottom: 0;
-  background: linear-gradient(90deg, transparent, rgba(255, 238, 170, 0.45), transparent);
-}
+
 .codon-time-slider {
   width: 100%;
-  margin: -18px 0 0;
-  position: relative;
-  z-index: 2;
-  accent-color: var(--mint);
+  margin: 0;
+  appearance: none;
+  -webkit-appearance: none;
+  background: transparent;
+  height: 14px;
   cursor: pointer;
 }
+.codon-time-slider::-webkit-slider-runnable-track {
+  height: 1px;
+  background: var(--hairline-hi);
+}
+.codon-time-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 1px;
+  background: var(--ink);
+  border: 1px solid #060d13;
+  margin-top: -3.5px;
+}
+.codon-time-slider::-moz-range-track {
+  height: 1px;
+  background: var(--hairline-hi);
+}
+.codon-time-slider::-moz-range-thumb {
+  width: 8px;
+  height: 8px;
+  border-radius: 1px;
+  background: var(--ink);
+  border: 1px solid #060d13;
+}
+
 .codon-time-ticks {
   display: flex;
   justify-content: space-between;
   font-family: var(--mono);
-  font-size: 9.5px;
-  color: var(--ink-soft);
-  margin-top: -5px;
+  font-size: 9px;
+  color: var(--ink-quiet);
+  letter-spacing: 0.04em;
+  margin: 2px 0 9px;
 }
+
 .codon-time-presets {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
-  gap: 6px;
+  gap: 4px;
 }
 .codon-time-preset {
-  display: flex;
+  display: inline-flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
   gap: 3px;
-  padding: 6px 4px;
-  border-radius: 10px;
-  border: 1px solid var(--chrome-border);
-  background: var(--chrome-soft);
-  color: var(--ink);
-  font: 600 10px/1 var(--font);
+  padding: 5px 2px;
+  border-radius: 2px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ink-dim);
+  font-size: 9.5px;
+  font-weight: 400;
+  letter-spacing: 0.06em;
   cursor: pointer;
-  transition: background-color 0.14s, border-color 0.14s, color 0.14s, transform 0.12s;
-}
-.codon-time-preset svg {
-  width: 15px;
-  height: 15px;
-  display: block;
-  color: var(--mint-deep);
+  transition: color 0.15s, border-color 0.15s;
 }
 .codon-time-preset:hover {
-  background: var(--chrome-mint-soft);
-  border-color: var(--chrome-border-strong);
-  transform: translateY(-1px);
+  color: var(--ink);
+  border-color: var(--hairline);
+}
+.codon-time-preset svg {
+  width: 14px;
+  height: 14px;
+  display: block;
 }
 
-/* =========================================================================
-   Bottom-Left Visual-First Icon-Led Action Dock (.codon-dock)
-   ========================================================================= */
-.codon-dock {
-  position: fixed;
-  bottom: 16px;
-  left: 16px;
-  z-index: 18;
+/* Optics / Quality section inside the popover (keeps default viewport clean!) */
+.codon-optics-sec {
+  margin-top: 11px;
+  padding-top: 10px;
+  border-top: 1px solid var(--hairline-sub);
+}
+.codon-optics-head {
   display: flex;
   align-items: center;
-  gap: 8px;
-  max-width: calc(100vw - 32px);
-  pointer-events: none;
+  justify-content: space-between;
+  margin-bottom: 7px;
+}
+.codon-optics-lbl {
+  font-size: 9px;
+  font-weight: 500;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--ink-quiet);
+}
+.codon-optics-fps {
+  font-family: var(--mono);
+  font-size: 9.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-dim);
+}
+.codon-optics-tiers {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+}
+.codon-tier-btn {
+  flex: 1 1 auto;
+  padding: 4px 5px;
+  border-radius: 2px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ink-quiet);
+  font-size: 9.5px;
+  font-weight: 400;
+  letter-spacing: 0.03em;
+  text-align: center;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color 0.15s, border-color 0.15s;
+}
+.codon-tier-btn:hover {
+  color: var(--ink);
+}
+.codon-tier-btn.is-active {
+  color: var(--ink);
+  border-color: var(--hairline-hi);
+}
+
+/* ============================================================================
+ * 5. BOTTOM-LEFT FRAMELESS OPTICAL RAIL (.codon-dock)
+ * ============================================================================ */
+
+.codon-dock {
+  position: fixed;
+  bottom: 18px;
+  left: 20px;
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  opacity: 0.42;
+  pointer-events: auto;
+  z-index: 25;
+  transition: opacity 0.32s var(--ease-out);
+}
+.codon-dock:hover,
+.codon-dock:focus-within {
+  opacity: 0.96;
+}
+.codon-dock.is-awake {
+  opacity: 0.84;
 }
 
 .codon-dock-btn {
   position: relative;
-  pointer-events: auto;
   display: inline-flex;
   align-items: center;
-  justify-content: center;
   gap: 6px;
-  min-width: 44px;
-  height: 44px;
-  padding: 0 11px;
-  border-radius: 14px;
-  border: 1px solid var(--chrome-border);
-  background: var(--chrome-bg);
-  color: var(--ink);
-  font: 700 11.5px/1 var(--font);
-  font-variant-numeric: tabular-nums;
-  box-shadow: var(--chrome-shadow);
+  padding: 4px 2px;
+  border: none;
+  background: transparent;
+  color: rgba(236, 246, 244, 0.94);
   cursor: pointer;
-  transition: background 0.16s ease, border-color 0.16s ease, transform 0.14s ease, box-shadow 0.2s ease;
-}
-.codon-dock-btn.is-icon-only {
-  width: 44px;
-  padding: 0;
+  transition: color 0.18s var(--ease-out), transform 0.18s var(--ease-out), opacity 0.2s;
 }
 .codon-dock-btn:hover {
-  background: var(--chrome-hover);
-  border-color: var(--chrome-border-strong);
-  transform: translateY(-2px);
+  color: #ffffff;
+  transform: translateY(-1px);
 }
-.codon-dock-btn:active {
-  transform: translateY(0);
+.codon-dock-btn.is-hidden {
+  display: none;
 }
+.codon-dock-btn.is-disabled {
+  opacity: 0.35;
+}
+.codon-dock-btn.is-active {
+  color: var(--accent-atp);
+}
+
 .codon-dock-btn .ico {
+  position: relative;
   display: grid;
   place-items: center;
   width: 22px;
   height: 22px;
   flex: none;
-  color: var(--ink);
 }
 .codon-dock-btn .ico svg {
-  width: 21px;
-  height: 21px;
+  width: 20px;
+  height: 20px;
   display: block;
-}
-.codon-dock-btn[data-act="tree"] .ico { color: var(--mint); }
-.codon-dock-btn[data-act="codex"] .ico { color: var(--plum); }
-.codon-dock-btn[data-act="scan"] .ico { color: #7ad8f5; }
-.codon-dock-btn[data-act="weapon"] .ico { color: #f58ca8; }
-.codon-dock-btn[data-act="form"] .ico { color: var(--mint-deep); }
-.codon-dock-btn[data-act="inspect"] .ico { color: var(--mint-deep); }
-
-/* Tiny corner keybind pip */
-.codon-dock-btn .k {
-  position: absolute;
-  top: -5px;
-  left: -4px;
-  display: inline-grid;
-  place-items: center;
-  min-width: 17px;
-  height: 16px;
-  padding: 0 4px;
-  box-sizing: border-box;
-  border-radius: 6px;
-  border: 1px solid var(--chrome-border);
-  background: rgba(7, 17, 25, 0.96);
-  color: var(--ink-soft);
-  font: 700 9.5px/1 var(--mono);
-  letter-spacing: 0.02em;
+  filter: drop-shadow(0 1px 2px rgba(3, 10, 16, 0.65));
 }
 .codon-dock-btn .meta {
   font-family: var(--mono);
-  font-size: 11px;
-  font-weight: 700;
-  color: var(--ink);
-  letter-spacing: -0.01em;
+  font-size: 10.5px;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.04em;
+  color: var(--accent-dna);
+  text-shadow: 0 1px 3px rgba(3, 10, 16, 0.78), 0 0 6px rgba(3, 10, 16, 0.38);
 }
-.codon-dock-btn[data-act="tree"] .meta { color: var(--gold); }
-.codon-dock-btn[data-act="codex"] .meta { color: var(--mint-deep); }
+.codon-dock-btn .meta.is-zero {
+  display: none;
+}
 
-/* Circular completion progress SVG ring inside Codex dock medallion */
+/* Soft brass breathing dot when an evolution is affordable (synced to --codon-pulse) */
+.dock-pip {
+  position: absolute;
+  top: 0;
+  right: -2px;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--accent-dna);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.25s var(--ease-out);
+}
+.codon-dock-btn.is-glow .dock-pip {
+  opacity: calc(0.45 + var(--codon-pulse, 0) * 0.55);
+  transform: scale(calc(0.92 + var(--codon-pulse, 0) * 0.28));
+}
+
+/* Codex circular hairline completion arc */
 .codex-ring-wrap {
   position: relative;
-  width: 28px;
-  height: 28px;
+  width: 24px;
+  height: 24px;
   display: grid;
   place-items: center;
-  flex: none;
 }
 .codex-ring-svg {
   position: absolute;
   inset: 0;
-  width: 28px;
-  height: 28px;
+  width: 24px;
+  height: 24px;
   transform: rotate(-90deg);
-  pointer-events: none;
+  filter: drop-shadow(0 1px 2px rgba(3, 10, 16, 0.65));
 }
 .codex-ring-bg {
   fill: none;
-  stroke: rgba(183, 139, 250, 0.18);
-  stroke-width: 2;
+  stroke: var(--hairline);
+  stroke-width: 1;
 }
 .codex-ring-fg {
   fill: none;
-  stroke: var(--mint);
-  stroke-width: 2.2;
-  stroke-linecap: round;
-  transition: stroke-dashoffset 0.3s ease;
+  stroke: var(--accent-atp);
+  stroke-width: 1.2;
+  stroke-linecap: butt;
+  transition: stroke-dashoffset 0.35s var(--ease-out);
+}
+.codex-ring-wrap .ico {
+  width: 13px;
+  height: 13px;
 }
 .codex-ring-wrap .ico svg {
-  width: 15px;
-  height: 15px;
+  width: 13px;
+  height: 13px;
 }
 
-/* Hover-only micro-tooltip (keeps HUD text minimal at rest) */
-.codon-dock-btn::after {
-  content: attr(data-tip);
-  position: absolute;
-  bottom: calc(100% + 10px);
-  left: 50%;
-  transform: translateX(-50%) translateY(4px);
-  padding: 5px 9px;
-  border-radius: 8px;
-  border: 1px solid var(--chrome-border);
-  background: rgba(7, 17, 25, 0.96);
-  color: var(--ink);
-  font: 600 11px/1.2 var(--font);
-  white-space: nowrap;
-  box-shadow: 0 8px 20px rgba(2, 8, 14, 0.5);
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 0.14s ease, transform 0.14s ease;
-  z-index: 30;
-}
-.codon-dock-btn:hover::after {
-  opacity: 1;
-  transform: translateX(-50%) translateY(0);
-}
-
-.codon-dock-btn.is-active {
-  border-color: var(--chrome-border-strong);
-  background: var(--chrome-hover);
-  box-shadow: 0 0 0 2px var(--chrome-mint-soft), var(--chrome-shadow);
-}
-.codon-dock-btn.is-active .k {
-  background: var(--pill-key-bg);
-  color: var(--pill-key-ink);
-  border-color: transparent;
-}
-.codon-dock-btn.is-glow {
-  border-color: var(--mint);
-  box-shadow: 0 0 0 2px var(--chrome-mint-soft), var(--chrome-shadow);
-  animation: dockGlow 2.2s ease-in-out infinite;
-}
-.codon-dock-btn.is-glow .k {
-  background: var(--pill-key-bg);
-  color: var(--pill-key-ink);
-  border-color: transparent;
-}
-.codon-dock-btn.is-pulse {
-  border-color: var(--plum);
-  box-shadow: 0 0 0 2px var(--chrome-plum-soft), var(--chrome-shadow);
-}
-.codon-dock-btn.is-pulse .k {
-  background: var(--plum);
-  color: #0b1420;
-  border-color: transparent;
-}
-.codon-dock-btn.is-disabled {
-  opacity: 0.54;
-}
-.codon-dock-btn.is-hidden {
-  display: none;
-}
-
+/* Razor-thin weapon cooldown hairline beneath icon */
 .codon-dock-btn .cd-bar {
   position: absolute;
-  left: 6px;
-  right: 6px;
-  bottom: 3px;
-  height: 2.5px;
-  border-radius: 2px;
-  background: rgba(138, 224, 216, 0.14);
-  overflow: hidden;
+  left: 2px;
+  right: 2px;
+  bottom: -1px;
+  height: 1.5px;
+  background: var(--hairline);
   opacity: 0;
-  transition: opacity 0.14s;
+  overflow: hidden;
+  transition: opacity 0.16s;
 }
 .codon-dock-btn.is-cooling .cd-bar {
   opacity: 1;
@@ -1152,495 +1237,441 @@ html, body {
   display: block;
   width: 100%;
   height: 100%;
-  background: var(--mint);
   transform-origin: left center;
   transform: scaleX(0);
+  background: var(--ink);
 }
 
-@keyframes dockGlow {
-  50% { box-shadow: 0 0 0 4px rgba(76, 224, 192, 0.28), var(--chrome-shadow); }
+/* Frameless micro-label rising softly above dock icon on hover */
+.codon-dock-btn::after {
+  content: attr(data-tip);
+  position: absolute;
+  bottom: calc(100% + 7px);
+  left: 0;
+  font-family: var(--font);
+  font-size: 10px;
+  font-weight: 400;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--ink);
+  text-shadow: var(--text-shadow);
+  white-space: nowrap;
+  opacity: 0;
+  transform: translateY(3px);
+  pointer-events: none;
+  transition: opacity 0.16s var(--ease-out), transform 0.18s var(--ease-out);
+}
+.codon-dock-btn:hover::after {
+  opacity: 0.92;
+  transform: translateY(0);
 }
 
-/* =========================================================================
-   Center-Bottom Contextual Vitals, Division & Visual Engulf Medallions
-   ========================================================================= */
+/* ============================================================================
+ * 6. CONTEXTUAL UV WHISPER, DIVISION WHISPER & POST-ENGULF TRIPTYCH
+ * ============================================================================ */
+
+/* Midday UV / Shade hairline whisper at top-center (ONLY when live UV active!) */
+.codon-uv-whisper {
+  position: fixed;
+  top: 18px;
+  left: 50%;
+  transform: translate(-50%, -4px);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--mono);
+  font-size: 9.5px;
+  font-weight: 400;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--ink);
+  text-shadow: var(--text-shadow);
+  opacity: 0;
+  pointer-events: none;
+  z-index: 24;
+  transition: opacity 0.26s var(--ease-out), transform 0.26s var(--ease-out);
+}
+.codon-uv-whisper.is-vis {
+  opacity: 0.86;
+  transform: translate(-50%, 0);
+}
+.codon-uv-whisper.is-shade {
+  color: var(--accent-atp);
+}
+.codon-uv-track {
+  width: 48px;
+  height: 1.5px;
+  background: var(--hairline);
+  overflow: hidden;
+}
+.codon-uv-whisper.is-shade .codon-uv-track {
+  display: none;
+}
+.codon-uv-fill {
+  display: block;
+  width: 100%;
+  height: 100%;
+  transform-origin: left center;
+  transform: scaleX(0);
+  background: var(--accent-dna);
+  transition: transform 0.18s linear;
+}
+
 .codon-prompts {
   position: fixed;
-  bottom: 70px;
   left: 50%;
+  bottom: 22px;
   transform: translateX(-50%);
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
   pointer-events: none;
-  z-index: 17;
-  max-width: calc(100vw - 32px);
+  z-index: 25;
 }
 
-/* Icon-first Integrity, UV, Shade & Kin strip */
-.codon-vitals-strip {
+/* Frameless breathing division whisper (no box fill, no Kin Sister, no +30) */
+.codon-divide-whisper {
   display: none;
   align-items: center;
-  gap: 10px;
-  padding: 6px 12px;
-  border-radius: 999px;
-  border: 1px solid var(--chrome-border);
-  background: var(--chrome-bg-strong);
-  box-shadow: var(--chrome-shadow);
-  font-size: 11px;
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
+  gap: 7px;
+  padding: 4px 10px;
+  border: none;
+  border-bottom: 1px solid rgba(106, 212, 188, 0.45);
+  background: transparent;
+  color: var(--ink);
+  font-family: var(--mono);
+  font-size: 10.5px;
+  font-weight: 400;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  text-shadow: var(--text-shadow);
+  cursor: pointer;
+  pointer-events: auto;
+  opacity: calc(0.68 + var(--codon-pulse, 0) * 0.32);
+  transition: color 0.16s, border-color 0.16s;
 }
-.codon-vitals-strip.is-vis {
+.codon-divide-whisper.is-vis {
   display: inline-flex;
 }
-.codon-meter {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
+.codon-divide-whisper:hover {
+  color: #ffffff;
+  border-bottom-color: var(--accent-atp);
 }
-.codon-meter.is-hidden { display: none; }
-.codon-meter-ico {
+.codon-divide-whisper svg {
   width: 15px;
   height: 15px;
-  display: grid;
-  place-items: center;
-  color: var(--mint);
-  flex: none;
-}
-.codon-meter-ico svg { width: 15px; height: 15px; display: block; }
-.codon-meter.is-warn .codon-meter-ico { color: var(--low); }
-.codon-meter.is-crit .codon-meter-ico { color: var(--ferment); }
-.codon-meter.is-uv .codon-meter-ico { color: var(--uv); }
-.codon-meter-track {
-  width: 72px;
-  height: 5px;
-  border-radius: 999px;
-  background: rgba(138, 224, 216, 0.14);
-  overflow: hidden;
-}
-.codon-meter-fill {
-  height: 100%;
-  width: 100%;
-  border-radius: 999px;
-  background: var(--mint);
-  transform-origin: left center;
-  transition: background-color 0.2s ease;
-}
-.codon-meter.is-warn .codon-meter-fill { background: var(--low); }
-.codon-meter.is-crit .codon-meter-fill { background: var(--ferment); }
-.codon-meter.is-uv .codon-meter-fill { background: var(--uv); }
-.codon-meter-val { color: var(--ink); font-family: var(--mono); font-size: 10.5px; }
-
-.codon-shade-tag {
-  display: none;
-  align-items: center;
-  gap: 5px;
-  color: var(--mint-deep);
-  font-weight: 700;
-}
-.codon-shade-tag.is-vis { display: inline-flex; }
-.codon-shade-tag::before {
-  content: "";
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--mint);
-  box-shadow: 0 0 6px var(--mint);
-}
-.codon-sister-tag {
-  display: none;
-  align-items: center;
-  gap: 4px;
-  color: var(--plum);
-  font-family: var(--mono);
-  font-weight: 700;
-}
-.codon-sister-tag.is-vis { display: inline-flex; }
-.codon-sister-tag.has-sep {
-  padding-left: 8px;
-  border-left: 1px solid var(--chrome-border);
+  color: var(--accent-atp);
+  display: block;
 }
 
-/* Division Ready pill */
-.codon-divide-pill {
+/* Frameless hairline Post-Engulf Triptych */
+.codon-choice-strip {
   display: none;
-  pointer-events: auto;
-  align-items: center;
-  gap: 8px;
-  height: 38px;
-  padding: 0 14px 0 8px;
-  border-radius: 999px;
-  border: 1.5px solid var(--mint);
-  background: var(--chrome-bg-strong);
-  color: var(--ink);
-  font: 700 12px/1 var(--font);
-  box-shadow: 0 0 0 3px var(--chrome-mint-soft), var(--chrome-shadow-pop);
-  cursor: pointer;
-  animation: dockGlow 1.9s ease-in-out infinite;
-}
-.codon-divide-pill.is-vis { display: inline-flex; }
-.codon-divide-pill:hover { transform: translateY(-1px); }
-.codon-divide-pill .k {
-  display: inline-grid;
-  place-items: center;
-  min-width: 22px;
-  height: 22px;
-  border-radius: 50%;
-  background: var(--pill-key-bg);
-  color: var(--pill-key-ink);
-  font: 700 11px/1 var(--mono);
-}
-.codon-divide-pill .div-ico {
-  display: grid;
-  place-items: center;
-  color: var(--mint);
-}
-.codon-divide-pill .div-ico svg { width: 18px; height: 18px; display: block; }
-.codon-divide-pill .bonus {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  color: var(--gold);
-  font-family: var(--mono);
-  font-size: 11px;
-}
-
-/* Visual-First 3-Medallion Post-Engulf Choice */
-.codon-choice-pill {
-  display: none;
-  pointer-events: auto;
-  position: relative;
-  overflow: hidden;
   flex-direction: column;
+  align-items: center;
   gap: 8px;
-  padding: 10px 12px 12px;
-  border-radius: 18px;
-  border: 1px solid var(--chrome-border-strong);
-  background: var(--chrome-bg-strong);
-  box-shadow: var(--chrome-shadow-pop);
+  min-width: 240px;
+  padding: 10px 16px 8px;
+  border-radius: 2px;
+  background: var(--plate-soft);
+  border-top: 1px solid var(--hairline);
+  border-bottom: 1px solid var(--hairline);
+  pointer-events: auto;
 }
-.codon-choice-pill.is-vis { display: flex; }
+.codon-choice-strip.is-vis {
+  display: flex;
+}
 .codon-choice-head {
+  width: 100%;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 14px;
-  font-size: 11.5px;
-  color: var(--ink-soft);
+  gap: 18px;
+  font-size: 10px;
+  font-weight: 400;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--ink-dim);
 }
-.codon-choice-head strong { color: var(--ink); font-weight: 700; }
+.codon-choice-head strong {
+  color: var(--ink);
+  font-weight: 500;
+  text-transform: none;
+  letter-spacing: 0.03em;
+}
 .codon-choice-sec {
   font-family: var(--mono);
-  font-weight: 700;
-  color: var(--mint-deep);
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-quiet);
 }
+
 .codon-choice-btns {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(84px, 1fr));
-  gap: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
 }
 .codon-choice-btn {
-  position: relative;
-  display: flex;
-  flex-direction: column;
+  display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 9px 10px 8px;
-  border-radius: 13px;
-  border: 1px solid var(--chrome-border);
-  background: rgba(7, 17, 25, 0.72);
+  gap: 7px;
+  padding: 5px 8px;
+  border-radius: 2px;
+  border: 1px solid transparent;
+  background: transparent;
   color: var(--ink);
-  font: 700 11.5px/1.1 var(--font);
+  font-size: 11px;
+  font-weight: 400;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
   cursor: pointer;
-  transition: background-color 0.14s, border-color 0.14s, transform 0.14s;
+  transition: border-color 0.16s var(--ease-out), color 0.16s;
+}
+.codon-choice-btn:hover {
+  border-color: var(--hairline-hi);
+  color: #ffffff;
+}
+.codon-choice-btn.is-hidden {
+  display: none;
+}
+.codon-choice-btn .ch-k {
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--ink-quiet);
 }
 .codon-choice-btn .ch-ico {
-  width: 28px;
-  height: 28px;
+  width: 18px;
+  height: 18px;
   display: grid;
   place-items: center;
 }
-.codon-choice-btn .ch-ico svg { width: 26px; height: 26px; display: block; }
-.codon-choice-btn[data-choice="digest"] .ch-ico { color: var(--gold); }
-.codon-choice-btn[data-choice="dissect"] .ch-ico { color: var(--plum); }
-.codon-choice-btn[data-choice="keep"] .ch-ico { color: var(--mint); }
-.codon-choice-btn .ch-sub {
-  font-family: var(--mono);
-  font-size: 9.5px;
-  font-weight: 600;
-  color: var(--ink-soft);
-}
-.codon-choice-btn:hover:not(:disabled) {
-  background: var(--chrome-mint-soft);
-  border-color: var(--chrome-border-strong);
-  transform: translateY(-1px);
-}
-.codon-choice-btn:disabled {
-  opacity: 0.36;
-  cursor: not-allowed;
-}
-.codon-choice-btn .k {
-  position: absolute;
-  top: 5px;
-  left: 5px;
-  display: inline-grid;
-  place-items: center;
+.codon-choice-btn .ch-ico svg {
   width: 17px;
   height: 17px;
-  border-radius: 50%;
-  background: var(--pill-key-bg);
-  color: var(--pill-key-ink);
-  font: 700 10px/1 var(--mono);
+  display: block;
 }
-.codon-choice-btn:disabled .k {
-  background: var(--chrome-border);
-  color: var(--ink-soft);
-}
+
 .codon-choice-bar {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: 3px;
-  background: rgba(138, 224, 216, 0.14);
+  width: 100%;
+  height: 1px;
+  background: var(--hairline-sub);
+  overflow: hidden;
 }
 .codon-choice-fill {
   width: 100%;
   height: 100%;
-  background: linear-gradient(90deg, var(--mint), var(--gold));
   transform-origin: left center;
+  transform: scaleX(1);
+  background: var(--ink-dim);
 }
 
-/* =========================================================================
-   Visual-First Microscopy Lysis Autopsy Modal (.codon-autopsy)
-   ========================================================================= */
+/* ============================================================================
+ * 7. ARTHOUSE LYSIS AUTOPSY VEIL (Frameless Obsidian Cinema)
+ * ============================================================================ */
+
 .codon-autopsy {
   position: fixed;
   inset: 0;
   z-index: 60;
-  display: none;
-  align-items: center;
-  justify-content: center;
-  padding: 20px;
-  background: var(--autopsy-backdrop);
-  pointer-events: auto;
-}
-.codon-autopsy.is-vis {
-  display: flex;
-}
-.codon-autopsy-card {
-  width: min(468px, 100%);
-  padding: 20px 22px;
-  border-radius: 20px;
-  border: 1px solid var(--chrome-border);
-  background: var(--chrome-bg-strong);
-  box-shadow: var(--chrome-shadow-pop);
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
-.codon-autopsy-hero {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-}
-.codon-autopsy-plate {
-  width: 96px;
-  height: 70px;
-  border-radius: 12px;
-  flex: none;
-  overflow: hidden;
-  border: 1px solid rgba(240, 106, 122, 0.36);
-  background: radial-gradient(circle at 45% 40%, rgba(240, 106, 122, 0.18), rgba(6, 14, 22, 0.96));
   display: grid;
   place-items: center;
-  color: var(--ferment);
+  padding: 24px;
+  background: var(--plate-veil);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.4s var(--ease-out);
+}
+.codon-autopsy.is-vis {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.codon-autopsy-col {
+  width: min(370px, 100%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 14px;
+  transform: translateY(8px);
+  transition: transform 0.42s var(--ease-out);
+}
+.codon-autopsy.is-vis .codon-autopsy-col {
+  transform: translateY(0);
+}
+
+.codon-autopsy-plate {
+  width: 68px;
+  height: 68px;
+  border-radius: 50%;
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+  background: rgba(8, 16, 23, 0.72);
+  border: 1px solid var(--hairline);
+  color: var(--accent-danger);
 }
 .codon-autopsy-plate img {
   width: 100%;
   height: 100%;
   object-fit: cover;
   display: block;
+  opacity: 0.92;
 }
 .codon-autopsy-plate svg {
-  width: 40px;
-  height: 40px;
+  width: 30px;
+  height: 30px;
   display: block;
 }
-.codon-autopsy-head {
-  min-width: 0;
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-}
-.codon-autopsy-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-.codon-autopsy-top h2 {
+
+.codon-autopsy-title {
   margin: 0;
-  font-size: 17px;
-  font-weight: 700;
-  color: var(--ferment);
-  letter-spacing: -0.01em;
+  font-size: 18px;
+  font-weight: 300;
+  letter-spacing: 0.24em;
+  text-transform: uppercase;
+  color: #ebd0d2;
 }
-.codon-autopsy-gen {
-  font-family: var(--mono);
-  font-size: 11px;
-  font-weight: 700;
-  color: var(--plum);
-  padding: 3px 9px;
-  border-radius: 999px;
-  background: var(--chrome-plum-soft);
-  flex: none;
+.codon-autopsy-sub {
+  margin: -6px 0 0;
+  font-size: 12px;
+  font-weight: 400;
+  letter-spacing: 0.04em;
+  color: var(--ink-dim);
 }
-.codon-autopsy-cause {
-  margin: 0;
-  font-size: 12.5px;
-  line-height: 1.42;
-  color: var(--ink-soft);
+.codon-autopsy-rule {
+  width: 44px;
+  height: 1px;
+  background: var(--hairline-hi);
+  margin: 2px 0;
 }
 
-/* Clickable Counter-Evolution Visual Card */
 .codon-autopsy-hint {
+  width: 100%;
   display: flex;
   align-items: center;
   gap: 12px;
-  width: 100%;
-  padding: 10px 12px;
-  border-radius: 14px;
-  border: 1px solid rgba(76, 224, 192, 0.3);
-  background: rgba(76, 224, 192, 0.08);
-  color: inherit;
+  padding: 11px 4px;
+  border: none;
+  border-top: 1px solid var(--hairline);
+  border-bottom: 1px solid var(--hairline);
+  background: transparent;
+  color: var(--ink);
   text-align: left;
   cursor: pointer;
-  transition: border-color 0.15s, background-color 0.15s, transform 0.14s;
+  transition: border-color 0.2s var(--ease-out);
 }
 .codon-autopsy-hint:hover {
-  border-color: var(--mint);
-  background: rgba(76, 224, 192, 0.15);
-  transform: translateY(-1px);
+  border-color: var(--hairline-hi);
 }
 .codon-autopsy-hint-glyph {
-  width: 46px;
-  height: 46px;
-  border-radius: 12px;
-  flex: none;
+  width: 34px;
+  height: 34px;
   display: grid;
   place-items: center;
-  background: rgba(7, 17, 26, 0.88);
-  border: 1px solid rgba(76, 224, 192, 0.34);
-  color: var(--mint);
+  flex: none;
 }
 .codon-autopsy-hint-glyph svg {
-  width: 36px;
-  height: 36px;
+  width: 30px;
+  height: 30px;
   display: block;
 }
 .codon-autopsy-hint-body {
-  min-width: 0;
   flex: 1;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 2px;
 }
-.codon-autopsy-hint .cap {
-  font-size: 9.5px;
-  font-weight: 700;
-  letter-spacing: 0.11em;
-  text-transform: uppercase;
-  color: var(--mint);
-}
-.codon-autopsy-hint strong {
-  font-size: 13px;
+.codon-autopsy-hint-body strong {
+  font-size: 12.5px;
+  font-weight: 500;
+  letter-spacing: 0.03em;
   color: var(--ink);
 }
-.codon-autopsy-hint p {
+.codon-autopsy-hint-body p {
   margin: 0;
-  font-size: 11.5px;
-  line-height: 1.4;
-  color: var(--ink-soft);
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 1.42;
+  color: var(--ink-dim);
 }
 
 .codon-autopsy-stats {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 8px;
-  padding: 10px 0;
-  border-top: 1px solid var(--chrome-border);
-  border-bottom: 1px solid var(--chrome-border);
-  text-align: center;
-  font-variant-numeric: tabular-nums;
-}
-.codon-autopsy-stat {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 2px;
-}
-.codon-autopsy-stat .st-ico {
-  color: var(--ink-soft);
-  width: 15px;
-  height: 15px;
-  display: grid;
-  place-items: center;
-}
-.codon-autopsy-stat .st-ico svg { width: 14px; height: 14px; display: block; }
-.codon-autopsy-stat span {
-  font-size: 9.5px;
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-  color: var(--ink-soft);
-}
-.codon-autopsy-stat strong {
   font-family: var(--mono);
-  font-size: 14px;
-  font-weight: 700;
-  color: var(--ink);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.08em;
+  color: var(--ink-quiet);
 }
 
 .codon-autopsy-actions {
+  margin-top: 6px;
   display: flex;
   align-items: center;
-  gap: 8px;
+  justify-content: center;
+  gap: 12px;
+  width: 100%;
 }
 .codon-autopsy-btn {
-  flex: 1;
-  height: 38px;
-  border-radius: 11px;
-  border: 1px solid var(--chrome-border);
-  background: var(--chrome-soft);
-  color: var(--ink);
-  font: 700 12.5px/1 var(--font);
+  min-width: 124px;
+  height: 34px;
+  padding: 0 16px;
+  border-radius: 2px;
+  border: 1px solid var(--hairline);
+  background: transparent;
+  color: var(--ink-dim);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
   cursor: pointer;
-  transition: transform 0.14s, background-color 0.14s, border-color 0.14s;
+  transition: color 0.16s, border-color 0.16s, background-color 0.16s;
 }
 .codon-autopsy-btn:hover {
-  transform: translateY(-1px);
-  border-color: var(--chrome-border-strong);
+  color: var(--ink);
+  border-color: var(--hairline-hi);
 }
 .codon-autopsy-btn.primary {
-  background: var(--pill-key-bg);
-  color: var(--pill-key-ink);
-  border-color: transparent;
+  color: var(--ink);
+  border-color: var(--hairline-hi);
+  background: rgba(230, 240, 238, 0.07);
+}
+.codon-autopsy-btn.primary:hover {
+  background: rgba(230, 240, 238, 0.14);
+  color: #ffffff;
 }
 
-@media (max-width: 1020px) {
-  .probe-lens { bottom: 68px; }
-}
+/* ============================================================================
+ * 8. RESPONSIVE ADJUSTMENTS
+ * ============================================================================ */
 
 @media (max-width: 720px) {
-  .codon-topbar { top: 10px; right: 10px; }
-  .codon-dock { bottom: 10px; left: 10px; gap: 6px; }
-  .codon-dock-btn { min-width: 38px; height: 38px; padding: 0 8px; border-radius: 12px; }
-  .codon-dock-btn.is-icon-only { width: 38px; padding: 0; }
-  .codon-prompts { bottom: 60px; }
-  .probe-lens { right: 10px; bottom: 60px; width: 226px; }
-  .probe-flux-ribbon { top: 48px; }
-  .codon-autopsy-stats { grid-template-columns: repeat(2, 1fr); }
+  .codon-topbar {
+    top: 12px;
+    right: 12px;
+    gap: 10px;
+  }
+  .codon-dock {
+    bottom: 12px;
+    left: 12px;
+    gap: 14px;
+  }
+  .probe-top-strip {
+    top: 10px;
+    font-size: 9.5px;
+    gap: 7px;
+  }
+  .probe-pips-inline {
+    display: none;
+  }
+  .probe-lens {
+    right: 12px;
+    bottom: 14px;
+    width: 210px;
+  }
+  .codon-prompts {
+    bottom: 52px;
+  }
 }

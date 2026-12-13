@@ -24,50 +24,50 @@ export const HONESTY_META = Object.freeze({
     label: 'Established',
     short: 'Established',
     tone: 'established',
-    color: '#2a9d84',
-    note: 'Real biology in E. coli-like cells, or a real gene cluster with a documented transfer precedent.',
+    color: '#6ad4bc',
+    note: 'Real biology in E. coli-like cells or documented horizontal gene transfer.',
   },
   'Established · laboratory': {
     label: 'Established · laboratory',
     short: 'Lab-built',
     tone: 'established',
-    color: '#1f8a9c',
-    note: 'Built and demonstrated in a real laboratory, not yet observed in wild bacteria.',
+    color: '#72cfe3',
+    note: 'Demonstrated in a laboratory, not yet observed in wild bacteria.',
   },
   Debated: {
     label: 'Debated',
     short: 'Debated',
     tone: 'debated',
-    color: '#b07a1a',
-    note: 'The phenomenon is real, while its exact numbers, generality, or evolutionary role remain contested.',
+    color: '#e5ba62',
+    note: 'Real phenomenon whose limits or ecological generality remain contested.',
   },
   Hypothesis: {
     label: 'Hypothesis',
     short: 'Hypothesis',
     tone: 'hypothesis',
-    color: '#7a52c7',
-    note: 'A published scientific proposal or open question that has not yet been settled.',
+    color: '#b394e6',
+    note: 'Published scientific proposal that has not yet been settled.',
   },
   'Codon staging': {
     label: 'Codon staging',
-    short: 'Codon staging',
+    short: 'Scaled',
     tone: 'staging',
-    color: '#c2692b',
-    note: 'A real mechanism that Codon compressed in time, scaled for frame readability, or placed deliberately.',
+    color: '#d69868',
+    note: 'Real biology compressed in time or scaled for microscope readability.',
   },
   'Codon invention': {
     label: 'Codon invention',
-    short: 'Codon invention',
+    short: 'Invention',
     tone: 'invention',
-    color: '#b03a5b',
-    note: 'Codon’s own design, grounded beside its real biological analogue.',
+    color: '#e06c75',
+    note: 'Extrapolated bacterial design placed beside its real biological analogue.',
   },
   'Codon invention · road not taken': {
     label: 'Codon invention · road not taken',
     short: 'Road not taken',
     tone: 'road',
-    color: '#8f3f7b',
-    note: 'Real in another branch of life (archaea, protists, or rare bacteria), never seen in a cell like ours.',
+    color: '#c78cc0',
+    note: 'Real in another clade of life, never observed in a cell like ours.',
   },
 });
 
@@ -129,94 +129,82 @@ export const BUILT_IN_PHENOMENA = Object.freeze([
   {
     id: 'solar_uv_focus',
     name: 'Hair-Held Bead UV Focus',
-    latin: 'Caustica solaris (Ball-Lens Optics)',
+    latin: 'Caustica solaris',
     category: 'phenomenon',
     sizeUm: '18–45 µm caustic',
     honesty: 'Codon staging',
-    dateStamp: 'Optical physics (Egri et al. 2010)',
-    summary:
-      'A spherical dew bead perched on hydrophobic leaf hairs acts as a liquid ball lens, focusing midday sunlight and UV through clear water onto the bead’s underside.',
-    ecology:
-      'Pure water transmits roughly 97% of UV across millimetres, so shade inside a dew drop is strictly lateral, never deeper. Unprotected DNA takes direct UV damage that triggers RecA/SOS repair and can wake silent prophages.',
-    gameplayTip:
-      'Slip behind a fluted leaf trichome or algal strand at solar noon, or express Carotenoid Sunscreen and blue-light Photolyase to swim through open midday sun.',
+    dateStamp: 'Optical physics',
+    summary: 'A hair-held dew bead acts as a ball lens, focusing midday sunlight and UV downward.',
+    ecology: 'Pure water transmits ~97% of UV, so real shade inside a drop is strictly lateral.',
+    gameplayTip: 'Shelter behind a trichome or algal strand at noon, or express Carotenoids and Photolyase.',
     dayActivity: 1.0,
     nightActivity: 0.0,
     threat: 'Midday UV stress',
     dnaReward: 30,
-    iconColor: '#f2b830',
-    accentColor: '#9c6ce8',
+    iconColor: '#e5ba62',
+    accentColor: '#b394e6',
     knowledgeUnlocks: ['uv_thermosense', 'carotenoid_shield', 'photolyase'],
-    sourceLabel: 'Egri et al. 2010 · Ball-lens leaf optics',
+    sourceLabel: 'Ball-lens leaf optics',
   },
   {
     id: 'nocturnal_anoxia',
     name: 'Nocturnal Micro-Anoxia',
-    latin: 'Hypoxia nocturna (Respiration Sink)',
+    latin: 'Hypoxia nocturna',
     category: 'phenomenon',
     sizeUm: '6–20 µm pocket',
     honesty: 'Codon staging',
-    dateStamp: 'Pre-LUCA (fermentation)',
-    summary:
-      'After sunset, algal oxygen production halts while dense microbial crowds keep respiring, carving local low-oxygen pockets where respiration stalls into fermentation.',
-    ecology:
-      'Oxygen enters a dew drop at its curved air-water meniscus and rises around sunlit phototrophs and trapped bubbles. When local consumption outpaces diffusion, cells switch to acidic fermentation at a fraction of aerobic ATP yield.',
-    gameplayTip:
-      'Rise toward the upper meniscus or hover beside suspended air bubbles at night, and express O₂ Aerotaxis or Storage Granules before dark.',
+    dateStamp: 'Pre-LUCA',
+    summary: 'After sunset, algal O₂ stops while crowded microbes respire into local low-O₂ pockets.',
+    ecology: 'When local respiration outpaces meniscus diffusion, cells fall back to low-yield fermentation.',
+    gameplayTip: 'Rise toward the upper meniscus or air bubbles at night, or express O₂ Aerotaxis.',
     dayActivity: 0.15,
     nightActivity: 0.95,
     threat: 'PMF & ATP slowdown',
     dnaReward: 30,
-    iconColor: '#4888b8',
-    accentColor: '#b03a5b',
+    iconColor: '#72cfe3',
+    accentColor: '#e06c75',
     knowledgeUnlocks: ['redox_o2_sense', 'atp_synthase_gear', 'storage_granules'],
-    sourceLabel: 'Stewart 2003 · Oxygen penetration in crowds',
+    sourceLabel: 'Oxygen diffusion in dense crowds',
   },
   {
     id: 'endocytic_seal',
     name: 'Clean Endocytic Seal',
-    latin: 'Endocytosis (Membrane Scission)',
+    latin: 'Endocytosis',
     category: 'phenomenon',
     sizeUm: '0.2–1.2 µm cup',
     honesty: 'Codon invention · road not taken',
-    dateStamp: 'Not taken (Gemmata / Uabimicrobium)',
-    summary:
-      'Without a rigid peptidoglycan wall, your sea-glass envelope folds inward around food clumps or weakened microbes and pinches cleanly shut into an internal vesicle.',
-    ecology:
-      'Walled planctomycetes prove bacteria can evolve protein uptake (Gemmata) and whole-cell phagocytosis (Uabimicrobium). Taking the wall-less route trades rigid osmotic safety for fluid shape-shifting, whole-cell engulfment, and potential endosymbiosis.',
-    gameplayTip:
-      'Close the cup cleanly around prey or protein clumps to cut digestion time and avoid leaking a scent trail to opportunistic stalkers.',
+    dateStamp: 'Road not taken',
+    summary: 'Without a rigid wall, the bilayer folds inward around food or prey and pinches shut.',
+    ecology: 'Planctomycetes show bacteria can evolve endocytosis; going wall-less trades armour for reach.',
+    gameplayTip: 'Time the closing seal cleanly to speed digestion and keep scent plumes contained.',
     dayActivity: 0.8,
     nightActivity: 0.8,
-    threat: 'Membrane vulnerability during wrap',
+    threat: 'Brief membrane exposure',
     dnaReward: 35,
-    iconColor: '#2a9d84',
-    accentColor: '#f59ac4',
+    iconColor: '#6ad4bc',
+    accentColor: '#d892b4',
     knowledgeUnlocks: ['whole_cell_swallow', 'dissect_sequence', 'keep_symbiont'],
-    sourceLabel: 'Lonhienne 2010; Uabimicrobium amorphum',
+    sourceLabel: 'Planctomycete bacterial endocytosis',
   },
   {
     id: 'quorum_bioluminescence',
     name: 'Nocturnal Quorum lux Glow',
-    latin: 'Bioluminescentia (luxCDABE Operon)',
+    latin: 'Bioluminescentia',
     category: 'phenomenon',
     sizeUm: '8–30 µm school',
     honesty: 'Established',
-    dateStamp: 'Age unknown (Vibrio fischeri)',
-    summary:
-      'When luminescent bacteria school closely after dusk, shared autoinducer signals cross a density threshold and switch on luciferase, lighting the dark drop in cool cyan-emerald.',
-    ecology:
-      'Quorum sensing prevents lonely cells from wasting ATP and oxygen on light nobody can see. The lux operon transfers cleanly into laboratory E. coli, making bioluminescence one of synthetic biology’s oldest living reporters.',
-    gameplayTip:
-      'Track glowing Vibrio schools at night to gather high-value scans and unlock Quorum Bioluminescence, lighting the dark drop and coordinating sister clones.',
+    dateStamp: 'Vibrio fischeri',
+    summary: 'Dense nocturnal schools cross an autoinducer threshold and switch on cyan luciferase.',
+    ecology: 'Quorum sensing spares lone cells from spending ATP and O₂ on light nobody can see.',
+    gameplayTip: 'Follow glowing Vibrio schools after dusk to scan and unlock Quorum Bioluminescence.',
     dayActivity: 0.1,
     nightActivity: 1.0,
     threat: 'Visibility to night hunters',
     dnaReward: 35,
-    iconColor: '#28d8d0',
-    accentColor: '#7be8ff',
+    iconColor: '#6ad4bc',
+    accentColor: '#72cfe3',
     knowledgeUnlocks: ['quorum_lux', 'predator_chatter', 'e_dna_resonance'],
-    sourceLabel: 'Vibrio fischeri quorum lux transfer (PMC2944500)',
+    sourceLabel: 'Vibrio fischeri lux operon',
   },
 ]);
 
@@ -224,101 +212,80 @@ export const BUILT_IN_PHENOMENA = Object.freeze([
 export const WHERE_WE_CHEATED = Object.freeze([
   {
     id: 'wallless_flagellar_motor',
-    title: 'Naked Wall-Less Flagellar Motor Brace',
+    title: 'Wall-Less Flagellar Motor Brace',
     badge: 'Codon staging',
     code: 'RX',
-    whereInGame: 'Default swimming, Tumble (F), and Proton Burst (right-click)',
-    whatWeDid:
-      'Your naked, wall-less hero turns a rear flagellar bundle from frame one, letting you swim, tumble, and sprint immediately without waiting to evolve locomotion.',
-    realBiology:
-      'In E. coli, the MotA/MotB stator complexes bolt onto the rigid peptidoglycan cell wall so their torque pushes the filament instead of spinning freely in fluid membrane. Real wall-less bacteria do not drive standard rotary flagella.',
-    honestAlternative:
-      'Naked motors run slightly below full braced speed. Evolve Rebuild Peptidoglycan Wall (+20% honest braced speed) or switch to real wall-less propulsion: Surface Gliding (Mycoplasma) or Helical Kink-Swimming (Spiroplasma).',
-    sourceLabel: 'UniProt MotB (P0AF06); Sasajima & Miyata 2021',
+    whereInGame: 'Default swimming, burst sprint, and tumble',
+    whatWeDid: 'The wall-less hero runs rear flagella immediately at reduced unbraced speed.',
+    realBiology: 'Real MotB stators bolt onto rigid peptidoglycan; wall-less cells cannot brace rotary flagella.',
+    honestAlternative: 'Rebuild the cell wall for braced speed, or switch to gliding or kink-swimming.',
+    sourceLabel: 'MotB stator anchoring',
   },
   {
     id: 'compressed_gene_install',
-    title: 'Compressed 3–8 Second Gene Installation',
+    title: 'Compressed Gene Installation',
     badge: 'Codon staging',
     code: 'RX',
-    whereInGame: 'Evolution Tree expression & live trait installation',
-    whatWeDid:
-      'Expressing a newly unlocked gene installs its organelles, coats, or weapons in seconds so build choices pay off within a single morning drop.',
-    realBiology:
-      'Prokaryotic RNA polymerase elongates at ~10–100 nt/s and ribosomes translate ~17–21 amino acids/s. Making the first copy of a 1 kb protein takes tens of seconds, and building a functional enzyme fleet takes minutes. We keep the commitment honest through the Proteome Budget.',
-    honestAlternative:
-      'Every expressed gene permanently consumes Proteome share (~3% growth burden per 1% unneeded protein, Bienick et al. 2014) until you expand ribosome capacity.',
-    sourceLabel: 'Bienick et al. 2014 (PLoS ONE); prokaryotic translation rates',
+    whereInGame: 'Genome expression and trait installation',
+    whatWeDid: 'Expressed genes build new organelles, coats, and weapons within seconds.',
+    realBiology: 'Real prokaryotic translation takes tens of seconds per protein and minutes per fleet.',
+    honestAlternative: 'Every expressed trait permanently claims Proteome share until ribosome capacity expands.',
+    sourceLabel: 'Prokaryotic translation rates',
   },
   {
     id: 'compact_ciliate_scale',
-    title: 'Compact Scale of Micro-Grazers (Tetrahymena)',
+    title: 'Compact Micro-Grazer Scale',
     badge: 'Codon staging',
     code: 'RX',
-    whereInGame: 'Tetrahymena ciliate grazers and amoebae in the drop',
-    whatWeDid:
-      'Predatory ciliates swim at roughly 2–4× your rod length so hunter, prey, and telegraph animations share the same readable microscope frame.',
-    realBiology:
-      'Real Tetrahymena vorax microstomes span ~50–60 µm (and carnivorous macrostomes reach ~200 µm) — roughly 25–100× the length of a 2 µm bacterium. At true 1:1 scale a ciliate would fill the entire viewport like a whale.',
-    honestAlternative:
-      'Every specimen card prints its true biological micron size alongside its staged in-drop presence.',
-    sourceLabel: 'Tetrahymena vorax morphometrics (50–200 µm)',
+    whereInGame: 'Tetrahymena grazers and amoebae in the drop',
+    whatWeDid: 'Predatory ciliates swim at 2–4× your length to share one readable frame.',
+    realBiology: 'Real Tetrahymena span 50–200 µm, roughly 25–100× a bacterium’s length.',
+    honestAlternative: 'Each specimen plate prints its true biological micron size.',
+    sourceLabel: 'Tetrahymena vorax morphometrics',
   },
   {
     id: 'wallless_bacterial_engulfment',
-    title: 'Wall-Less Bacterial Engulfment & Endosymbiosis',
+    title: 'Wall-Less Bacterial Engulfment',
     badge: 'Codon invention · road not taken',
     code: 'RN',
-    whereInGame: 'Envelop (R), Whole-Cell Swallow, and Keep-Not-Digest',
-    whatWeDid:
-      'Losing the cell wall unlocks inward membrane folding, whole-cell engulfment of weakened microbes, and keeping a captured cyanobacterium alive inside your cytoplasm.',
-    realBiology:
-      'True bacterial endocytosis and phagocytosis occur in walled Planctomycetota (Gemmata takes up proteins; Uabimicrobium swallows whole cells), and rare nested endosymbionts exist in insects (Tremblaya/Moranella). A wall-less E. coli L-form doing all three is an unwalked evolutionary road.',
-    honestAlternative:
-      'Rebuild the Peptidoglycan Wall disables whole-cell engulfment while active, honouring the physical trade-off between rigid armour and flexible feeding.',
-    sourceLabel: 'Lonhienne et al. 2010; Uabimicrobium amorphum; Husnik & McCutcheon 2016',
+    whereInGame: 'Endocytosis, whole-cell swallow, and endosymbiosis',
+    whatWeDid: 'Losing the wall unlocks phagocytosis, whole-cell swallow, and living symbiont partners.',
+    realBiology: 'Bacterial phagocytosis occurs in walled planctomycetes, never in wall-less E. coli L-forms.',
+    honestAlternative: 'Rebuilding the peptidoglycan wall disables engulfment while active.',
+    sourceLabel: 'Planctomycete endocytosis',
   },
   {
     id: 'local_oxygen_scaling',
-    title: 'Local Oxygen Pockets & Tight Dew Gradients',
+    title: 'Local Oxygen & Shade Gradients',
     badge: 'Codon staging',
     code: 'RX',
-    whereInGame: 'Nocturnal anoxia pockets, algal O₂ auras, and trichome shade cones',
-    whatWeDid:
-      'Dense nocturnal crowds carve noticeable low-oxygen pockets across tens of micrometres, while single algal strands and bubbles refresh O₂ cleanly right beside them.',
-    realBiology:
-      'Dissolved oxygen diffuses rapidly across 10–20 µm in open water; steep anoxic gradients normally develop across 100+ µm inside dense biofilms or crowded shrinking drops. Conversely, pure water barely absorbs UV by depth (<3% across 4 mm), so our shade is strictly lateral behind physical structures.',
-    honestAlternative:
-      'No fake "deep dark twilight zone" by water depth: light and UV only drop when a real trichome, algal strand, or leaf fragment sits between you and the sun.',
-    sourceLabel: 'Stewart 2003 (PMC148055); optical absorption of pure water',
+    whereInGame: 'Nocturnal anoxia, algal O₂ auras, and trichome shade',
+    whatWeDid: 'Crowds carve local anoxic pockets across tens of micrometres beside algal O₂ auras.',
+    realBiology: 'Steep oxygen gradients need 100+ µm biofilms, while pure water shade stays strictly lateral.',
+    honestAlternative: 'Light and UV drop only behind real physical structures, never by fake water depth.',
+    sourceLabel: 'Micro-scale oxygen diffusion',
   },
   {
     id: 'codon_chimera_tools',
-    title: 'Flagellar Harpoon & Targeted Gene Dissection',
+    title: 'Flagellar Harpoon & Gene Dissection',
     badge: 'Codon invention',
     code: 'INV',
-    whereInGame: 'Flagellar Harpoon weapon & Dissect post-engulf choice',
-    whatWeDid:
-      'Flagellar Harpoon marries a flagellar export base with a retracting pilus line, and Dissect lets you pull targeted genetic discounts directly out of an engulfed catch.',
-    realBiology:
-      'Bacterial flagella and Type III injectisomes genuinely share evolutionary ancestry, and Type IV pili pull with >100 pN of force, but no known microbe combines them into a projectile harpoon. Natural transformation takes up random DNA fragments rather than picking one gene cleanly.',
-    honestAlternative:
-      'Both tools sit transparently under Codon invention and stand beside real bacterial weapons (Type VI Spear, Colicin, Tailocin, Natural Competence).',
-    sourceLabel: 'Maier et al. (>100 pN pilus retraction); Kapteijn et al. 2022',
+    whereInGame: 'Flagellar Harpoon and post-engulf gene dissection',
+    whatWeDid: 'Flagellar Harpoon reels prey on a pilus line; Dissect extracts targeted gene discounts.',
+    realBiology: 'Flagella and Type IV pili are real separately, and natural competence samples random DNA.',
+    honestAlternative: 'Both sit alongside real bacterial weapons: Type VI spears, colicins, and tailocins.',
+    sourceLabel: 'Type IV pili and natural competence',
   },
   {
     id: 'visible_lux_and_caustics',
-    title: 'Readable Nocturnal lux Glow & Gentle Dew Caustics',
+    title: 'Readable Nocturnal Glow & Caustics',
     badge: 'Codon staging',
     code: 'RX',
-    whereInGame: 'Nighttime Vibrio schools, Quorum lux coat, and water dome light',
-    whatWeDid:
-      'Loose nocturnal Vibrio schools and lux-expressing heroes cast a soft readable cyan shimmer, and delicate moving caustics drift across the drop so light direction stays readable.',
-    realBiology:
-      'Single bioluminescent bacteria emit too few photons for a human eye to resolve without millions of neighbours at high density, and surface tension keeps tiny calm dew drops almost ripple-free unless wind or movement disturbs them.',
-    honestAlternative:
-      'Bioluminescence remains dimmed by day and scales dynamically with darkness so night shifts genuinely transform visibility and risk.',
-    sourceLabel: 'Vibrio fischeri quorum threshold; capillary damping in micro-drops',
+    whereInGame: 'Nocturnal Vibrio schools, lux glow, and water caustics',
+    whatWeDid: 'Small nocturnal Vibrio schools glow softly and gentle caustics mark sunlight direction.',
+    realBiology: 'Bioluminescence needs dense colonies to see, and calm micro-drops stay nearly ripple-free.',
+    honestAlternative: 'Glow stays dimmed by day and scales dynamically with darkness.',
+    sourceLabel: 'Quorum threshold and capillary damping',
   },
 ]);
 
@@ -904,27 +871,27 @@ export function generateSpecimenPlateSvg(entry, stage = 2) {
        </g>`
     : '';
 
-  // Optical framing reticles: strong on Stage 0/1, hairline precision marks on Stage 2/3
+  // Optical framing reticles: subtle etched brackets on Stage 0/1, minimal hairline marks on Stage 2/3
   const reticleOverlay = !discovered
-    ? `<g opacity="${sighted ? '0.78' : '0.42'}" stroke="${sighted ? '#5ce4d4' : '#7ea2be'}" stroke-width="1.35" fill="none" stroke-linecap="round">
-         <path d="M14 24 V12 H26 M134 12 H146 V24 M14 88 V100 H26 M134 100 H146 V88"/>
-         ${sighted ? '<circle cx="80" cy="56" r="39" stroke-dasharray="3.5 4.5" opacity="0.72"/>' : '<circle cx="80" cy="56" r="34" stroke-dasharray="2 6" opacity="0.45"/>'}
+    ? `<g opacity="${sighted ? '0.68' : '0.38'}" stroke="${sighted ? '#6ad4bc' : '#9ab2b6'}" stroke-width="0.95" fill="none" stroke-linecap="square">
+         <path d="M14 23 V12 H25 M135 12 H146 V23 M14 89 V100 H25 M135 100 H146 V89"/>
+         ${sighted ? '<circle cx="80" cy="56" r="39" stroke-dasharray="2.5 5" opacity="0.58"/>' : '<circle cx="80" cy="56" r="34" stroke-dasharray="1.5 6" opacity="0.34"/>'}
        </g>`
-    : `<g opacity="0.26" stroke="#8adce4" stroke-width="1" fill="none">
-         <path d="M10 18 V10 H18 M142 10 H150 V18 M10 94 V102 H18"/>
+    : `<g opacity="0.22" stroke="#d6ece8" stroke-width="0.85" fill="none">
+         <path d="M10 17 V10 H17 M143 10 H150 V17 M10 95 V102 H17"/>
        </g>`;
 
   // Bottom-right calibrated µm scale tick on discovered plates
   const scaleTick = discovered
-    ? `<g opacity="0.86" pointer-events="none">
-         <path d="M126 101 V104 H150 V101" fill="none" stroke="#9be4ec" stroke-width="1.15" stroke-linecap="square"/>
-         <text x="138" y="98" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="7.4" font-weight="600" fill="#bceef4">${escapeXml(plateScaleLabel(entry))}</text>
+    ? `<g opacity="0.82" pointer-events="none">
+         <path d="M126 101 V104 H150 V101" fill="none" stroke="#d6ece8" stroke-width="0.95" stroke-linecap="square"/>
+         <text x="138" y="98" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="7.2" font-weight="500" fill="#e6f0ee">${escapeXml(plateScaleLabel(entry))}</text>
        </g>`
     : '';
 
   // Stage 0 & 1 locked codon cipher ([AUG ···] / [AUG · XXX ···]) — NEVER emitted on Stage >= 2
   const cipherText = !discovered
-    ? `<text x="80" y="103" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="9.5" font-weight="700" letter-spacing="0.04em" fill="${sighted ? '#9cecf2' : '#96b4cc'}" opacity="${sighted ? '0.94' : '0.84'}">${escapeXml(formatCodonRibbon(id, stage))}</text>`
+    ? `<text x="80" y="102" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="8.8" font-weight="500" letter-spacing="0.06em" fill="${sighted ? '#6ad4bc' : '#9ab2b6'}" opacity="${sighted ? '0.9' : '0.78'}">${escapeXml(formatCodonRibbon(id, stage))}</text>`
     : '';
 
   const bokeh = buildPlateBokeh(h, discovered, sighted, luminousMain, luminousAccent);
@@ -946,14 +913,14 @@ export function generateSpecimenPlateSvg(entry, stage = 2) {
         <stop offset="100%" stop-color="${bgEdge}" stop-opacity="0"/>
       </radialGradient>
       ${sequenced ? `<linearGradient id="${uid}_seq" x1="0%" y1="0%" x2="100%" y2="100%">
-        <stop offset="0%" stop-color="#4ce0c0"/>
-        <stop offset="35%" stop-color="#7ce8ff"/>
-        <stop offset="68%" stop-color="#c39bfa"/>
-        <stop offset="100%" stop-color="#f2ba49"/>
+        <stop offset="0%" stop-color="#6ad4bc"/>
+        <stop offset="35%" stop-color="#72cfe3"/>
+        <stop offset="68%" stop-color="#b394e6"/>
+        <stop offset="100%" stop-color="#e5ba62"/>
       </linearGradient>` : ''}
     </defs>
     <rect width="160" height="112" fill="url(#${uid}_bg)"/>
-    <ellipse cx="80" cy="56" rx="72" ry="48" fill="none" stroke="#4cc4dc" stroke-width="0.6" opacity="${discovered ? '0.12' : '0.07'}"/>
+    <ellipse cx="80" cy="56" rx="72" ry="48" fill="none" stroke="#d6ece8" stroke-width="0.55" opacity="${discovered ? '0.10' : '0.06'}"/>
     ${bokeh}
     <g opacity="${locked ? '0.72' : '1'}">${art}</g>
     ${sequencedHalo}
@@ -970,6 +937,70 @@ function svgToDataUrl(svg) {
 const MAX_STORED_THUMBNAILS = 24;
 const MAX_STORAGE_BYTES = 240_000;
 const BASE_SCAN_DURATION = 1.1; // seconds
+
+// Concise <=95-char fallback copy applied in registerCatalog() if an upstream catalog string
+// exceeds 95 chars or embeds hardcoded keybinds / exclamation marks.
+const CODEX_CONCISE_COPY = Object.freeze({
+  ecoli_rod: {
+    summary: 'Walled rod swimming in run-and-tumble bursts toward drifting sugar plumes.',
+    ecology: 'Competes for dissolved glucose patches and flees swiftly from predators and grazers.',
+    gameplayTip: 'Track sugar plumes to outrace walled competitors and harvest lysis debris.',
+  },
+  coccus_cluster: {
+    summary: 'Golden-pearl spherical cells in non-motile clusters drifting on drop currents.',
+    ecology: 'Forms passive clusters around pollen and biofilm, feeding opportunists.',
+    gameplayTip: 'Easy target for early whole-cell engulfment and steady biomass.',
+  },
+  methylobacterium: {
+    summary: 'Rose-pink phyllosphere native shielded by carotenoids, grazing methanol near trichomes.',
+    ecology: 'Leaks organic acids and vitamins around leaf hairs; sparing it sustains passive food.',
+    gameplayTip: 'Forage beside its colonies for steady nutrients, or scan for carotenoid insights.',
+  },
+  spirillum: {
+    summary: 'Helical swimmer driven by polar flagellar tufts corkscrewing swiftly through water.',
+    ecology: 'Darts between cellulose fibres and quartz facets, evading slow grazers.',
+    gameplayTip: 'Stall its motors with a Tailocin Dart or reel it in with a pilus grapple.',
+  },
+  cyanobacterium: {
+    summary: 'Emerald beaded phototroph packed with thylakoid discs that split water in sunlight.',
+    ecology: 'Steers into midday sunbeams to release dissolved O₂, then rests after dusk.',
+    gameplayTip: 'Express Keep-Not-Digest, engulf one live, and keep it as a photosynthetic partner.',
+  },
+  bdellovibrio: {
+    summary: 'Amber-crimson comma predator that rockets across the drop to bore into prey and drain Δp.',
+    ecology: 'Stalks wounded or rapid swimmers, orbits with an amber shimmer, then lunges.',
+    gameplayTip: 'Tumble cleanly when its amber halo flares, or stun it with Tailocin Dart or T6SS.',
+  },
+  tetrahymena: {
+    summary: 'Translucent lavender-aqua ciliate propelled by rippling rim cilia and an oral groove.',
+    ecology: 'Hunts smaller microbes across the drop, telegraphing lunges with a bright oral pulse.',
+    gameplayTip: 'Capsule Cloak, Sphere form, or Oxidative Burst break its grab; weaken before engulfing.',
+  },
+  amoeba: {
+    summary: 'Translucent golden-sage protist extending flowing pseudopods around unwary microbes.',
+    ecology: 'Patrols detritus and cellulose fibres where prey gather; slow to turn, relentless up close.',
+    gameplayTip: 'Outswim once spotted, or lyse and dissect for rich biomass and membrane blueprints.',
+  },
+  vibrio_lux: {
+    summary: 'Schooling rods staying glassy by day and igniting cyan-blue bioluminescence at night.',
+    ecology: 'Coordinates via quorum autoinducers; denser schools burn brighter after sunset.',
+    gameplayTip: 'Follow glowing nocturnal schools to scan and discount Quorum Bioluminescence.',
+  },
+  lytic_phage: {
+    summary: 'Crystalline violet-teal icosahedral hunter drawn to dense bacterial blooms.',
+    ecology: 'Hovers near thriving clusters and locks onto exposed sugar porins before injecting.',
+    gameplayTip: 'Countered by CRISPR Memory, Restriction-Mod, Capsule Cloak, O-Antigen, or Decoys.',
+  },
+});
+
+function normalizeCodexCopy(id, field, raw) {
+  const cleaned = typeof raw === 'string' ? raw.replace(/!/g, '.').trim() : '';
+  const hasStaleKey = /\b(?:Hit F|Hold V|Right-click)\b|\([FGKRTXV]\)/i.test(cleaned);
+  if ((!cleaned || cleaned.length > 95 || hasStaleKey) && CODEX_CONCISE_COPY[id]?.[field]) {
+    return CODEX_CONCISE_COPY[id][field];
+  }
+  return cleaned;
+}
 
 export class DiscoverySystem {
   constructor({ catalogs = [], evolution = null, renderer = null, storageKey = 'codon.codex.v1' } = {}) {
@@ -999,6 +1030,7 @@ export class DiscoverySystem {
 
     // Zero-allocation scratch vectors & result structs for update()
     this._proj = new THREE.Vector3();
+    this._heroProj = new THREE.Vector3();
     this._camFwd = new THREE.Vector3();
     this._toItem = new THREE.Vector3();
     this._camQuat = new THREE.Quaternion();
@@ -1010,6 +1042,8 @@ export class DiscoverySystem {
       catalogId: null,
       screenX: 0,
       screenY: 0,
+      heroScreenX: 640,
+      heroScreenY: 360,
       dist: 0,
       progress: 0,
       stage: 0,
@@ -1087,15 +1121,15 @@ export class DiscoverySystem {
         sizeUm: raw.sizeUm ?? '',
         honesty: normalizeHonesty(raw.honesty),
         dateStamp: raw.dateStamp || 'Age unknown',
-        summary: raw.summary || '',
-        ecology: raw.ecology || '',
-        gameplayTip: raw.gameplayTip || '',
+        summary: normalizeCodexCopy(id, 'summary', raw.summary),
+        ecology: normalizeCodexCopy(id, 'ecology', raw.ecology),
+        gameplayTip: normalizeCodexCopy(id, 'gameplayTip', raw.gameplayTip),
         dayActivity: Number.isFinite(raw.dayActivity) ? clamp(raw.dayActivity, 0, 1) : null,
         nightActivity: Number.isFinite(raw.nightActivity) ? clamp(raw.nightActivity, 0, 1) : null,
         threat: raw.threat ?? null,
         dnaReward,
-        iconColor: toCssColor(raw.iconColor ?? raw.tintHex, '#2a9d84'),
-        accentColor: toCssColor(raw.accentColor ?? raw.accentHex ?? raw.glowHex, '#5e3a8c'),
+        iconColor: toCssColor(raw.iconColor ?? raw.tintHex, '#6ad4bc'),
+        accentColor: toCssColor(raw.accentColor ?? raw.accentHex ?? raw.glowHex, '#b394e6'),
         knowledgeUnlocks: Array.isArray(raw.knowledgeUnlocks) ? raw.knowledgeUnlocks.slice() : [],
         sourceLabel: raw.sourceLabel || '',
         symbiontEligible: Boolean(raw.symbiontEligible),
@@ -1581,6 +1615,16 @@ export class DiscoverySystem {
       this._scanCompleteLockId = null;
     }
 
+    // Project hero position so passive reticle targeting never stamps onto the hero cell silhouette.
+    let heroNdcX = 0;
+    let heroNdcY = 0;
+    if (hasCam && heroPos && this._projectPoint(hx, hy, hz, camera, this._heroProj)) {
+      heroNdcX = this._heroProj.x;
+      heroNdcY = this._heroProj.y;
+    }
+    const heroScreenX = (heroNdcX * 0.5 + 0.5) * vw;
+    const heroScreenY = (-heroNdcY * 0.5 + 0.5) * vh;
+
     let bestItem = null;
     let bestEntry = null;
     let bestCatalogId = null;
@@ -1657,9 +1701,16 @@ export class DiscoverySystem {
             this.sight(catalogId, { timePhase });
           }
 
+          // Never passively stamp a reticle over the hero cell's screen-space silhouette.
+          if (!activeScanInput && this._scanProgress <= 0.01) {
+            const ex = (ndcX - heroNdcX) / 0.38;
+            const ey = (ndcY - heroNdcY) / 0.42;
+            if (ex * ex + ey * ey < 1.0) continue;
+          }
+
           // Optical Reticle Lock candidate: within inner reticle cone.
           const radial = Math.hypot(ndcX, ndcY);
-          const coneLimit = activeScanInput ? 0.62 : 0.46;
+          const coneLimit = activeScanInput ? 0.62 : 0.66;
           if (radial > coneLimit) continue;
 
           // Score favors center proximity, reasonable distance, hysteresis on current scan target,
@@ -1687,6 +1738,8 @@ export class DiscoverySystem {
 
     // Update lockedTarget & active scan progression.
     const lt = this._lockedTarget;
+    lt.heroScreenX = heroScreenX;
+    lt.heroScreenY = heroScreenY;
     if (bestItem && bestEntry) {
       const rec = this._records.get(bestCatalogId);
       const stage = rec ? rec.stage : 0;
