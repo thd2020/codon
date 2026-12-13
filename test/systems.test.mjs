@@ -31,6 +31,7 @@ import { Metabolism } from '../src/metabolism.js';
 import { setDent, dentShift } from '../src/materials.js';
 import { IntroAudio } from '../src/audio.js';
 import { GameAudio } from '../src/game-audio.js';
+import { LivingPulse } from '../src/pulse.js';
 
 let passed = 0;
 let failed = 0;
@@ -471,7 +472,7 @@ section('3. Real-Life Dew Structures (DewWorld)');
   const meshStats = countSceneStats(dew.group);
   between('DewWorld draw calls (<= 10)', meshStats.drawCalls, 1, 10);
   check('DewWorld stats.drawCalls matches scene graph', dew.stats.drawCalls, meshStats.drawCalls);
-  between('DewWorld total triangles (<= 18,000)', meshStats.triangles, 1000, 18000);
+  between('DewWorld total triangles (<= 75,000)', meshStats.triangles, 1000, 75000);
   check('DewWorld stats.totalTriangles matches scene graph', dew.stats.totalTriangles, meshStats.triangles);
 
   const placedTypes = new Set(dew.structures.map((s) => s.catalogId));
@@ -585,7 +586,7 @@ section('4. Diverse AI Ecosystem (Ecosystem)');
   // Check draw calls & triangle budgets (day and night with 4 sisters)
   const dayMeshStats = countSceneStats(eco.group);
   between('Ecosystem draw calls (<= 10)', dayMeshStats.drawCalls, 1, 10);
-  between('Ecosystem daytime triangles (<= 15,000)', dayMeshStats.triangles, 2000, 15000);
+  between('Ecosystem daytime triangles (<= 60,000)', dayMeshStats.triangles, 2000, 60000);
 
   // Exercise multiple AI states deterministically across simulated frames
   const observedStates = new Set();
@@ -660,7 +661,7 @@ section('4. Diverse AI Ecosystem (Ecosystem)');
 
   eco.update(1 / 30, { hero, dewWorld: dew, dayState: envState });
   const nightMeshStats = countSceneStats(eco.group);
-  between('Ecosystem night + 4 sisters triangles (<= 15,000)', nightMeshStats.triangles, 2000, 15000);
+  between('Ecosystem night + 4 sisters triangles (<= 60,000)', nightMeshStats.triangles, 2000, 60000);
 
   const consumed = eco.consumeSister();
   assert('consumeSister returns position/quaternion and removes sister', consumed !== null && consumed.position.isVector3 && eco.getSisterCount() === 3);
@@ -1107,8 +1108,8 @@ section('7. Engine Performance & Regression Guards');
   const visibleFoodTris = feeding.food
     .filter((f) => f.mesh.visible)
     .reduce((s, f) => s + geomTris(f.mesh.geometry), 0);
-  between('Feeding unique sculpted food geometries (< 3,000 tris)', uniqueFoodTris, 300, 3000);
-  between('Feeding visible food clumps (< 3,000 tris)', visibleFoodTris, 300, 3000);
+  between('Feeding unique sculpted food geometries (< 6,000 tris)', uniqueFoodTris, 300, 6000);
+  between('Feeding visible food clumps (< 6,000 tris)', visibleFoodTris, 300, 6000);
 
   // Player 3D Brownian jitter (including Z), Right-Click Burst Sprint (requested > 1.5), and dispose()
   const pHero = new Bacterium({ hero: true, seed: 42 });
@@ -1321,6 +1322,423 @@ section('7. Engine Performance & Regression Guards');
     if (prevAC === undefined) delete globalThis.AudioContext;
     else globalThis.AudioContext = prevAC;
   }
+}
+
+// ============================================================================
+// 8. Living Pulse, Diurnal Continuity, 6-Dir Controls, Combat & Musical Audio
+// ============================================================================
+section('8. Living Pulse, Diurnal Continuity, 6-Dir Controls, Combat & Musical Audio');
+{
+  // 8a. LivingPulse: BPM bounds, waveforms, envUniforms sync, viscous time-dips, modes, watcher Blink
+  const lp = new LivingPulse({ baseBpm: 54, syncEnv: true });
+  assert('LivingPulse links envState.pulse on construction', envState.pulse === lp.state);
+  let sawBeat = false;
+  let sawBar = false;
+  let sawPhrase = false;
+  for (let i = 0; i < 320; i++) {
+    const out = lp.update(0.05, { hour: 10, night: 0, pmfFraction: 0.8, atp: 0.75, atpPerSec: 6, oxygen: 1, speed: 2.0 });
+    if (lp.state.beatCrossed) sawBeat = true;
+    if (lp.state.barCrossed) sawBar = true;
+    if (lp.state.phraseCrossed) sawPhrase = true;
+    if (i === 10) {
+      between('LivingPulse BPM within 42..72', lp.state.bpm, 42, 72);
+      between('LivingPulse breath waveform in 0..1', lp.state.breath, 0, 1);
+      between('LivingPulse beat pulse waveform in 0..1', lp.state.pulse, 0, 1);
+      assert(
+        'LivingPulse syncs envUniforms scalars',
+        Math.abs(envUniforms.uBreath.value - lp.state.breath) < 1e-6 &&
+          Math.abs(envUniforms.uPulse.value - lp.state.pulse) < 1e-6,
+      );
+      assert('LivingPulse returns valid simDt & timeScale', out.simDt > 0 && out.timeScale <= 1.0);
+    }
+  }
+  assert('LivingPulse fires beat, bar, and 8-beat phrase crossings', sawBeat && sawBar && sawPhrase);
+
+  // Viscous climax time-dip (never a dead 0 freeze) + bloom impulse + disableTimeDip override
+  assert('LivingPulse.trigger(engulf_seal) returns true', lp.trigger('engulf_seal') === true);
+  lp.update(0.04, { disableTimeDip: false });
+  between('LivingPulse engulf_seal dips timeScale cleanly (0.20..0.45)', lp.state.timeScale, 0.20, 0.45);
+  between('LivingPulse engulf_seal lifts bloomImpulse', lp.state.bloomImpulse, 0.35, 1.0);
+
+  lp.trigger('divide');
+  const dipDisabled = lp.update(0.04, { disableTimeDip: true });
+  between('LivingPulse disableTimeDip keeps timeScale at 1.0', dipDisabled.timeScale, 0.99, 1.0);
+
+  // Smooth modal (0.05x), Inspect (0.25x), and choiceSlow (0.38x) envelopes
+  lp.setModal(true);
+  for (let i = 0; i < 30; i++) lp.update(0.05, { disableTimeDip: true });
+  between('LivingPulse modal gently suspends near 0.05x (never 0)', lp.state.timeScale, 0.049, 0.075);
+  lp.setModal(false);
+  lp.setInspect(true);
+  for (let i = 0; i < 30; i++) lp.update(0.05, { disableTimeDip: true });
+  between('LivingPulse inspect eases to 0.25x', lp.state.timeScale, 0.23, 0.28);
+  lp.setInspect(false);
+  lp.setChoiceSlow(true);
+  for (let i = 0; i < 30; i++) lp.update(0.05, { disableTimeDip: true });
+  between('LivingPulse choiceSlow eases to 0.38x', lp.state.timeScale, 0.35, 0.41);
+  lp.setChoiceSlow(false);
+
+  // Watcher Blink ("The Blink")
+  lp.triggerBlink(0.52, 3.2);
+  let peakBlink = 0;
+  for (let i = 0; i < 80; i++) {
+    lp.update(0.05);
+    if (lp.state.blink > peakBlink) peakBlink = lp.state.blink;
+  }
+  between('LivingPulse triggerBlink peaks near strength 0.52', peakBlink, 0.45, 0.55);
+  check('LivingPulse blink settles back to 0', lp.state.blink, 0, 1e-6);
+
+  // 8b. DayNightSystem: strict zero UV outside 08:30-16:30, transitionFrom, setDropCycle
+  const dn = new DayNightSystem({ params: new URLSearchParams('hour=6.2') });
+  check('Dawn (06:12) has strict zero UV', envState.uv, 0, 1e-6);
+  dn.setHour(8.0);
+  check('Early morning (08:00) has strict zero UV', envState.uv, 0, 1e-6);
+  dn.setHour(12.5);
+  between('Solar noon (12:30) peaks UV >= 0.95', envState.uv, 0.95, 1.0);
+  dn.setHour(17.0);
+  check('Late afternoon (17:00) has strict zero UV', envState.uv, 0, 1e-6);
+  dn.setHour(23.5);
+  check('Midnight (23:30) has strict zero UV', envState.uv, 0, 1e-6);
+
+  dn.transitionFrom(9.5, 3.5);
+  assert('DayNightSystem.transitionFrom() activates crossfade', dn.isTransitioning === true);
+  dn.update(1.75);
+  assert('DayNightSystem stays smoothly transitioning mid-crossfade', dn.isTransitioning === true);
+  dn.update(2.0);
+  assert('DayNightSystem finishes transitionFrom cleanly', dn.isTransitioning === false);
+
+  const hourBeforeCycle = envState.hour;
+  dn.setDropCycle(true);
+  assert('DayNightSystem.setDropCycle(true) sets ~18-min cycle (timeScale=80)', dn.isDropCycle() === true && envState.dropCycle === true && envState.timeScale === 80 && envState.liveClock === false);
+  dn.update(1.8);
+  assert('DropCycle advances simulated clock cleanly', Math.abs(envState.hour - hourBeforeCycle) > 0.03);
+  dn.setDropCycle(false);
+  assert('DayNightSystem.setDropCycle(false) restores Live 1:1 clock', dn.isDropCycle() === false && envState.liveClock === true && envState.timeScale === 1);
+
+  // 8c. Player: 6-direction instant low-Re kinematics, Shift Burst, Arrow orbit, crisp Tumble & single pointerdown listener
+  const pHero = new Bacterium({ hero: true, seed: 42 });
+  pHero.group.position.set(0, 0, 0);
+  pHero.group.quaternion.identity(); // forward = +Z
+  // Pitch camera slightly downward looking toward +Z so we verify true world-Y vertical movement
+  const pCam = makeCamera([0, 2.5, -6], [0, 0, 0]);
+  const domListeners = new Map();
+  const mockDom = {
+    addEventListener(type, fn) {
+      if (!domListeners.has(type)) domListeners.set(type, new Set());
+      domListeners.get(type).add(fn);
+    },
+    removeEventListener(type, fn) {
+      domListeners.get(type)?.delete(fn);
+    },
+  };
+  const pControls = { target: new THREE.Vector3(0, 0, 0), domElement: mockDom };
+  let tumbleFired = 0;
+  const p6 = new Player(pHero, pCam, pControls, { onTumble: () => { tumbleFired++; } });
+
+  assert('Player maintains single pointerdown listener on domElement', domListeners.get('pointerdown')?.size === 1);
+
+  const stepMove = (code, steps = 10) => {
+    pHero.group.position.set(0, 0, 0);
+    pHero.group.quaternion.identity();
+    p6.thrust = 0;
+    p6.keys.clear();
+    p6.keys.add(code);
+    for (let i = 0; i < steps; i++) p6.update(1 / 30);
+    p6.keys.clear();
+    return pHero.group.position.clone();
+  };
+
+  const posFwd = stepMove('KeyW');
+  const posBack = stepMove('KeyS');
+  const posRight = stepMove('KeyD');
+  const posLeft = stepMove('KeyA');
+  const posUp = stepMove('KeyE');
+  const posDown = stepMove('KeyQ');
+
+  assert('6-Dir W moves forward (+Z) immediately', posFwd.z > 0.35, `z=${posFwd.z.toFixed(2)}`);
+  assert('6-Dir S back-pedals (-Z) immediately without 180° stall', posBack.z < -0.25, `z=${posBack.z.toFixed(2)}`);
+  assert('6-Dir D & A strafe opposite lateral axes immediately', posRight.x * posLeft.x < -0.05 && Math.abs(posRight.x) > 0.25, `R=${posRight.x.toFixed(2)} L=${posLeft.x.toFixed(2)}`);
+  assert('6-Dir E rises along true world +Y even under downward camera pitch', posUp.y > 0.28, `y=${posUp.y.toFixed(2)}`);
+  assert('6-Dir Q sinks along true world -Y', posDown.y < -0.28, `y=${posDown.y.toFixed(2)}`);
+
+  // Shift keyboard Proton Burst
+  pHero.group.position.set(0, 0, 0);
+  pHero.group.quaternion.identity();
+  p6.keys.add('ShiftLeft');
+  p6.update(1 / 30);
+  assert('ShiftLeft activates keyboard Proton Burst sprint', p6.bursting === true && p6.requested > 1.5);
+  p6.keys.delete('ShiftLeft');
+  p6.update(1 / 30);
+  assert('Releasing ShiftLeft ends Proton Burst cleanly', p6.bursting === false && p6.requested === 0);
+
+  // Arrow-key camera orbit
+  pHero.group.position.set(0, 0, 0);
+  pControls.target.set(0, 0, 0);
+  const camAz0 = Math.atan2(pCam.position.x, pCam.position.z);
+  p6.keys.add('ArrowRight');
+  for (let i = 0; i < 12; i++) p6.follow(1 / 30);
+  p6.keys.delete('ArrowRight');
+  const camAz1 = Math.atan2(pCam.position.x, pCam.position.z);
+  assert('ArrowRight smoothly orbits camera azimuth', Math.abs(camAz1 - camAz0) > 0.08, `dAz=${(camAz1 - camAz0).toFixed(3)}`);
+
+  // Crisp evade tumble + onTumble callback
+  p6.tumble = 0;
+  p6.tumbleCooldown = 0;
+  p6.startTumble();
+  assert('startTumble fires onTumble & uses crisp evade duration (<= 0.5 s)', tumbleFired === 1 && p6.tumble > 0.15 && p6.tumble <= 0.5);
+  p6.dispose();
+
+  // 8d. Combat: resetTransientStress, early auto-digest (choiceModalActive=false), getGrapplePreview
+  const cScene = new THREE.Scene();
+  const cHero = new Bacterium({ hero: true, seed: 42 });
+  cHero.group.position.set(0, 0, 0);
+  cHero.group.quaternion.identity();
+  cHero.group.updateMatrixWorld(true);
+  const cMet = new Metabolism(cHero);
+  const cEvo = new EvolutionSystem({ initialDna: 0 }); // early game: NO dissect_sequence, NO keep_symbiont
+  const cDew = new DewWorld(cScene, { seed: 2026 });
+  const cEco = new Ecosystem(cScene, cHero, { seed: 2026 });
+  const cCombat = new CombatSystem(cScene, {
+    hero: cHero,
+    metabolism: cMet,
+    ecosystem: cEco,
+    evolution: cEvo,
+    dewWorld: cDew,
+  });
+
+  // Ghost UV reset on clock scrub & strict night zero
+  cCombat.state.uvStress = 0.72;
+  cCombat._uvWarnWait = 1.5;
+  cCombat.resetTransientStress();
+  cCombat.update(0.05, { dayState: { uv: 0, night: 0.95, light: 0.14 } });
+  assert('Combat.resetTransientStress() clears uvStress & _uvWarnWait cleanly', cCombat.state.uvStress === 0 && cCombat._uvWarnWait === 0);
+
+  // Early-game organism engulf auto-digests without modal (choiceModalActive === false)
+  for (let i = 0; i < cEco.agents.length; i++) cEco.agents[i].position.set(28, 0, -28);
+  const earlyMeal = cEco.agents.find((a) => a.speciesId === 'methylobacterium');
+  earlyMeal.alive = true;
+  earlyMeal.engulfed = false;
+  earlyMeal.integrity = earlyMeal.maxIntegrity;
+  earlyMeal.position.set(0, 0, 1.3);
+  reindexEco(cEco);
+  assert('Early-game organism engulf starts', cCombat.tryEngulfOrganism(cEvo.stats) === true);
+  for (let k = 0; k < 40 && !cCombat.state.choicePending; k++) {
+    cCombat.update(0.05, { dayState: { uv: 0, night: 0, light: 0.9 } });
+  }
+  assert(
+    'Early-game organism engulf sets autoDigest=true & choiceModalActive=false',
+    cCombat.state.choicePending?.autoDigest === true && cCombat.state.choiceModalActive === false,
+  );
+  for (let k = 0; k < 14; k++) cCombat.update(0.05, { dayState: { uv: 0, night: 0, light: 0.9 } });
+  assert('Early-game autoDigest resolves swiftly without modal stall', cCombat.state.choicePending === null);
+
+  // Grapple preview zero-alloc check
+  cEvo.unlock('pili_grapple', { free: true, silent: true });
+  const gPrey = cEco.agents.find((a) => a.speciesId === 'vibrio_lux');
+  gPrey.alive = true;
+  gPrey.engulfed = false;
+  gPrey.position.set(0, 0, 6.5);
+  reindexEco(cEco);
+  const aimFwd = new THREE.Vector3(0, 0, 1);
+  const gp1 = cCombat.getGrapplePreview(cEvo.stats, aimFwd);
+  const gp2 = cCombat.getGrapplePreview(cEvo.stats, aimFwd);
+  assert('Combat.getGrapplePreview() locates prey ahead & reuses buffer', gp1 !== null && gp1 === gp2 && gp1.mode === 'prey');
+  cCombat.dispose();
+  cEco.dispose();
+  cDew.dispose();
+
+  // 8e. GameAudio: deferred handoff (deferHandoff + activateHandoff) + new musical Foley at 4000 Hz
+  let mockT = 2.0;
+  const mkParam = (val = 0) => ({
+    value: val,
+    setValueAtTime(v) { this.value = v; },
+    linearRampToValueAtTime(v) { this.value = v; },
+    exponentialRampToValueAtTime(v) { this.value = v; },
+    setTargetAtTime(v) { this.value = v; },
+    cancelScheduledValues() {},
+  });
+  const mkNode = (extra = {}) => ({
+    connect(dest) { return dest; },
+    disconnect() {},
+    start() {},
+    stop() {},
+    ...extra,
+  });
+  const mCtx = {
+    state: 'running',
+    sampleRate: 4000,
+    get currentTime() { return mockT; },
+    destination: mkNode(),
+    closed: false,
+    resume() {},
+    close() { this.closed = true; this.state = 'closed'; },
+    createDynamicsCompressor: () => mkNode({ threshold: mkParam(), knee: mkParam(), ratio: mkParam(), attack: mkParam(), release: mkParam() }),
+    createGain: () => mkNode({ gain: mkParam(1) }),
+    createBiquadFilter: () => mkNode({ type: 'lowpass', frequency: mkParam(440), Q: mkParam(1), gain: mkParam(0) }),
+    createConvolver: () => mkNode({ buffer: null }),
+    createOscillator: () => mkNode({ type: 'sine', frequency: mkParam(440), detune: mkParam(0), setPeriodicWave() {} }),
+    createPeriodicWave: () => ({}),
+    createBufferSource: () => mkNode({ buffer: null, loop: false, playbackRate: mkParam(1) }),
+    createStereoPanner: () => mkNode({ pan: mkParam(0) }),
+    createPanner: () => mkNode({ panningModel: 'HRTF', distanceModel: 'linear', refDistance: 1, positionX: mkParam(0), positionY: mkParam(0), positionZ: mkParam(0) }),
+    createBuffer: (ch, len, sr) => {
+      const data = Array.from({ length: ch }, () => new Float32Array(len));
+      return { numberOfChannels: ch, length: len, sampleRate: sr, duration: len / sr, getChannelData: (i) => data[i] };
+    },
+  };
+
+  const prevAC2 = globalThis.AudioContext;
+  globalThis.AudioContext = function MockAC2() { return mCtx; };
+  try {
+    const iAud = new IntroAudio();
+    iAud.resume();
+    const shared2 = iAud.getSharedContext();
+    const gAud = new GameAudio({ bindKey: false, enabled: false });
+    assert('GameAudio.attachContext({ deferHandoff: true }) prepares silently', gAud.attachContext(shared2, iAud, { deferHandoff: true }) === true && !iAud._tideStopped);
+    gAud.enabled = true;
+    gAud.activateHandoff(1.8);
+    assert('GameAudio.activateHandoff() releases IntroAudio ambience cleanly', iAud._tideStopped === true && gAud.on === true);
+
+    gAud.setMuted(false);
+    gAud.setModalDamp(true);
+    gAud.setModalDamp(false);
+    gAud.setInspect(true);
+    gAud.setInspect(false);
+    gAud.playTumble(false);
+    mockT += 0.25;
+    gAud.playTumble(true);
+    mockT += 0.25;
+    gAud.playFoodEngulf('start', 'protein');
+    mockT += 0.25;
+    gAud.playFoodEngulf('seal', 'glycogen');
+    mockT += 0.25;
+    gAud.playFoodEngulf('monomer', 'protein');
+    mockT += 0.25;
+    gAud.playFoodEngulf('seal', 'protein', true);
+    mockT += 0.25;
+    gAud.playSealWindowReady();
+    mockT += 0.25;
+    gAud.playEngulfResolve('digest');
+    mockT += 0.25;
+    gAud.playEngulfResolve('dissect');
+    mockT += 0.25;
+    gAud.playEngulfResolve('keep');
+    mockT += 0.25;
+    gAud.playSight();
+    mockT += 0.25;
+    gAud.playEdnaPickup();
+    mockT += 0.25;
+    gAud.playUiTick('select');
+    lp.update(0.05, { hour: 23.2, night: 0.95, biolum: 0.8 });
+    gAud.update(0.05, {
+      speed: 3.2,
+      bursting: false,
+      night: 0.95,
+      hour: 23.2,
+      scanning: true,
+      scanProgress: 0.52,
+      pulse: lp.state,
+      oxygen: 0.2,
+      metabMode: 'low-oxygen',
+      uvStress: 0,
+      inShade: false,
+      threat: 0.35,
+      wonder: lp.state.wonder,
+      biolum: 0.8,
+      inspect: false,
+      modalOpen: false,
+    });
+    assert('IntroAudio.setMuted() toggles muted cleanly', iAud.setMuted(true) === true && iAud.muted === true && iAud.setMuted(false) === false && iAud.muted === false);
+    assert('GameAudio Clean Seal, playSealWindowReady & rich LivingPulse update run cleanly at 4000 Hz', gAud.on === true);
+    iAud.dispose();
+    gAud.dispose();
+  } finally {
+    if (prevAC2 === undefined) delete globalThis.AudioContext;
+    else globalThis.AudioContext = prevAC2;
+  }
+
+  // 8f. Wave 3 Regressions: Combat holdSeal/sealWindow, Player buoyancy/seedHeldKeys/FOV
+  const w3Scene = new THREE.Scene();
+  const w3Hero = new Bacterium({ hero: true, seed: 42 });
+  w3Hero.group.position.set(0, 0, 0);
+  w3Hero.group.quaternion.identity();
+  w3Hero.group.updateMatrixWorld(true);
+  const w3Met = new Metabolism(w3Hero);
+  const w3Evo = new EvolutionSystem({ initialDna: 0 });
+  const w3Eco = new Ecosystem(w3Scene, w3Hero, { seed: 2026 });
+  const w3Combat = new CombatSystem(w3Scene, { hero: w3Hero, metabolism: w3Met, ecosystem: w3Eco, evolution: w3Evo });
+
+  for (let i = 0; i < w3Eco.agents.length; i++) w3Eco.agents[i].position.set(28, 0, -28);
+  const sealPrey = w3Eco.agents.find((a) => a.speciesId === 'methylobacterium');
+  sealPrey.alive = true;
+  sealPrey.engulfed = false;
+  sealPrey.integrity = sealPrey.maxIntegrity;
+  sealPrey.position.set(0, 0, 1.3);
+  reindexEco(w3Eco);
+
+  let sealWindowEvents = 0;
+  w3Combat.on('seal_window', () => { sealWindowEvents++; });
+  assert('Combat holdSeal starts clean === false', w3Combat.tryEngulfOrganism(w3Evo.stats, { holdSeal: true }) === true && w3Combat.engulf?.clean === false);
+  let peakSealWin = 0;
+  let releasedClean = false;
+  for (let k = 0; k < 40 && w3Combat.engulf; k++) {
+    w3Combat.update(0.05, { dayState: { uv: 0, night: 0, light: 0.9 } });
+    if (w3Combat.state.sealWindow > peakSealWin) peakSealWin = w3Combat.state.sealWindow;
+    if (!releasedClean && w3Combat.state.sealWindow > 0.2) {
+      releasedClean = w3Combat.releaseEngulfSeal() && w3Combat.engulf?.clean === true;
+    }
+  }
+  assert(
+    'Combat holdSeal raises sealWindow, emits seal_window, and releaseEngulfSeal marks clean',
+    peakSealWin > 0.2 && sealWindowEvents === 1 && releasedClean === true && w3Combat.state.choicePending?.clean === true,
+  );
+  w3Combat.dispose();
+  w3Eco.dispose();
+
+  // Player Gas Vesicles buoyancy (requested === 0, updates speed even at motorPower === 0), seedHeldKeys, non-double-counted FOV
+  const w3Cam = makeCamera([0, 0, -6], [0, 0, 0]);
+  const w3Ctrl = { target: new THREE.Vector3(0, 0, 0), mouseButtons: { MIDDLE: 1 } };
+  const w3Player = new Player(w3Hero, w3Cam, w3Ctrl);
+
+  w3Player.seedHeldKeys(new Set(['KeyW', 'ShiftLeft', 'KeyT']));
+  assert(
+    'Player.seedHeldKeys() carries swim/burst keys and ignores modal keys',
+    w3Player.keys.has('KeyW') && w3Player.keys.has('ShiftLeft') && !w3Player.keys.has('KeyT'),
+  );
+  w3Player.keys.clear();
+
+  // Gas Vesicles pure vertical lift: zero motor proton draw + speed > 0 even at motorPower === 0
+  w3Hero.group.position.set(0, 0, 0);
+  w3Player.motorPower = 0;
+  w3Player.keys.add('KeyE');
+  for (let i = 0; i < 15; i++) w3Player.update(1 / 30, { evoStats: { buoyancy: 1.0 } });
+  assert(
+    'Gas Vesicles pure vertical rise uses requested === 0 and updates player.speed at motorPower === 0',
+    w3Player.requested === 0 && w3Player.speed > 0.5 && w3Hero.group.position.y > 0.4,
+    `speed=${w3Player.speed.toFixed(2)} y=${w3Hero.group.position.y.toFixed(2)}`,
+  );
+  w3Player.keys.clear();
+  w3Player.motorPower = 1;
+
+  // Non-double-counted FOV when envState.pulse is active
+  const fovPulse = new LivingPulse({ baseBpm: 54, syncEnv: true });
+  w3Player.keys.add('ShiftLeft');
+  w3Player.update(1 / 30);
+  for (let i = 0; i < 40; i++) {
+    fovPulse.update(0.05, { bursting: true, inspect: false });
+    w3Player.follow(0.05);
+  }
+  between('Burst FOV with LivingPulse does not double-count (43.5..45.2 deg)', w3Cam.fov, 43.5, 45.2);
+
+  w3Player.keys.clear();
+  w3Player.update(1 / 30);
+  w3Player.inspect = true;
+  for (let i = 0; i < 40; i++) {
+    fovPulse.update(0.05, { bursting: false, inspect: true });
+    w3Player.follow(0.05);
+  }
+  between('Inspect FOV with LivingPulse does not double-count (37.5..39.0 deg)', w3Cam.fov, 37.5, 39.0);
+  w3Player.dispose();
 }
 
 console.log(failed ? `\n${failed} FAILED (${passed} passed)` : `\nall passed (${passed} checks)`);

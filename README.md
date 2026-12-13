@@ -4,6 +4,15 @@ A biology game about one bacterium and its genes, built with three.js.
 
 You play as a soft, wall-less bacterium (an *E. coli* L-form, 1 × 2 µm) living inside a dew drop on a lady's mantle leaf. Every ray-marched cell is lit by the same live sun and sky as the water, its nucleoid strands and metabolic beads run in real time inside the body, and you evolve your genome as you swim, scan, shelter, fight, engulf, and divide through a real-time 24-hour cycle.
 
+## 2026-12-13 — Etched Glass UI, 6-Direction Keyboard Flight, Cinema Optics & Generative Diurnal Score
+
+Codon's visuals, controls, interface, and sound now run as one cohesive optical film instead of separate prototypes:
+
+- **6-direction keyboard flight and smart actions.** Swim smoothly in all six directions (`W`/`S` forward and back-pedal without nose-turn stalls, `A`/`D` lateral strafe, `E`/`Q` or `Space`/`C` true vertical rise and sink), hold `Shift` (or right-click) for Proton Burst, orbit the camera with the `Arrow` keys, zoom with `=`/`-` (`PageUp`/`PageDown`), and recenter behind your cell with `0` or middle-click. `R` (or `Enter`) now acts as a context-aware primary key—engulfing food or weakened prey (hold and release inside the brass-gold contraction ring for a Clean Seal), latching a Type IV Pili Grapple, or locking an optical scan—while `V` taps to lock a scan hands-free, `U` stays dedicated to cell division, and `Esc` backs cleanly out of modals, popovers, pinned probes, and `Tab` Inspect. The dawn-garden opening can also be steered and focused from the keyboard.
+- **"Etched Glass & Light" optical interface.** Removed the open-screen key guide, the floating scanner box over the hero cell, sighting-pill popups, and the permanent FPS counter. Vitals dim softly at peaceful rest and rise on effort or stress, the `1 µm` scale bar renders as a hairline optical caliper, the Genome Wheel (`T`) and Field Codex (`J`/`K`) use single-bar hairline layouts with tightly trimmed copy and full keyboard navigation, and the title now emerges quietly in the water after your first swim or glucose uptake.
+- **Photorealistic wet-mount visuals and microscope optics.** Rebuilt all nine dew-drop structures and ten wild microbial species with smooth welded geometry, depth-writing wet-mount translucency, and projected underwater caustics. Hero flagella, pili, and mRNA strands now render as depth-prepassed antialiased silk ribbons, an 8-tap Zeiss optical depth-of-field pass and radial Snell refraction ground the hero cell in real focus, diurnal palettes span rose-gold Dawn through dark-field bioluminescent *Vibrio* Night, and the dawn-garden opening uses continuous sculpted fingers, a conformal fabric bandage, smooth analytical leaf normals, and crystal-clear dew optics.
+- **Living Pulse and generative diurnal film score.** A shared biological pulse clock (`src/pulse.js`) ties water shafts, membrane micro-breath, viscous climax time-dips, serene `0.05×` modal suspension, and periodic overhead watcher shadows to a pure WebAudio generative diurnal score (`src/audio-synth.js`, `src/game-audio.js`). Audio crossfades seamlessly out of the opening with zero ambience dropout, and *The First Morning* (`src/morning.js`) can now be played directly with `?morning` or replayed mid-game from the Field Codex.
+
 ## 2026-12-08 — Fast Windows Direct3D11 Startup & Multi-Pass CellPass
 
 Opening Codon on Windows Direct3D11 GPUs (such as entry-level GeForce and integrated Intel graphics) no longer stalls on the purple dawn screen or loses the WebGL context:
@@ -45,43 +54,45 @@ npm test           # energy route bookkeeping + evolution, day/night, ecosystem,
 
 ## The opening
 
-On first launch the game opens in a garden at dawn (story: `docs/design/story.md` §5). A child holds a brass 10× loupe over the dew on a lady's mantle leaf; the cursor becomes the lens and the wheel focuses it with real thin-lens optics (past about 36 mm the image flips). Click, W or a trigger dives through the glass, down through the scales of the drop, to a rod that splits its wall and squeezes out soft: you. About 70 seconds, and the last frame is the game's first.
+On first launch the game opens in a garden at dawn (story: `docs/design/story.md` §5). A child holds a brass 10× loupe over the dew on a lady's mantle leaf; the pointer or keyboard steers the lens and the wheel or `Q`/`E` focuses it with real thin-lens optics (past about 36 mm the image flips). Clicking or pressing `Space` or `Enter` dives through the glass, down through the scales of the drop, to a rod that splits its wall and squeezes out soft: you. About 70 seconds, and the last frame flows straight into live play as the surrounding drop dissolves out of the mist.
 
 | Input | Does |
 |---|---|
-| Move the pointer | The loupe |
-| Wheel | Focus |
-| Click, W | Dive now (otherwise it dives by itself) |
-| Hold Esc (or B on a gamepad) | Skip |
-| C | Captions on or off |
+| Move pointer, `W A S D`, `Arrows` | Steer the brass loupe across the leaf (or look around underwater) |
+| `Wheel`, `Q` / `E`, `-` / `=` | Focus the lens |
+| `Click`, `Space`, `Enter` | Dive now (or hurry the dive); underwater, any swim key hands over once the soft cell emerges |
+| `Hold Esc` (or `B` on a gamepad) | Skip |
+| `C` | Captions on or off |
+| `M` | Mute or unmute sound |
 
-It plays once (a flag in local storage; if storage is blocked it does not play), and keys pressed during it never reach the game. `?intro` plays it again, `?nointro` skips it (so do `?frames`, `?hour`, and `?unlockall`). `?captions` shows captions for every sound, and reduced motion (the system setting, or `?reducedmotion`) replaces the camera moves with held, crossfaded frames. The opening bundle is lazy-loaded only when it actually plays.
+It plays once (a flag in local storage; if storage is blocked it does not play), and any swim or orbit keys held across the handoff carry straight into gameplay without stalling. `?intro` plays it again, `?nointro` skips it (so do `?frames`, `?hour`, and `?unlockall`). `?captions` shows captions for every sound, and reduced motion (the system setting, or `?reducedmotion`) replaces the camera moves with held, crossfaded frames. The opening bundle is lazy-loaded only when it actually plays.
 
-"The first morning" (`src/morning.js`), the tear that made the hero, plays at the end of the first run once runs exist.
+"The first morning" (`src/morning.js`), the tear that made the hero, can be played directly with `?morning` or replayed mid-game from the **First Morning** button in the Field Codex (`J`), restoring your live cell and camera when you return.
 
 ## Controls
 
 | Input | Does |
 |---|---|
-| `W A S D` | Swim toward where you look |
-| `Space` / `C` | Rise / sink |
-| `Q` / `E` | Roll |
-| `Right-click` (hold) | Proton Burst sprint (spends extra Δp for burst thrust) |
-| `F` | Tumble: the flagella splay and the cell flips to a new heading |
-| `R` | Engulf a nearby food particle or weakened microbe |
-| `1` `2` `3` `4` | Switch cell form (Rod, Sphere, Sheet, Tendril once unlocked), or choose `1` Digest / `2` Dissect / `3` Keep after engulfing an organism |
-| `T` | Open or close the Genome & Evolution Trees (Living Codon Wheel) |
-| `J` / `K` | Open or close the Field Codex, Drop Web, and "Where We Cheated" ledger |
-| `V` (hold or click reticle) | Optically scan or photograph the specimen in view |
-| `X` | Fire the active weapon |
-| `B` | Cycle through unlocked weapons |
-| `G` | Latch Type IV Pili Grapple onto a nearby dew structure or target |
-| `U` | Divide at 100% biomass (+30 DNA and a cooperative Kin Sister) |
-| `Tab` | Toggle the Optical Focal Probe: slows time and moves in close without clutter; hover or click a part to lock the autofocus reticle and open the Specimen Lens card, with a compact flux and bead ribbon above |
-| `[` / `]` | Step the Optical Focal Probe lock across visible organelles while inspecting |
-| `M` | Mute or unmute procedural sound |
-| `Esc` | Release a pinned Optical Focal Probe lock, or close the topmost open panel (Genome, Codex, or Time popover) |
-| `Drag`, `Wheel` | Look around, zoom (zooming in close also arms the Optical Focal Probe) |
+| `W` / `S` | Swim forward / back-pedal without stalling |
+| `A` / `D` | Strafe left / right |
+| `E` / `Space` · `Q` / `C` | Rise / sink along true world vertical (proton-free lift once Gas Vesicles are evolved) |
+| `Shift` (or `Right-click`, hold) | Proton Burst sprint (spends extra Δp for directed burst thrust) |
+| `Arrow keys` (or `Left-drag`) | Orbit the camera smoothly around your cell |
+| `=` / `-` (`PageUp` / `PageDown`, or `Wheel`) | Zoom in or out (zooming in close also arms the Optical Focal Probe) |
+| `0` (or `Middle-click`) | Recenter the camera behind your cell's heading |
+| `F` | Tumble evade: flagella splay and the cell darts away from predators, breaking active telegraphs |
+| `R` (or `Enter`) | Smart Context Action: engulfs a nearby food clump or weakened microbe (hold and release inside the brass-gold contraction ring for a Clean Seal), latches Type IV Pili Grapple onto an anchor or prey ahead, or locks an optical scan on the specimen in view. Also respawns from the Lysis Autopsy screen (`Enter` or `Space`). |
+| `V` (tap or hold, or click bracket) | Tap to lock a hands-free optical scan on the specimen in view, or hold to scan continuously |
+| `X` / `B` | Fire the active weapon (with soft camera-blended aim) / cycle unlocked weapons |
+| `G` | Directly latch or release Type IV Pili Grapple onto a nearby dew structure or prey |
+| `U` | Divide at 100% biomass (+30 DNA and a cooperative Kin Sister extra life) |
+| `1` `2` `3` `4` | Switch cell form (`Rod`, `Sphere`, `Sheet`, `Tendril` once unlocked), or choose `1` Digest / `2` Dissect / `3` Keep when a post-engulf choice opens |
+| `T` | Open or close the Genome & Evolution Trees (Living Codon Wheel; supports `Arrow` keys, `[` / `]`, and `Enter`) |
+| `J` / `K` | Open or close the Field Codex, Drop Web, Notes ledger, and *First Morning* replay (`Arrow` keys, `[` / `]`, `Enter`) |
+| `Tab` | Toggle the Optical Focal Probe: eases time to 0.25× and hides swimming chrome; hover, click, or step with `[` / `]` to lock an organelle and open the slim Specimen Lens plate |
+| `[` / `]` | Step the Optical Focal Probe across visible organelles (or switch tabs inside Genome and Codex) |
+| `M` | Mute or unmute sound (works during gameplay, the opening, and *First Morning* replays) |
+| `Esc` | Unified back key: closes Genome → closes Codex → closes the Time & Optics popover or releases a pinned Probe lock → exits `Tab` Inspect |
 
 ## What's modelled
 
@@ -93,19 +104,21 @@ It plays once (a flag in local storage; if storage is blocked it does not play),
 - **Feeding, predation and endosymbiosis.** Glucose drifts in patches and enters molecule by molecule. Protein and glycogen clumps—and, once evolved, weakened microbes—are engulfed through a folding membrane cup that pinches off into a vesicle. Engulfed microbes can be digested for fuel, dissected for DNA and Knowledge Gate discounts, or kept alive (eligible phototrophs) as endosymbionts.
 - **Real-time light, UV and oxygen.** Pure water transmits UV, so midday shade in the drop is strictly lateral behind physical structures (leaf trichomes, algal strands, cuticle plates). Sunlit algae and suspended air bubbles raise local dissolved O₂, while dense nocturnal crowds carve low-oxygen pockets.
 
-Every biological shortcut is tagged with an Honesty Badge inside the Evolution Tree and gathered in the Field Codex's **Where We Cheated** tab.
+Every biological shortcut is tagged with an Honesty Badge inside the Evolution Tree and gathered in the Field Codex's **Notes** ledger.
 
 ## Performance
 
-The hero cell is ray-marched inside a tight screen-space scissor box (`CellPass`) at adaptive resolution using separate Hero Interior, Hero Envelope, and Neighbour passes composited front-to-back in hardware blending, while all 9 dew-drop structure types (9 draw calls) and all 10 wild microbial varieties plus Kin Sisters (10 draw calls) use GPU instancing. Post-processing runs with zero MSAA resolves (`samples: 0`), a 2-mip `FastBloomPass`, and a fused tone-mapping and lens-grade shader, with zero CSS `backdrop-filter` blurs anywhere in the UI. During the opening (and direct boot), shaders kick off via non-blocking `KHR_parallel_shader_compile` without synchronous log flushes, the loupe renders into a fixed non-MSAA `portalTarget` with dynamic sub-viewports, microscopic crossing props are pre-staged before meniscus entry, and intro DPR and multi-cell `CellPass` resolution scale down cleanly until gameplay handoff.
+The hero cell is ray-marched inside a tight screen-space scissor box (`CellPass`) at adaptive resolution using separate Hero Interior, Hero Envelope, and Neighbour passes composited front-to-back in hardware blending, while all 9 dew-drop structure types (9 draw calls) and all 10 wild microbial varieties plus Kin Sisters (10 draw calls) use GPU instancing. Post-processing runs with zero MSAA resolves (`samples: 0`), a 2-mip `FastBloomPass`, and a fused Neutral tone-mapping, 8-tap Zeiss depth-of-field, and optical lens-grade shader, with zero CSS `backdrop-filter` blurs anywhere in the UI. During the opening (and direct boot), shaders kick off via non-blocking `KHR_parallel_shader_compile` without synchronous log flushes, the loupe renders into a fixed non-MSAA `portalTarget` with dynamic sub-viewports, microscopic crossing props are pre-staged before meniscus entry, and intro DPR and multi-cell `CellPass` resolution scale down cleanly until gameplay handoff.
 
-A 5-level Quality Governor (`High`, `Balanced`, `Eco`, `Eco-Low`, `Potato`) watches an exponential moving average of visible frame time (including downward-only pacing during active opening scenes) and scales DPR, raymarch resolution, shader step budget, and bloom automatically. Software WebGL renderers (such as SwiftShader or llvmpipe) are detected at boot and start directly in Eco-Low so the page stays responsive without manual tuning; you can also cycle tiers live from the top-right quality chip or pin one with `?tier=`.
+A 5-level Quality Governor (`High`, `Balanced`, `Eco`, `Eco-Low`, `Minimal`) watches an exponential moving average of visible frame time (including downward-only pacing during active opening scenes) and scales DPR, raymarch resolution, shader step budget, depth-of-field, and bloom automatically. Software WebGL renderers (such as SwiftShader or llvmpipe) are detected at boot and start directly in Eco-Low so the page stays responsive without manual tuning; you can pick a tier inside the top-right Time & Optics popover or pin one with `?tier=`.
 
 ## The interface
 
-Vitals live in the water around the cell: two SDF arcs (ATP in mint, proton motive force in plum), the 1 µm scale bar with speed, generation, and body form beneath it, and mode warnings above it. When you inspect the cell (`Tab`) or zoom in close, the Optical Focal Probe keeps the view clear until you sweep the cursor over a structure or step with `[` / `]`, locking a single autofocus reticle and opening a compact dark-glass Specimen Lens card in the bottom-right corner alongside a small metabolic flux and active bead ribbon near the top.
+The viewport starts clean—no key guide, no scanner card over your cell, and no FPS readout unless requested with `?perf` or `?fps`. After your first swim or glucose uptake, the pure etched wordmark rises quietly in the water ahead of you, followed twelve seconds later by the first overhead watcher shadow.
 
-Across Day, Dusk, and Night, the surrounding chrome stays in smoked dark optical glass with light ink: an icon-led dock of medallions in the bottom-left (`T`, `J`, `V`, `X`, `1–4`, `Tab`), an orbital 24-hour Sun/Moon clock dial with a sky/UV gradient scrubber, a quality/FPS chip, and an audio toggle in the top-right. Full-screen drawers follow the same visual-first language—sculpted biological medallions and a live cell portrait in the Living Codon Wheel and Evolution Trees, and dark-field microscopy plates paired with the interactive Drop Web in the Field Codex. Contextual Integrity/UV/Kin meters, Division prompts, illustrated Post-Engulf choices, and the Microscopy Lysis Autopsy modal appear only when needed.
+Vitals live in the water around the cell: two razor-thin SDF arcs (ATP in sea-glass, proton motive force in amethyst) that dim quietly at healthy rest and brighten on effort or stress, a concentric vermilion integrity arc that appears only when damaged, a Zeiss-style `1 µm` hairline caliper beneath the cell (showing speed only while moving, generation above 1, and Kin Sisters as tiny orbiting dots), and terse clinical tags only when stressed. When you enter the Optical Focal Probe (`Tab`) or zoom in close, swimming chrome fades out completely into a single top hairline telemetry strip, a `0.9 px` autofocus crosshair, and a slim Specimen Lens plate in the bottom-right corner.
+
+Surrounding controls follow an **"Etched Glass & Light"** optical language: a quiet frameless hairline icon rail in the bottom-left that wakes on hover or hotkey use, and a frameless orbital 24-hour clock, audio toggle, and aperture icon in the top-right opening a `2 px` Time & Optics calibration popover (`Live` 1:1 clock, optional ~18-minute `Cycle` mode, presets, scrubber, and quality selector). Passive scanning draws only a quiet 4-corner bracket clear of the hero cell silhouette, and the full-screen Genome Wheel (`T`) and Field Codex (`J`/`K`) open over serene `0.05×` slow-motion world suspension with full keyboard navigation.
 
 ## Design
 
@@ -115,36 +128,38 @@ Across Day, Dusk, and Night, the surrounding chrome stays in smoked dark optical
 
 | File | What |
 |---|---|
-| `src/main.js` | Renderer, software-GPU detection, Quality Governor, lazy intro boot, input dispatch, main frame loop |
-| `src/env-state.js` | Shared Day/Night uniforms (`envUniforms`, including Nomarski DIC shear axis) and live simulation state (`envState`) |
-| `src/daynight.js` | 1:1 local-clock Day/Night cycle, theme switching, UV/shade and local O₂ sampling |
-| `src/cellpass.js` | Scissor-clipped 3-shader ray-marched volume renderer (Hero Interior, Hero Envelope, Neighbour) with hardware front-to-back compositing, Helfrich micro-tremble, and cytosolic gel |
-| `src/bacterium.js` | Hero and neighbour cell geometry, forms, organelles, weapons, coats, translucent flagella, endosymbionts |
-| `src/materials.js` | Flow warp, dents, and wet-mount SSS/DIC/tremble biological surface shaders |
-| `src/water.js` | The drop: sky dome, chromatic caustics, Brownian colloids, diffraction-ring bokeh, volumetric Gaussian light shafts |
-| `src/lens.js` | 6-keyframe Wet-Mount Oblique / Dark-Field palettes, 2-mip `FastBloomPass`, fused Neutral tone map and optical-barrel lens grade |
-| `src/dew-world.js` | 9 instanced botanical, mineral, bubble, and gossamer biofilm-veil structures with collision, UV shade, O₂/nutrient auras, and grapple anchors |
-| `src/ecosystem.js` | Spatial hash and 10 instanced translucent AI microbial species + cooperative Kin Sisters |
+| `src/main.js` | Renderer, Quality Governor, lazy intro & First Morning boot, Living Pulse loop, Smart Context Action, unified `Esc` stack |
+| `src/env-state.js` | Shared Day/Night & Living Pulse uniforms (`envUniforms`) and live simulation state (`envState`) |
+| `src/pulse.js` | Shared Living Pulse clock: 42–72 BPM metabolic tempo, 8 s asymmetric breath tide, viscous climax time-dips, `0.05×` modal suspension, and watcher blink |
+| `src/daynight.js` | 1:1 local-clock & ~18-min Drop Cycle Day/Night system, smooth intro crossfade, solar UV/shade, and local O₂ sampling |
+| `src/cellpass.js` | Scissor-clipped 3-shader ray-marched volume renderer (Hero Interior, Hero Envelope, Neighbour) with Snell background refraction, outer caustics, and dark-field lighting |
+| `src/bacterium.js` | Hero and neighbour cell geometry, forms, organelles, weapons, coats, depth-prepassed silk-ribbon flagella/pili, and endosymbionts |
+| `src/materials.js` | Flow warp, inverse-transpose anisotropic normals, dents, and wet-mount SSS/DIC/tremble shaders |
+| `src/water.js` | The drop: seamless sky dome, chromatic caustics, overhead watcher shadow, Brownian colloids, diffraction bokeh, breathing Tyndall shafts |
+| `src/lens.js` | 6-keyframe diurnal palettes, 2-mip `FastBloomPass`, fused Neutral tone map, 8-tap Zeiss optical DoF, and lens grade |
+| `src/dew-world.js` | 9 instanced welded botanical, mineral, bubble, and gossamer biofilm structures with collision, UV shade, O₂/nutrient auras, and grapple anchors |
+| `src/ecosystem.js` | Spatial hash and 10 instanced depth-writing translucent AI microbial species, nocturnal *Vibrio* bioluminescence, and Kin Sisters |
 | `src/evolution.js` | 6-subdomain, 48-node genome DAG, proteome budget, Knowledge Gates, forms, wall, weapons, division |
-| `src/ui-glyphs.js` | Procedural biological SVG glyphs for all 48 evolution nodes, organelles, HUD controls, and the live cell portrait |
-| `src/evolution-ui.js` | Visual-first Living Codon Wheel, medallion subdomain trees, and slim focus drawer (`T`) |
-| `src/combat.js` | 6 bacterial weapons, Type IV Pili Grapple, whole-cell engulfment choices, UV/lysis, sister transfer, autopsy |
-| `src/discovery.js` | 23-entry Field Codex, dark-field microscopy SVG plates, live WebGL snapshot capture, Sensor+ tracking, "Where We Cheated" ledger |
-| `src/discovery-ui.js` | Optical scanner reticle, Sensor+ indicator, dark-field slide toasts, plate-dominant Field Codex, and Drop Web (`J`/`K`) |
-| `src/player.js` | Input, calm low-Reynolds swimming, tumble, and right-click Proton Burst sprint |
-| `src/metabolism.js` | Exact *E. coli* energy route, phototrophy/endosymbiont hooks, and live ledger |
-| `src/feeding.js` | Glucose patches, gelatinous protein/glycogen food clumps, eDNA bursts, and vesicle endocytosis |
-| `src/neighbours.js` | Adapter bridging the legacy intro crowd and live ecosystem neighbours |
-| `src/hud.js`, `src/style.css` | In-water arcs and plaque, Optical Focal Probe and Specimen Lens, and smoked dark-glass instrument HUD |
-| `src/game-audio.js` | Persistent procedural WebAudio gameplay ambience, flagellar hum, and event cues (`M`) |
-| `src/intro.js` | Lazy-loaded opening director: time-sliced shader warmup, timeline, input, skip, captions |
-| `src/garden.js` | The garden at dawn: the velvet leaf, dew optics, fixed non-MSAA loupe portal, and hand-held brass lens |
-| `src/intro-micro.js`, `src/crowd.js` | Pre-staged microscopic descent into the drop and the birth of the hero |
-| `src/morning.js` | The first morning |
-| `src/audio.js` | The opening's procedural sound and shared `AudioContext` handoff |
+| `src/ui-glyphs.js` | Procedural optical-hairline SVG glyphs for all 48 evolution nodes, organelles, HUD controls, and the live cell portrait |
+| `src/evolution-ui.js` | Etched-glass Living Codon Wheel, medallion subdomain trees, and keyboard-navigable focus inspector (`T`) |
+| `src/combat.js` | 6 bacterial weapons with soft magnetic aim, Type IV Pili Grapple preview/tether, hold-release Clean Seal endocytosis, UV/lysis, sister transfer, autopsy |
+| `src/discovery.js` | 23-entry Field Codex, dark-field SVG plates, live WebGL snapshot capture, hero-exclusion targeting, tracking, and Notes ledger |
+| `src/discovery-ui.js` | Quiet 4-corner optical bracket, archival Field Codex plate cabinet, Drop Web, Notes ledger, and *First Morning* replay trigger (`J`/`K`) |
+| `src/player.js` | 6-direction low-Reynolds flight, Gas Vesicles buoyancy, `Shift` Proton Burst, crisp evade tumble, keyboard camera orbit/zoom/recenter, and FOV breathing |
+| `src/metabolism.js` | Exact *E. coli* energy route, smooth refractive metabolite beads, phototrophy/endosymbiont hooks, and live ledger |
+| `src/feeding.js` | Glucose patches, sculpted protein/glycogen food clumps, hold-release Clean Seal timing, eDNA bursts, and vesicle endocytosis |
+| `src/neighbours.js` | Adapter bridging the intro crowd and live ecosystem neighbours |
+| `src/hud.js`, `src/style.css` | Etched Glass & Light optical HUD: calm-dimming vitals, Zeiss `1 µm` caliper, Shot 8 wordmark, Clean Seal ring, Optical Focal Probe, and Autopsy veil |
+| `src/audio-synth.js` | Pure WebAudio organic synthesis primitives: frequency-damped stereo aquatic convolver, crossfaded hydrophone bed, custom timbres, modal glass, harp, and bowed cello |
+| `src/game-audio.js` | Generative 4-mode diurnal film score, Living Pulse phrasing, scale-quantized musical Foley, and seamless intro context handoff (`M`) |
+| `src/intro.js` | Lazy-loaded opening director: breathing dawn pre-roll, keyboard & pointer loupe control, etched optical scale bar, pearlescent crossing veil, held-key handoff |
+| `src/garden.js` | The garden at dawn: smooth analytical leaf normals, continuous sculpted fingers, conformal fabric bandage, crystal dew optics, and brass loupe |
+| `src/intro-micro.js`, `src/crowd.js` | Pre-staged microscopic descent with sculpted pollen, reverberant micro-audio, and swim-key early handoff |
+| `src/morning.js` | *The First Morning* (playable via `?morning` or mid-game Codex replay with preserved live world pose) |
+| `src/audio.js` | Opening procedural dawn sound, aquatic convolver, mute sync, and shared `AudioContext` handoff |
 | `src/palette.js` | Naturalistic wet-mount colours for biology and interface accents |
 | `test/metabolism.test.mjs` | `npm test` (part 1): per-glucose energy route bookkeeping in every respiration/fermentation mode |
-| `test/systems.test.mjs` | `npm test` (part 2): headless verification of evolution, day/night, dew world, ecosystem, combat, discovery, and audio |
+| `test/systems.test.mjs` | `npm test` (part 2): headless verification of evolution, day/night, Living Pulse, dew world, ecosystem, 6-dir controls, combat, discovery, and audio |
 
 ## Debug switches
 
@@ -153,13 +168,15 @@ Add to the URL:
 | Switch | Does |
 |---|---|
 | `?hour=H` | Pin the drop clock to hour `H` (`0..24`, e.g. `?hour=6.2`, `12.8`, `18.6`, `23.2`); skips intro |
-| `?timescale=S` | Advance drop time at `S×` real time (default `1` for live 1:1, or `0` when pinned by `?hour=`) |
-| `?tier=T` | Lock the Quality Governor to `high`, `balanced`, `eco`, or `potato` |
-| `?govern=N` | Lock the Quality Governor to numeric level `N` (`0` full to `4` potato) |
+| `?timescale=S` | Advance drop time at `S×` real time (default `1` for live 1:1, `80` for ~18-min Drop Cycle, or `0` when pinned by `?hour=`) |
+| `?tier=T` | Lock the Quality Governor to `high`, `balanced`, `eco`, or `minimal` (`potato` kept as an alias) |
+| `?govern=N` | Lock the Quality Governor to numeric level `N` (`0` high to `4` minimal) |
+| `?perf`, `?fps` | Show the inline FPS readout in the top-right bar |
+| `?morning` | Play *The First Morning* directly on boot |
 | `?unlockall` | Unlock all 48 evolution nodes and 5,000 DNA from the start; skips intro |
-| `?inspect` | Start in inspect mode |
+| `?inspect` | Start in Optical Focal Probe inspect mode |
 | `?keys=KeyW,KeyA` | Hold keys from the start |
-| `?frames=N` | Render `N` fixed steps and stop (screenshots on slow software renderers) |
+| `?frames=N` | Render `N` fixed steps and stop (deterministic screenshots on software renderers) |
 | `?intro`, `?nointro` | Play or skip the opening |
 | `?shaderdebug` | Enable synchronous Three.js shader compile/link log checks |
 | `?captions`, `?reducedmotion` | Opening captions; reduced motion |
@@ -182,7 +199,7 @@ To deploy from your own machine instead: `npx wrangler login`, then `npm run dep
 
 ## Screenshots
 
-Rendered in headless Chromium with a software WebGL renderer at 960 × 540, so they are softer than on a hardware GPU. The start, close-up, Optical Focal Probe inspect, and opening-loupe views below reflect the current wet-mount microscopy build.
+Rendered in headless Chromium with WebGL2 at 960 × 540 from the current wet-mount microscopy build:
 
 | Start (Morning drop) | Close-up in the drop |
 |---|---|
