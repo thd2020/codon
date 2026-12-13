@@ -233,6 +233,9 @@ const COMMON_UNIFORMS_AND_MATH = /* glsl */ `
   uniform float uNight;
   uniform float uEmit;
   uniform float uEnvEmit;
+  uniform float uBreath;
+  uniform float uPulse;
+  uniform float uBloomImpulse;
   uniform vec3 uSky;
   uniform vec3 uDeep;
   uniform vec3 uFogColor;
@@ -295,20 +298,20 @@ const COMMON_UNIFORMS_AND_MATH = /* glsl */ `
   }
   vec3 envRef(vec3 d) {
     float s = dot(d, gSun);
-    float dayL = max(uLight, 0.18 * uNight);
+    float dayL = max(uLight, 0.20 * uNight);
     vec3 c = envSky(d) + uSky * (uWindow.z * 0.65) * smoothstep(uWindow.y, uWindow.x, s) * mix(1.0, 0.35, uNight);
-    c += uSunColor * pow(max(s, 0.0), uSunLook.x) * (uSunLook.y * 0.45) * mix(1.0, 0.30, uNight);
+    c += uSunColor * pow(max(s, 1e-4), uSunLook.x) * (uSunLook.y * 0.45) * mix(1.0, 0.30, uNight);
     return c * dayL;
   }
   vec3 shade(vec3 alb, vec3 n) {
     float wrap = dot(n, gSun) * 0.5 + 0.5;
-    float rim = 1.0 - abs(dot(n, gView));
+    float rim = clamp(1.0 - abs(dot(n, gView)), 1e-4, 1.0);
     float dayL = max(uLight, 0.22 * uNight);
     vec3 hemi = mix(uDeep, uSky, smoothstep(-0.6, 0.75, dot(n, gUp)));
     vec3 amb = mix(hemi * 0.68 + vec3(0.18), vec3(0.12, 0.22, 0.30), uNight);
     vec3 sunDiff = mix(vec3(1.0), clamp(uSunColor, 0.0, 1.5), 0.5) * (0.60 * wrap * wrap);
     vec3 base = alb * (amb + sunDiff) * dayL;
-    float backSun = pow(max(dot(-gView, gSun), 0.0), 2.5);
+    float backSun = pow(max(dot(-gView, gSun), 1e-4), 2.5);
     vec3 sssCol = mix(alb, alb * vec3(1.16, 1.03, 0.82) + vec3(0.05, 0.035, 0.015), 0.48);
     base += sssCol * (backSun * (0.35 + 0.65 * pow(rim, 1.4)) + pow(rim, 1.9) * 0.40) * (0.44 * dayL + 0.18 * uNight);
     float dic = dot(n, gShear) * (0.18 * (0.35 + 0.65 * rim));
@@ -324,6 +327,15 @@ const COMMON_UNIFORMS_AND_MATH = /* glsl */ `
     float s2 = 1.0 - cosT * cosT;
     float opd = 2.0 * 1.33 * nm * sqrt(max(1.0 - s2 / (1.33 * 1.33), 0.0));
     return 0.5 + 0.5 * cos(6.2831853 * (opd / vec3(640.0, 530.0, 450.0)));
+  }
+  // Loop-free dual-wave projected caustic shimmer for sunlit outer envelope faces (f == 0).
+  float envCaustic(vec3 p, float t) {
+    vec3 w = p * 4.5 + gSun * 0.35;
+    float w1 = sin(w.x * 1.45 + sin(w.z * 1.65 + t * 0.92) + t * 0.68);
+    float w2 = sin(w.z * 1.55 - cos(w.y * 1.35 - t * 0.80) - t * 0.60);
+    float ridge = clamp(1.0 - abs(w1 + w2) * 0.5, 0.0, 1.0);
+    float r2 = ridge * ridge;
+    return r2 * r2 * (0.45 + 0.55 * ridge);
   }
 
   float rampI(float x, float w) {
@@ -593,11 +605,13 @@ const heroInteriorFragment = /* glsl */ `
     gShear = normalize(mat3(uCellInv) * uShearDir);
 
     float mute = max(uCellX.x, uHeroX.x);
-    float inK = pow(1.0 - uCellX.w, 2.5) * mix(1.0, 0.35, mute);
+    float inK = pow(max(1.0 - uCellX.w, 1e-4), 2.5) * mix(1.0, 0.35, mute);
     float desat = 0.6 * mute;
     float dayL = max(uLight, 0.22 * uNight);
-    float backLit = pow(max(dot(-gView, gSun), 0.0), 2.3);
-    float nightGlow = 1.0 + uNight * (1.25 + 0.7 * uEnvEmit);
+    float backLit = pow(max(dot(-gView, gSun), 1e-4), 2.3);
+    float nightDarkField = smoothstep(0.25, 0.95, uNight);
+    float nightGelDim = mix(1.0, 0.56, nightDarkField);
+    float nightGlow = (1.0 + uNight * (1.28 + 0.72 * uEnvEmit)) * (0.94 + 0.16 * uPulse + 0.24 * uBloomImpulse);
     vec3 gelBase = mix(uDeep, uInnerTint, 0.44) * 0.56 + uSky * 0.24;
 
     vec3 accum = vec3(0.0);
@@ -635,6 +649,8 @@ const heroInteriorFragment = /* glsl */ `
       float oGain = 1.0;
 
       // 1. Streaming colloidal cytosolic gel + suspended refractile lipid micro-droplets.
+      // At night, cytosolic cyan ambient fill recedes (~42% dimmer) so the hero reads as translucent
+      // dark-field glass housing warm luminous amber-gold chromatin & organelles.
       if (sdi < 0.0) {
         float wallFade = smoothstep(0.0, -0.055, sdi);
         vec3 streamP = p * vec3(0.42, 0.42, 0.34) + vec3(
@@ -646,28 +662,28 @@ const heroInteriorFragment = /* glsl */ `
         float gda = gelTex.r * 2.0 - 1.0;
         float gdb = gelTex.g * 2.0 - 1.0;
         float gelTurb = clamp(0.46 + 0.28 * gda + 0.24 * gdb + 0.24 * (1.0 - gelTex.a), 0.14, 1.0);
-        float gelSig = mix(0.28, 0.62, gelTurb) * wallFade;
-        vec3 gelCol = gelBase * (0.76 + 0.36 * gelTurb) * dayL
-          + vec3(0.95, 0.88, 0.72) * (0.28 * backLit * gelTurb * dayL)
-          + mix(uInnerTint, vec3(0.20, 0.78, 0.82), 0.5) * (0.14 * uNight * (0.6 + 0.4 * uEnvEmit));
+        float gelSig = mix(0.28, 0.62, gelTurb) * mix(1.0, 0.72, nightDarkField) * wallFade;
+        vec3 gelCol = gelBase * (0.76 + 0.36 * gelTurb) * dayL * nightGelDim
+          + vec3(0.95, 0.88, 0.72) * (0.28 * backLit * gelTurb * dayL * nightGelDim)
+          + mix(uInnerTint, vec3(0.18, 0.66, 0.76), 0.5) * (0.048 * uNight * (0.6 + 0.4 * uEnvEmit));
         float dropLod = smoothstep(0.018, 0.0045, fp);
         if (dropLod > 0.01) {
           float gdc = sin((p.z + p.x * 0.65 - gT * 0.055) * 14.5 + gelTex.b * 4.7);
           float dropD2 = gda * gda + gdb * gdb + gdc * gdc * 0.085;
           float microDrop = smoothstep(0.020, 0.005, dropD2) * dropLod;
           if (microDrop > 0.01) {
-            vec3 dropCol = mix(vec3(0.94, 0.92, 0.80), uSky, 0.28) * (0.88 + 0.36 * backLit) * dayL
-              + vec3(0.45, 0.68, 0.72) * (0.24 * uNight);
+            vec3 dropCol = mix(vec3(0.94, 0.92, 0.80), uSky, 0.28) * (0.88 + 0.36 * backLit) * dayL * nightGelDim
+              + vec3(0.42, 0.66, 0.76) * (0.15 * uNight);
             gelCol = mix(gelCol, dropCol, microDrop * 0.78);
             gelSig += microDrop * 5.2 * wallFade;
           }
         }
         sig += gelSig;
         rad = gelCol;
-        emit += mix(uInnerTint, vec3(0.24, 0.82, 0.78), 0.5) * (0.042 * gelTurb * uNight * (0.7 + 0.3 * uEnvEmit) * wallFade);
+        emit += mix(uInnerTint, vec3(0.20, 0.72, 0.78), 0.5) * (0.014 * gelTurb * uNight * (0.7 + 0.3 * uEnvEmit) * wallFade);
       }
 
-      // 2. Nucleoid: 3D-textured tangled chromatin strands.
+      // 2. Nucleoid: super-resolution chromatin condensation cloud + 3D-textured DNA strands.
       vec3 qn0 = p - uNucleoid.xyz;
       vec3 qn = qn0 / (vec3(0.2, 0.2, 0.45) * uNucleoid.w);
       float en = dot(qn, qn);
@@ -677,17 +693,36 @@ const heroInteriorFragment = /* glsl */ `
         float rT = max(0.0042, 0.75 * fp);
         float r; vec3 n;
         float cov = thread(w, F, rT * smoothstep(1.4, 0.95, en), 0.88, r, n);
+
+        // Soft translucent chromatin condensation cloud around en < 1.05 (reuses r -> 0 extra fetches).
+        if (en < 1.08) {
+          float cloudEnv = smoothstep(1.08, 0.16, en);
+          float nearStrand = exp(-max(r, 0.0) * 14.0);
+          float cSig = cloudEnv * (1.45 + 3.25 * nearStrand) * (0.88 + 0.16 * uBreath);
+          vec3 deepOchre = uDnaColor * vec3(0.84, 0.62, 0.38);
+          vec3 mistOchre = mix(uDnaColor, vec3(0.95, 0.88, 0.72), 0.42);
+          vec3 cloudCol = mix(mistOchre, deepOchre, smoothstep(0.95, 0.12, en)) * (0.64 + 0.42 * backLit) * dayL
+            + uDnaColor * (0.26 * uNight * (0.7 + 0.3 * uEnvEmit));
+          rad = mix(rad, cloudCol, cSig / max(sig + cSig, 1e-6));
+          sig += cSig;
+          emit += uDnaColor * cloudEnv * (0.14 + 0.24 * nearStrand) * uNight * nightGlow;
+        }
+
         if (cov > 0.0) {
-          float facing = abs(dot(n, gView));
-          float depthLayer = clamp(1.0 - en * 0.42, 0.38, 1.0);
+          float facing = clamp(abs(dot(n, gView)), 0.0, 1.0);
+          float depthLayer = clamp(1.0 - en * 0.45, 0.34, 1.0);
           float coreFrac = clamp(1.0 - r / max(rT, 1e-4), 0.0, 1.0);
-          oSig = (580.0 + 420.0 * coreFrac) * cov * depthLayer;
-          oAlb = mix(uDnaColor * 0.85, uDnaColor * vec3(1.12, 1.04, 0.88), coreFrac * depthLayer);
+          // Warm burnt-ochre interior depth grading gently to luminous golden-amber outer chromatin loops.
+          vec3 strandDeep = uDnaColor * vec3(0.74, 0.54, 0.34);
+          vec3 strandLit = uDnaColor * vec3(1.10, 0.96, 0.74);
+          oSig = (440.0 + 380.0 * coreFrac) * cov * depthLayer;
+          oAlb = mix(strandDeep, strandLit, clamp(coreFrac * 0.55 + (1.0 - depthLayer) * 0.45 + 0.15 * backLit, 0.0, 1.0));
           oN = n;
-          oGain = 0.86 + 0.20 * depthLayer;
-          oExtra = uDnaColor * (0.10 + 0.18 * uNight)
-            + vec3(0.98, 0.86, 0.62) * pow(1.0 - facing, 2.0) * 0.26 * max(uLight, 0.30 * uNight);
-          emit += uDnaColor * cov * uNight * 1.35;
+          oGain = 0.84 + 0.22 * depthLayer;
+          float fRim = 1.0 - facing;
+          oExtra = uDnaColor * (0.08 + 0.22 * uNight)
+            + vec3(0.98, 0.86, 0.64) * (fRim * fRim) * 0.24 * max(uLight, 0.36 * uNight);
+          emit += uDnaColor * cov * uNight * (1.46 + 0.25 * uPulse);
         }
         hint = min(hint, max(r - rT, 0.0) * 0.45);
       } else {
@@ -747,8 +782,8 @@ const heroInteriorFragment = /* glsl */ `
           : blob(bestQg, rg * 0.96, 1.9 + float(bestG) * 2.3, 0.18, nG);
         float covG = smoothstep(gEdge, -gEdge, dsurf);
         if (covG > 0.001) {
-          float facingG = abs(dot(nG, gView));
-          float rimG = 1.0 - facingG;
+          float facingG = clamp(abs(dot(nG, gView)), 0.0, 1.0);
+          float rimG = clamp(1.0 - facingG, 1e-4, 1.0);
           float depthG = smoothstep(rg * 1.05, rg * 0.15, bestDg);
           float gS;
           vec3 gAlb, gEx;
@@ -760,7 +795,7 @@ const heroInteriorFragment = /* glsl */ `
           } else {
             float stip = 0.5 + 0.5 * sin(bestQg.x * 125.0 + float(bestG) * 2.1) * sin(bestQg.y * 125.0 - float(bestG) * 1.7) * sin(bestQg.z * 125.0 + 1.3);
             gAlb = uGlycogenColor * mix(0.86, 1.12, stip) * mix(0.92, 1.08, depthG);
-            gEx = vec3(0.98, 0.90, 0.68) * pow(rimG, 2.0) * (0.24 * max(uLight, 0.25 * uNight));
+            gEx = vec3(0.98, 0.90, 0.68) * (rimG * rimG) * (0.24 * max(uLight, 0.25 * uNight));
             gS = covG * mix(105.0, 185.0, stip * 0.5 + depthG * 0.5);
           }
           if (gS > oSig) { oSig = gS; oAlb = gAlb; oN = nG; oGain = 1.0; oExtra = gEx; }
@@ -855,7 +890,7 @@ const heroInteriorFragment = /* glsl */ `
           if (solid > 0.001) {
             float ue = float(bestGK) / float(NGLY_L - 1);
             vec3 alb = mix(uGlycoColor, uGlycoColor * vec3(1.0, 0.62, 0.42), ue);
-            float waveE = act * pow(0.5 + 0.5 * sin(ue * 12.0 - gT * 3.0), 6.0);
+            float waveE = act * pow(max(0.5 + 0.5 * sin(ue * 12.0 - gT * 3.0), 1e-4), 6.0);
             if (solid * 175.0 > oSig) { oSig = solid * 175.0; oAlb = alb; oN = nb; oGain = 1.0 + 0.45 * waveE; oExtra = alb * (0.08 * (1.0 + 0.45 * waveE)); }
             emit += alb * solid * (waveE * 2.8 + uNight * 0.75) * nightGlow;
           }
@@ -863,7 +898,7 @@ const heroInteriorFragment = /* glsl */ `
         float rth = max(0.0018, 0.45 * fp);
         float cov = clamp((rth - dth) / fp + 0.5, 0.0, 1.0) * smoothstep(0.011, 0.0045, fp);
         if (cov > 0.0) {
-          float wave = act * pow(0.5 + 0.5 * sin(uth * 12.0 - gT * 3.0), 6.0);
+          float wave = act * pow(max(0.5 + 0.5 * sin(uth * 12.0 - gT * 3.0), 1e-4), 6.0);
           vec3 tc = mix(vec3(1.0, 0.84, 0.42), vec3(1.0, 0.6, 0.32), uth);
           float rs = (85.0 + 360.0 * wave) * cov;
           rad = mix(rad, tc * (0.8 + wave) * max(uLight, 0.45), rs / max(sig + rs, 1e-6));
@@ -937,8 +972,8 @@ const heroInteriorFragment = /* glsl */ `
           float shCov = smoothstep(0.012 + fp, 0.002, shellD) * pres;
           if (shCov > 0.01) {
             vec3 nv = qv / max(dv, 1e-5);
-            float rimV = 1.0 - abs(dot(nv, gView));
-            vec3 vCol = mix(uInnerTint, vec3(0.92, 0.97, 0.96), 0.5) * (0.75 + 0.65 * pow(rimV, 2.0)) * dayL;
+            float rimV = clamp(1.0 - abs(dot(nv, gView)), 1e-4, 1.0);
+            vec3 vCol = mix(uInnerTint, vec3(0.92, 0.97, 0.96), 0.5) * (0.75 + 0.65 * (rimV * rimV)) * dayL;
             float vs = 24.0 * shCov;
             rad = mix(rad, vCol, vs / max(sig + vs, 1e-6));
             sig += vs;
@@ -1008,7 +1043,7 @@ const heroEnvelopeFragment = /* glsl */ `
     if (flex <= 1e-4) return 0.0;
     float s = uCellFlow.z;
     float t = gT;
-    float act = 1.0 + 0.25 * uMetaAct + 0.22 * uCellFlow.w;
+    float act = 1.0 + 0.25 * uMetaAct + 0.22 * uCellFlow.w + 0.16 * uPulse + 0.10 * (uBreath - 0.5);
     float macro = (
       sin(p.z * 2.3 + s * 1.7 + t * 0.94) * cos(p.y * 2.1 - s * 1.1 - t * 0.72) * 0.55 +
       sin(p.x * 2.7 - p.z * 1.6 + s * 2.9 - t * 0.86) * 0.45
@@ -1033,7 +1068,7 @@ const heroEnvelopeFragment = /* glsl */ `
     if (flex <= 1e-4) return vec3(0.0);
     float s = uCellFlow.z;
     float t = gT;
-    float act = 1.0 + 0.25 * uMetaAct + 0.22 * uCellFlow.w;
+    float act = 1.0 + 0.25 * uMetaAct + 0.22 * uCellFlow.w + 0.16 * uPulse + 0.10 * (uBreath - 0.5);
     float a1 = p.z * 2.3 + s * 1.7 + t * 0.94;
     float b1 = p.y * 2.1 - s * 1.1 - t * 0.72;
     float c2m = cos(p.x * 2.7 - p.z * 1.6 + s * 2.9 - t * 0.86) * 0.45;
@@ -1179,8 +1214,8 @@ const heroEnvelopeFragment = /* glsl */ `
     }
 
     float c = dot(n, gView);
-    float ac = abs(c);
-    float rim = 1.0 - ac;
+    float ac = clamp(abs(c), 0.0, 1.0);
+    float rim = clamp(1.0 - ac, 1e-4, 1.0);
     vec3 nn = c < 0.0 ? -n : n;
     vec3 rdir = reflect(-gView, nn);
 
@@ -1189,10 +1224,10 @@ const heroEnvelopeFragment = /* glsl */ `
     vec3 hue = mix(irid, tint, tintMix);
     hue = mix(hue, vec3(dot(hue, vec3(0.3333))) * 0.35 + tint * 0.65, 0.72 * satin);
 
-    float dayL = max(uLight, 0.20 * uNight);
+    float dayL = max(uLight, 0.22 * uNight);
     float side = c > 0.0 ? 1.0 : 0.32;
     float dic = dot(nn, gShear) * (0.24 * (0.35 + 0.65 * pow(rim, 1.2)));
-    float backSun = pow(max(dot(-gView, gSun), 0.0), 2.8);
+    float backSun = pow(max(dot(-gView, gSun), 1e-4), 2.8);
     float edgeSss = 0.35 + 0.65 * pow(rim, 1.8);
     vec3 sssWarm = mix(vec3(0.95, 0.86, 0.68), tint * 1.15, 0.22);
 
@@ -1201,16 +1236,36 @@ const heroEnvelopeFragment = /* glsl */ `
     rad += sssWarm * (backSun * edgeSss * 0.68 * dayL);
     float innerRimBoost = f == 1 ? (1.0 + 0.65 * pow(rim, 2.6)) : 1.0;
     rad += mix(tint, vec3(0.88, 0.96, 0.92), 0.42) * pow(rim, 2.5) * (0.20 * innerRimBoost * dayL);
+    // Dark-field night clarity: keep cell center crystal-clear translucent glass rather than flat cyan fill.
+    float nightDf = smoothstep(0.25, 0.95, uNight);
+    rad *= mix(1.0, 0.44 + 0.56 * pow(rim, 1.8), nightDf);
 
     float fres = 0.022 + 0.978 * pow(rim, 4.2);
     refl = envRef(rdir) * hue * (fres * shine * side);
     refl += mix(hue, vec3(0.94, 0.98, 0.96), 0.35) * (max(dic, 0.0) * (0.18 + 0.34 * rim) * innerRimBoost * dayL * side);
 
+    // Loop-free projected underwater caustics dancing across sunlit outer membrane faces.
+    if (f == 0 && uNight < 0.92) {
+      float sunFace = max(dot(nn, gSun), 0.0);
+      if (sunFace > 0.02) {
+        float caus = envCaustic(p, gT);
+        float causGain = caus * pow(max(sunFace, 1e-4), 1.25) * (1.0 - 0.88 * uNight) * dayL * (1.0 - 0.30 * wallAmt) * (0.44 + 0.14 * uBreath);
+        rad += uSunColor * causGain * 0.42;
+        refl += uSunColor * causGain * 0.56 * side;
+      }
+    }
+
+    // Subtle pearlescent rim halation lift on LivingPulse climax events (engulf, division, evolve).
+    if (uBloomImpulse > 0.005) {
+      refl += mix(vec3(0.96, 0.92, 0.80), hue, 0.45) * pow(rim, 2.1) * uBloomImpulse * 0.38 * side;
+    }
+
     if (uNight > 0.02 || uHeroCoat.z > 0.01) {
-      float rimGlow = pow(rim, 2.2);
-      if (uNight > 0.02) refl += vec3(0.14, 0.48, 0.62) * (0.24 * rimGlow * uNight * side);
+      // Crisp translucent silver-cyan dark-field rim at night (replaces wide pastel-cyan wash).
+      if (uNight > 0.02) refl += vec3(0.46, 0.82, 0.94) * ((0.38 + 0.08 * uPulse) * pow(rim, 3.1) * uNight * side);
       if (f == 0 && uHeroCoat.z > 0.01) {
-        float pulse = 0.78 + 0.22 * sin(p.z * 5.0 - gT * 2.6);
+        float rimGlow = pow(rim, 2.1);
+        float pulse = 0.78 + 0.22 * sin(p.z * 5.0 - gT * 2.6) + 0.14 * uPulse;
         vec3 luxCol = vec3(0.16, 0.96, 0.86);
         float luxGain = uHeroCoat.z * (0.28 + 1.45 * uNight) * pulse;
         rad += luxCol * luxGain * 0.45;
@@ -1272,7 +1327,8 @@ const heroEnvelopeFragment = /* glsl */ `
 
     float wallA = max(uCellX.x, uHeroCoat.x);
     float flex = (1.0 - 0.85 * wallA) * clamp(uCellTurnW.z / 0.006, 0.0, 2.2);
-    float inK = pow(1.0 - uCellX.w, 2.5);
+    float inK = pow(max(1.0 - uCellX.w, 1e-4), 2.5);
+    float nightDarkField = smoothstep(0.25, 0.95, uNight);
     vec4 intTex = texture2D(tInterior, vUv);
     bool didInterior = false;
 
@@ -1313,21 +1369,31 @@ const heroEnvelopeFragment = /* glsl */ `
 
       float segL = tb - tPrev;
       float env = gSig + 0.5 * fp;
-      int hitF = -1; float hitFrac = 0.0; float hitFaces = 0.0;
+      bool hit0 = false; float frac0 = 0.0; float faces0 = 0.0;
+      bool hit1 = false; float frac1 = 0.0; float faces1 = 0.0;
       if (dPrev0 < 900.0 && (min(abs(dPrev0), abs(sd)) < env || dPrev0 * sd < 0.0)) {
-        float frac = slabFrac(dPrev0, sd, gSig, fp), faces = slabFaces(dPrev0, sd, gSig, fp);
-        if (frac > 1e-4 || faces > 1e-4) { hitF = 0; hitFrac = frac; hitFaces = faces; }
+        frac0 = slabFrac(dPrev0, sd, gSig, fp); faces0 = slabFaces(dPrev0, sd, gSig, fp);
+        hit0 = (frac0 > 1e-4 || faces0 > 1e-4);
       }
       if (dPrev1 < 900.0 && (min(abs(dPrev1), abs(sdi)) < env || dPrev1 * sdi < 0.0)) {
-        float frac = slabFrac(dPrev1, sdi, gSig, fp), faces = slabFaces(dPrev1, sdi, gSig, fp);
-        if ((frac > 1e-4 || faces > 1e-4) && hitF < 0) { hitF = 1; hitFrac = frac; hitFaces = faces; }
+        frac1 = slabFrac(dPrev1, sdi, gSig, fp); faces1 = slabFaces(dPrev1, sdi, gSig, fp);
+        hit1 = (frac1 > 1e-4 || faces1 > 1e-4);
       }
-      if (hitF >= 0) {
-        float body; vec3 rad, refl;
-        heroFilmLook(hitF, p, flex, preGrad, needGrad, body, rad, refl);
-        float a = 1.0 - exp(-body * hitFrac * segL * gDensK);
-        cellAccum += cellTrans * (a * rad + hitFaces * refl);
-        cellTrans *= 1.0 - a;
+      // Composite both outer (0) and inner (1) membranes in front-to-back order if a step spans both.
+      if (hit0 || hit1) {
+        bool entering = dPrev0 > sd;
+        for (int pass = 0; pass < 2; pass++) {
+          int fIdx = entering ? pass : (1 - pass);
+          bool doHit = fIdx == 0 ? hit0 : hit1;
+          if (!doHit) continue;
+          float hFrac = fIdx == 0 ? frac0 : frac1;
+          float hFaces = fIdx == 0 ? faces0 : faces1;
+          float body; vec3 rad, refl;
+          heroFilmLook(fIdx, p, flex, preGrad, needGrad, body, rad, refl);
+          float a = 1.0 - exp(-body * hFrac * segL * gDensK);
+          cellAccum += cellTrans * (a * rad + hFaces * refl);
+          cellTrans *= 1.0 - a;
+        }
       }
 
       // Composite pre-rendered Hero Interior once ray enters cytoplasm (after front inner membrane).
@@ -1349,22 +1415,30 @@ const heroEnvelopeFragment = /* glsl */ `
         cellTrans *= 1.0 - a;
       }
 
-      // Periplasm: double-contour optical refraction band + proton gradient glow.
+      // Periplasm: double-contour optical refraction band + LivingPulse proton gradient glow.
+      // At night, baseline cyan fill recedes into delicate dark-field glass unless bioluminescence is evolved.
       if (sd < 0.0 && sdi > 0.0) {
         float peri = smoothstep(0.0, -gSig, sd) * smoothstep(0.0, gSig, sdi);
         float uPeri = clamp(-sd / max(gOff, 1e-4), 0.0, 1.0);
-        float bandOut = exp(-pow((uPeri - 0.22) / 0.16, 2.0));
-        float bandIn = exp(-pow((uPeri - 0.78) / 0.16, 2.0));
+        float bOutArg = (uPeri - 0.22) / 0.16;
+        float bInArg = (uPeri - 0.78) / 0.16;
+        float bandOut = exp(-(bOutArg * bOutArg));
+        float bandIn = exp(-(bInArg * bInArg));
         float doubleBand = bandOut + 0.85 * bandIn;
         float luxP = uHeroCoat.z;
-        float nightP = 1.0 + uNight * (1.5 + 0.8 * uEnvEmit) + luxP * (0.9 + 2.2 * uNight);
+        float pulseMod = 0.90 + 0.24 * uPulse + 0.12 * (uBreath - 0.5);
+        float nightP = 1.0 + uNight * (0.50 + 0.30 * uEnvEmit) + luxP * (0.9 + 2.4 * uNight);
         vec3 pCol = mix(uProtonColor, vec3(0.2, 0.98, 0.88), luxP * 0.65);
         vec3 refractCol = mix(pCol, mix(uInnerTint, vec3(0.84, 0.96, 0.93), 0.5), 0.42);
         float ds = max(segL, minStep);
-        float sigP = uFilm.w * peri * (0.65 + 0.95 * doubleBand) * inK;
+        float sigP = uFilm.w * peri * (0.65 + 0.95 * doubleBand) * mix(1.0, 0.68, nightDarkField) * inK;
         float a = 1.0 - exp(-sigP * ds);
-        vec3 emitP = pCol * peri * uCellTurnW.w * (0.20 + 0.12 * doubleBand) * nightP * inK;
-        cellAccum += cellTrans * (a * shadeFine(refractCol) * (0.85 + 0.42 * doubleBand) + emitP * uEmit * ds);
+        vec3 emitP = pCol * peri * uCellTurnW.w * (0.20 + 0.12 * doubleBand) * nightP * pulseMod * inK;
+        if (uBloomImpulse > 0.005) {
+          emitP += mix(pCol, vec3(0.98, 0.90, 0.72), 0.48) * peri * doubleBand * uBloomImpulse * 0.52 * inK;
+        }
+        vec3 periShade = shadeFine(refractCol) * mix(1.0, 0.42, nightDarkField);
+        cellAccum += cellTrans * (a * periShade * (0.85 + 0.42 * doubleBand) + emitP * uEmit * ds);
         cellTrans *= 1.0 - a;
       }
 
@@ -1448,7 +1522,8 @@ const neighbourFragment = /* glsl */ `
     float L = gH + 0.62 * gR;
     float hw = 0.5 * gR * uCellX.w * sqrt(max(1.0 - (p.z * p.z) / (L * L), 0.0));
     float d = abs(p.x) - hw;
-    lip = exp(-pow(max(d, 0.0) / max(0.05, 1.5 * gFp), 2.0)) * smoothstep(0.0, 0.06, hw);
+    float lipArg = max(d, 0.0) / max(0.05, 1.5 * gFp);
+    lip = exp(-(lipArg * lipArg)) * smoothstep(0.0, 0.06, hw);
     return clamp(-d / max(gFp, 1e-4) + 0.5, 0.0, 1.0);
   }
 
@@ -1490,8 +1565,8 @@ const neighbourFragment = /* glsl */ `
     }
 
     float c = dot(n, gView);
-    float ac = abs(c);
-    float rim = 1.0 - ac;
+    float ac = clamp(abs(c), 0.0, 1.0);
+    float rim = clamp(1.0 - ac, 1e-4, 1.0);
     vec3 nn = c < 0.0 ? -n : n;
     vec3 rdir = reflect(-gView, nn);
 
@@ -1503,18 +1578,28 @@ const neighbourFragment = /* glsl */ `
     float dayL = max(uLight, 0.20 * uNight);
     float side = c > 0.0 ? 1.0 : 0.32;
     float dic = dot(nn, gShear) * (0.24 * (0.35 + 0.65 * pow(rim, 1.2)));
-    float backSun = pow(max(dot(-gView, gSun), 0.0), 2.8);
+    float backSun = pow(max(dot(-gView, gSun), 1e-4), 2.8);
     vec3 sssWarm = mix(vec3(0.95, 0.86, 0.68), tint * 1.15, 0.22);
 
     rad = hue * (envSky(rdir) * 0.74 + uSunColor * 0.26 * (0.35 + 0.65 * max(dot(nn, gSun) * 0.5 + 0.5, 0.0))) * dayL;
     rad *= clamp(1.0 + dic * 1.15, 0.72, 1.38);
     rad += sssWarm * (backSun * (0.35 + 0.65 * pow(rim, 1.8)) * 0.68 * dayL);
     rad += mix(tint, vec3(0.88, 0.96, 0.92), 0.42) * pow(rim, 2.5) * (0.20 * dayL);
+    rad *= mix(1.0, 0.48 + 0.52 * pow(rim, 1.8), smoothstep(0.25, 0.95, uNight));
 
     float fres = 0.022 + 0.978 * pow(rim, 4.2);
     refl = envRef(rdir) * hue * (fres * shine * side);
     refl += mix(hue, vec3(0.94, 0.98, 0.96), 0.35) * (max(dic, 0.0) * (0.18 + 0.34 * rim) * dayL * side);
-    if (uNight > 0.02) refl += vec3(0.14, 0.48, 0.62) * (0.24 * pow(rim, 2.2) * uNight * side);
+    if (f == 0 && uNight < 0.92) {
+      float sunFace = max(dot(nn, gSun), 0.0);
+      if (sunFace > 0.02) {
+        float caus = envCaustic(p, gT);
+        float causGain = caus * pow(max(sunFace, 1e-4), 1.25) * (1.0 - 0.88 * uNight) * dayL * (0.36 + 0.12 * uBreath);
+        rad += uSunColor * causGain * 0.36;
+        refl += uSunColor * causGain * 0.48 * side;
+      }
+    }
+    if (uNight > 0.02) refl += vec3(0.42, 0.78, 0.92) * (0.34 * pow(rim, 3.0) * uNight * side);
 
     float ghost = uCellX.z > 0.5 ? 0.0 : uCellX.w;
     if (ghost > 0.0) {
@@ -1569,7 +1654,8 @@ const neighbourFragment = /* glsl */ `
     gShear = normalize(mat3(uCellInv) * uShearDir);
 
     float flex = neighFlex();
-    float inK = pow(1.0 - (uCellX.z > 0.5 ? 0.0 : uCellX.w), 2.5);
+    float inK = pow(max(1.0 - (uCellX.z > 0.5 ? 0.0 : uCellX.w), 1e-4), 2.5);
+    float nightDarkField = smoothstep(0.25, 0.95, uNight);
     float ghost = uCellX.z > 0.5 ? 0.0 : uCellX.w;
     vec3 tintC = ghost > 0.0 ? mix(uCellTint, uFogColor * 1.25, ghost) : uCellTint;
 
@@ -1604,21 +1690,32 @@ const neighbourFragment = /* glsl */ `
       float env0 = sg0 + 0.5 * fp;
       float env1 = gSig + 0.5 * fp;
 
-      int hitF = -1; float hitFrac = 0.0; float hitFaces = 0.0; float hitSg = gSig;
+      bool hit0 = false; float frac0 = 0.0; float faces0 = 0.0;
+      bool hit1 = false; float frac1 = 0.0; float faces1 = 0.0;
       if (dPrev0 < 900.0 && (min(abs(dPrev0), abs(d0c)) < env0 || dPrev0 * d0c < 0.0)) {
-        float frac = slabFrac(dPrev0, d0c, sg0, fp), faces = slabFaces(dPrev0, d0c, sg0, fp);
-        if (frac > 1e-4 || faces > 1e-4) { hitF = 0; hitFrac = frac; hitFaces = faces; hitSg = sg0; }
+        frac0 = slabFrac(dPrev0, d0c, sg0, fp); faces0 = slabFaces(dPrev0, d0c, sg0, fp);
+        hit0 = (frac0 > 1e-4 || faces0 > 1e-4);
       }
       if (d1c < 900.0 && dPrev1 < 900.0 && (min(abs(dPrev1), abs(d1c)) < env1 || dPrev1 * d1c < 0.0)) {
-        float frac = slabFrac(dPrev1, d1c, gSig, fp), faces = slabFaces(dPrev1, d1c, gSig, fp);
-        if ((frac > 1e-4 || faces > 1e-4) && hitF < 0) { hitF = 1; hitFrac = frac; hitFaces = faces; hitSg = gSig; }
+        frac1 = slabFrac(dPrev1, d1c, gSig, fp); faces1 = slabFaces(dPrev1, d1c, gSig, fp);
+        hit1 = (frac1 > 1e-4 || faces1 > 1e-4);
       }
-      if (hitF >= 0) {
-        float body; vec3 rad, refl;
-        neighFilmLook(hitF, kind, p, body, rad, refl);
-        float a = 1.0 - exp(-body * hitFrac * segL * (hitSg > gSig ? 1.0 : gDensK));
-        cellAccum += cellTrans * (a * rad + hitFaces * refl);
-        cellTrans *= 1.0 - a;
+      // Composite both outer (0) and inner (1) membranes in front-to-back order if a step spans both.
+      if (hit0 || hit1) {
+        bool entering = dPrev0 > d0c;
+        for (int pass = 0; pass < 2; pass++) {
+          int fIdx = entering ? pass : (1 - pass);
+          bool doHit = fIdx == 0 ? hit0 : hit1;
+          if (!doHit) continue;
+          float hFrac = fIdx == 0 ? frac0 : frac1;
+          float hFaces = fIdx == 0 ? faces0 : faces1;
+          float hSg = fIdx == 0 ? sg0 : gSig;
+          float body; vec3 rad, refl;
+          neighFilmLook(fIdx, kind, p, body, rad, refl);
+          float a = 1.0 - exp(-body * hFrac * segL * (hSg > gSig ? 1.0 : gDensK));
+          cellAccum += cellTrans * (a * rad + hFaces * refl);
+          cellTrans *= 1.0 - a;
+        }
       }
 
       float hint = 1e3;
@@ -1627,10 +1724,10 @@ const neighbourFragment = /* glsl */ `
         // Periplasm
         if (kind != 2 && sd < 0.0 && d1c > 0.0) {
           float peri = smoothstep(0.0, -gSig, sd) * smoothstep(0.0, gSig, d1c);
-          float nightP = 1.0 + uNight * (1.5 + 0.8 * uEnvEmit);
-          sig = uFilm.w * peri * inK;
-          radI = shadeFine(mix(uProtonColor, uInnerTint, 0.5));
-          emitI = uProtonColor * peri * uCellTurnW.w * 0.24 * nightP * inK;
+          float nightP = 1.0 + uNight * (0.55 + 0.35 * uEnvEmit);
+          sig = uFilm.w * peri * mix(1.0, 0.72, nightDarkField) * inK;
+          radI = shadeFine(mix(uProtonColor, uInnerTint, 0.5)) * mix(1.0, 0.45, nightDarkField);
+          emitI = uProtonColor * peri * uCellTurnW.w * 0.22 * nightP * inK;
         }
         // Simple 3D-textured nucleoid
         if (d1c < 0.02) {
@@ -1705,12 +1802,18 @@ const compositeShader = {
     tScene: { value: null },
     tCells: { value: null },
     uScreenBounds: { value: new THREE.Vector4(0, 0, 1, 1) },
+    uHeroLens: { value: new THREE.Vector4(0.5, 0.5, 0, 0) }, // centerU, centerV, radU, radV
+    uRes: { value: new THREE.Vector2(1, 1) },
+    uQuality: { value: 1.0 },
   },
   vertexShader,
   fragmentShader: /* glsl */ `
     uniform sampler2D tScene;
     uniform sampler2D tCells;
     uniform vec4 uScreenBounds;
+    uniform vec4 uHeroLens;
+    uniform vec2 uRes;
+    uniform float uQuality;
     varying vec2 vUv;
     void main() {
       vec4 sc = texture2D(tScene, vUv);
@@ -1719,13 +1822,40 @@ const compositeShader = {
         return;
       }
       vec4 cl = texture2D(tCells, vUv);
-      gl_FragColor = vec4(sc.rgb * cl.a + cl.rgb, 1.0);
+      vec3 bg = sc.rgb;
+      // Refractive Snell lensing + subtle R/B dispersion along the hero's curved glassy membrane margin.
+      // Strictly masked by smoothstep(0.995, 0.72, cl.a): 3 fetches inside uHeroLens, 0 extra FBOs.
+      float lensMask = smoothstep(0.995, 0.72, cl.a);
+      if (uQuality >= 0.55 && uHeroLens.z > 0.004 && uHeroLens.w > 0.004 && lensMask > 0.001) {
+        vec2 rel = (vUv - uHeroLens.xy) / uHeroLens.zw;
+        float r2 = dot(rel, rel);
+        if (r2 < 1.85) {
+          float rr = sqrt(max(r2, 1e-5));
+          vec2 dir = rel / rr;
+          float rimCurve = smoothstep(0.08, 0.88, rr) * (1.0 - smoothstep(1.06, 1.36, rr));
+          float bend = lensMask * rimCurve;
+          if (bend > 0.004) {
+            vec2 px = 1.0 / max(uRes, vec2(1.0));
+            // Converging biological lens (n_cell ~ 1.385 > n_water ~ 1.333): max ~3.5 px bend + ±0.6 px R/B dispersion.
+            vec2 refrUv = clamp(vUv - dir * (3.5 * bend) * px, vec2(0.001), vec2(0.999));
+            vec2 disp = dir * (0.6 * bend) * px;
+            bg = vec3(
+              texture2D(tScene, clamp(refrUv + disp, vec2(0.001), vec2(0.999))).r,
+              texture2D(tScene, refrUv).g,
+              texture2D(tScene, clamp(refrUv - disp, vec2(0.001), vec2(0.999))).b
+            );
+          }
+        }
+      }
+      gl_FragColor = vec4(bg * cl.a + cl.rgb, 1.0);
     }
   `,
 };
 
 // Module-level scratch objects & hoisted helpers (zero per-frame allocations).
 const _center = new THREE.Vector3();
+const _poleA = new THREE.Vector3();
+const _poleB = new THREE.Vector3();
 const _viewPos = new THREE.Vector3();
 const _scale = new THREE.Vector3();
 const _sphere = new THREE.Sphere();
@@ -1822,6 +1952,9 @@ export class CellPass extends Pass {
     this._list = [];
     this._unionBounds = [1, 1, 0, 0];
     this._cellBoundsTmp = [1, 1, 0, 0];
+    this._heroLensTmp = [1, 1, 0, 0];
+    // Exposed projected hero screen bounds (minU, minV, maxU, maxV) so LensPass DoF keeps hero sharp.
+    this.heroBounds = new THREE.Vector4(2, 2, -1, -1);
     this.resolutionScale = resolutionScale;
     this.target = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: false });
     this.interiorTarget = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: false });
@@ -1842,6 +1975,7 @@ export class CellPass extends Pass {
       uStepCap: { value: new THREE.Vector2(140, 56) },
       uScreenBounds: { value: new THREE.Vector4(0, 0, 1, 1) },
       uCellBounds: { value: new THREE.Vector4(0, 0, 1, 1) },
+      uHeroLens: { value: new THREE.Vector4(0.5, 0.5, 0, 0) },
       uCount: { value: 0 },
 
       // Single active cell uniforms (updated per cell draw call)
@@ -1890,17 +2024,20 @@ export class CellPass extends Pass {
       uVesicleState: { value: v4(MAX_VESICLES) },
       uVesCount: { value: 0 },
 
-      // Environment & palette uniforms
-      uSunDir: { value: new THREE.Vector3(0.35, 1, 0.45).normalize() },
-      uSunColor: { value: C(0xfff0d4) },
+      // Environment, LivingPulse & palette uniforms
+      uSunDir: { value: new THREE.Vector3(0.42, 0.86, 0.44).normalize() },
+      uSunColor: { value: C(0xffe9b8) },
       uShearDir: envUniforms.uShearDir ?? { value: DEFAULT_SHEAR },
       uLight: envUniforms.uLight,
       uNight: envUniforms.uNight,
       uEmit: { value: 1.0 },
       uEnvEmit: envUniforms.uEmit,
-      uSky: { value: C(0xd2ece4) },
-      uDeep: { value: C(0x1a3e46) },
-      uFogColor: { value: C(0x3d6e73) },
+      uBreath: envUniforms.uBreath ?? { value: 0.5 },
+      uPulse: envUniforms.uPulse ?? { value: 0.0 },
+      uBloomImpulse: envUniforms.uBloomImpulse ?? { value: 0.0 },
+      uSky: { value: C(0xdcf5ee) },
+      uDeep: { value: C(0x184b52) },
+      uFogColor: { value: C(0x3b7d80) },
       uFogDensity: { value: 0.03 },
       uWindow: { value: new THREE.Vector4(0.9865, 0.9845, 0, 0) },
       uSunLook: { value: new THREE.Vector2(900, 1.8) },
@@ -1961,6 +2098,8 @@ export class CellPass extends Pass {
 
     const compUniforms = THREE.UniformsUtils.clone(compositeShader.uniforms);
     compUniforms.uScreenBounds = this.uniforms.uScreenBounds;
+    compUniforms.uHeroLens = this.uniforms.uHeroLens;
+    compUniforms.uQuality = envUniforms.uQuality;
     this.composite = new FullScreenQuad(new THREE.ShaderMaterial({
       ...compositeShader,
       uniforms: compUniforms,
@@ -2012,6 +2151,7 @@ export class CellPass extends Pass {
     const rh = Math.max(1, Math.round(h * this.resolutionScale));
     this.target.setSize(rw, rh);
     this.interiorTarget.setSize(rw, rh);
+    this.composite.material.uniforms.uRes.value.set(Math.max(1, w), Math.max(1, h));
   }
 
   // Non-blocking time-sliced shader warmup steps (uses renderer.compile() on linear RT without
@@ -2121,6 +2261,7 @@ export class CellPass extends Pass {
     const order = this.pick();
     const union = this._unionBounds;
     union[0] = 1; union[1] = 1; union[2] = 0; union[3] = 0;
+    let foundHero = false;
 
     for (let idx = 0; idx < order.length; idx++) {
       const cell = order[idx];
@@ -2146,6 +2287,28 @@ export class CellPass extends Pass {
       if (cb[1] < union[1]) union[1] = cb[1];
       if (cb[2] > union[2]) union[2] = cb[2];
       if (cb[3] > union[3]) union[3] = cb[3];
+
+      // Project aspect-accurate hero capsule ellipse (poles ±H with radius R) for Snell lensing & DoF mask.
+      if (isHero && !foundHero) {
+        foundHero = true;
+        const hl = this._heroLensTmp;
+        hl[0] = 1; hl[1] = 1; hl[2] = 0; hl[3] = 0;
+        const hz = cell.H * (formV ? formV.z : 1);
+        const radW = cell.R * (formV ? Math.max(formV.x, formV.y) : 1) * scale;
+        _poleA.set(0, 0, -hz).applyMatrix4(body.matrixWorld);
+        _poleB.set(0, 0, hz).applyMatrix4(body.matrixWorld);
+        projectSphereBounds(cam, _poleA, radW, tanHalfX, tanHalfY, hl);
+        projectSphereBounds(cam, _poleB, radW, tanHalfX, tanHalfY, hl);
+        const radU = Math.max(0.008, (hl[2] - hl[0]) * 0.5);
+        const radV = Math.max(0.008, (hl[3] - hl[1]) * 0.5);
+        u.uHeroLens.value.set((hl[0] + hl[2]) * 0.5, (hl[1] + hl[3]) * 0.5, radU, radV);
+        this.heroBounds.set(cb[0], cb[1], cb[2], cb[3]);
+      }
+    }
+
+    if (!foundHero) {
+      u.uHeroLens.value.set(0.5, 0.5, 0, 0);
+      this.heroBounds.set(2, 2, -1, -1);
     }
 
     u.uCount.value = order.length;
@@ -2339,6 +2502,7 @@ export class CellPass extends Pass {
     const cm = this.composite.material.uniforms;
     cm.tScene.value = readBuffer.texture;
     cm.tCells.value = this.target.texture;
+    cm.uRes.value.set(Math.max(1, readBuffer.width), Math.max(1, readBuffer.height));
     renderer.setRenderTarget(this.renderToScreen ? null : writeBuffer);
     this.composite.render(renderer);
   }

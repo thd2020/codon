@@ -126,12 +126,30 @@ const PROTEIN_SSS = new THREE.Color(0xf4bfa2);
 const GLYCOGEN_SSS = new THREE.Color(0xfff1c4);
 
 const POCKET_TITLE = 'Endocytic pocket';
-const POCKET_SUB = 'the membrane folds in round the particle · its neck will close and pinch off a vesicle';
+const POCKET_SUB = 'Membrane fold drawing macromolecule inward to pinch off a vesicle';
 const VESICLE_TITLE = 'Endocytic vesicle';
-const VESICLE_SUB = 'E. coli can’t do this. Wall-less L-forms of Kitasatospora take up DNA and small particles this way (Kapteijn et al. 2022); here it is a trait this wall-less cell has evolved.';
+const VESICLE_SUB = 'Double-membrane vacuole digesting captured macromolecule into monomers';
 
 const params = typeof location !== 'undefined' ? new URLSearchParams(location.search) : new URLSearchParams();
 const OXYGEN = params.has('oxygen') ? +params.get('oxygen') : null;
+const AUTO_KEY_R = (params.get('keys') || '').split(',').includes('KeyR');
+
+// Smooth unit sphere for glucose motes & monomer beads: overwrites IcosahedronGeometry's flat face
+// normals with exact unit radial normals so tokenMaterial Fresnel rims stay crease-free at 400x Inspect.
+function smoothUnitSphereGeo() {
+  const g = new THREE.IcosahedronGeometry(1, 1);
+  const pos = g.attributes.position;
+  const norms = new Float32Array(pos.count * 3);
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
+    const inv = 1 / (Math.hypot(x, y, z) || 1);
+    norms[i * 3] = x * inv;
+    norms[i * 3 + 1] = y * inv;
+    norms[i * 3 + 2] = z * inv;
+  }
+  g.setAttribute('normal', new THREE.BufferAttribute(norms, 3));
+  return g;
+}
 
 const _v = new THREE.Vector3();
 const _w = new THREE.Vector3();
@@ -175,23 +193,23 @@ function wander(seed, t, amp, out) {
 }
 
 // ------------------------------------------------------------------------------------- geometry
-// Sculpted wet-mount organic food clumps (320 tris per mesh, <1 ms boot, 1,920 total unique tris).
-// Caches one deduplicated unit IcosahedronGeometry(1, 3) so all 6 food variants clone cleanly without
+// Sculpted wet-mount organic food clumps (720 tris per mesh, <5 ms boot, 4,320 total unique tris).
+// Caches one deduplicated unit IcosahedronGeometry(1, 5) so all 6 food variants clone cleanly without
 // repeating mergeVertices() during boot.
-let _unitIco3 = null;
-function getUnitIco3() {
-  if (!_unitIco3) {
-    const base = new THREE.IcosahedronGeometry(1, 3);
+let _unitIco5 = null;
+function getUnitIco5() {
+  if (!_unitIco5) {
+    const base = new THREE.IcosahedronGeometry(1, 5);
     base.deleteAttribute('uv');
     base.deleteAttribute('normal');
-    _unitIco3 = mergeVertices(base, 1e-4);
+    _unitIco5 = mergeVertices(base, 1e-4);
     base.dispose();
   }
-  return _unitIco3.clone();
+  return _unitIco5.clone();
 }
 
 function sculptBlob(lobes, { sharp = 4.0, lump = 0.05, freq = 7.5, fold = 0, seed = 0, aspect = null, shave = false }) {
-  const g = getUnitIco3();
+  const g = getUnitIco5();
   const pos = g.attributes.position;
   const n = pos.count;
   const nl = lobes.length;
@@ -201,7 +219,7 @@ function sculptBlob(lobes, { sharp = 4.0, lump = 0.05, freq = 7.5, fold = 0, see
   let rMax = 0;
   for (let i = 0; i < n; i++) {
     const ux = pos.getX(i), uy = pos.getY(i), uz = pos.getZ(i);
-    let r = 0.48;
+    let r = 0.50;
     let lobePeak = 0;
     for (let q = 0; q < nl; q++) {
       const b = lobes[q];
@@ -218,16 +236,16 @@ function sculptBlob(lobes, { sharp = 4.0, lump = 0.05, freq = 7.5, fold = 0, see
       r -= fold * (1 - crease) * (0.65 + 0.35 * Math.sin(uy * 6.1 - uz * 5.3 + seed * 0.9));
     }
     if (shave) {
-      // Accentuate clefts between glycogen beta-particle beads plus one gently cleaved fracture plane
-      r -= 0.05 * Math.max(0, 0.14 - lobePeak);
+      // Smooth clefts between glycogen beta-particle beads plus one gently cleaved fracture plane
+      r -= 0.048 * Math.max(0, 0.14 - lobePeak);
       const cut = uy * 0.62 + ux * 0.78;
-      if (cut > 0.54) r -= (cut - 0.54) * 0.44;
+      if (cut > 0.56) r -= (cut - 0.56) * 0.40;
     }
     r += lump * (
       Math.sin(ux * freq + 1.3 + seed) * Math.sin(uy * freq * 1.17 + 0.4) * Math.sin(uz * freq * 0.89 + 2.2) +
       0.45 * Math.cos(ux * freq * 1.6 - uz * freq * 1.3 + seed * 2.1)
     );
-    r = Math.max(0.28, r);
+    r = Math.max(0.30, r);
     const px = ux * r * ax, py = uy * r * ay, pz = uz * r * az;
     pos.setXYZ(i, px, py, pz);
     const rad = Math.hypot(px, py, pz);
@@ -245,16 +263,16 @@ function sculptBlob(lobes, { sharp = 4.0, lump = 0.05, freq = 7.5, fold = 0, see
 function proteinGeo(seed) {
   const rng = mulberry32(seed);
   const lobes = [];
-  const count = 11 + Math.floor(rng() * 4);
+  const count = 12 + Math.floor(rng() * 4);
   for (let i = 0; i < count; i++) {
     _v.set(rng() - 0.5, rng() - 0.5, rng() - 0.5).normalize();
-    lobes.push({ x: _v.x, y: _v.y, z: _v.z, h: 0.22 + rng() * 0.24 });
+    lobes.push({ x: _v.x, y: _v.y, z: _v.z, h: 0.21 + rng() * 0.22 });
   }
-  const aspect = [1.06 + rng() * 0.20, 0.78 + rng() * 0.18, 0.86 + rng() * 0.18];
-  return sculptBlob(lobes, { sharp: 3.1, lump: 0.052, freq: 8.2, fold: 0.145, seed: seed * 0.37, aspect, shave: false });
+  const aspect = [1.06 + rng() * 0.18, 0.80 + rng() * 0.16, 0.86 + rng() * 0.18];
+  return sculptBlob(lobes, { sharp: 3.3, lump: 0.045, freq: 8.4, fold: 0.13, seed: seed * 0.37, aspect, shave: false });
 }
 
-// A luminous glycogen alpha-particle rosette: distinct mulberry-clustered beta-particle granules with a cleaved side.
+// A luminous glycogen alpha-particle rosette: smooth mulberry-clustered beta-particle granules with a cleaved side.
 function glycogenGeo(seed) {
   const rng = mulberry32(seed);
   const lobes = [];
@@ -263,10 +281,10 @@ function glycogenGeo(seed) {
   for (let i = 0; i < outer; i++) {
     const y = 1 - (2 * (i + 0.5)) / outer;
     const rr = Math.sqrt(1 - y * y);
-    const a = i * golden + rng() * 0.38;
-    lobes.push({ x: Math.cos(a) * rr, y: y * 0.94, z: Math.sin(a) * rr, h: 0.23 + rng() * 0.11 });
+    const a = i * golden + rng() * 0.36;
+    lobes.push({ x: Math.cos(a) * rr, y: y * 0.94, z: Math.sin(a) * rr, h: 0.22 + rng() * 0.10 });
   }
-  return sculptBlob(lobes, { sharp: 8.4, lump: 0.028, freq: 12.0, fold: 0, seed: seed * 0.53, shave: true });
+  return sculptBlob(lobes, { sharp: 7.4, lump: 0.024, freq: 11.5, fold: 0, seed: seed * 0.53, shave: true });
 }
 
 // ------------------------------------------------------------------------------------- the cell's surface
@@ -319,19 +337,22 @@ const SPOTS = (() => {
 
 // ------------------------------------------------------------------------------------- Feeding
 export class Feeding {
-  constructor(scene, hero, metabolism, camera, { evolution = null } = {}) {
+  constructor(scene, hero, metabolism, camera, { evolution = null, onEvent = null } = {}) {
     this.scene = scene;
     this.hero = hero;
     this.metabolism = metabolism;
     this.camera = camera;
     this.evolution = evolution;
+    this.onEvent = typeof onEvent === 'function' ? onEvent : null;
     this.rng = mulberry32(917);
     this.time = 0;
-    this.state = { glucose: 0, oxygen: 1, engulfing: false, prompt: null, promptAnchor: null, engulfCount: 0, phase: null, nearestFoodDist: Infinity };
+    this.state = { glucose: 0, oxygen: 1, engulfing: false, prompt: null, promptAnchor: null, engulfCount: 0, phase: null, nearestFoodDist: Infinity, sealWindow: 0 };
     this.anchors = [];
     this.engulfs = new Array(MAX_DENTS).fill(null);
     this._hadActiveBeads = false;
     this._foodRes = { cand: null, gap: Infinity };
+    this._prevRDown = false;
+    this._lastMonomerEventTime = -1;
     this.cooldown = 0;
     this.tokens = 0.6;
     this.conc = 0;
@@ -386,11 +407,19 @@ export class Feeding {
     this.vesicleAnchor = tag('vesicle', POCKET_TITLE, POCKET_SUB, new THREE.Object3D(), -35, 110, true);
     this.vesicleTag = this.vesicleAnchor.obj;
     hero.body.add(this.vesicleTag);
-    this.glucoseTag = tag('glucose', 'Glucose', 'a patch of sugar in the water · taken in by the PTS, one at a time', new THREE.Object3D(), -140, 70).obj;
-    this.proteinTag = tag('protein', 'Protein clump', 'food · R to engulf · digested to amino acids', new THREE.Object3D(), 35, 70).obj;
-    this.glycogenTag = tag('glycogenFood', 'Glycogen fragment', 'food · R to engulf · digested to glucose', new THREE.Object3D(), 145, 70).obj;
+    this.glucoseTag = tag('glucose', 'Glucose', 'Dissolved sugar plume · imported via PTS transporters', new THREE.Object3D(), -140, 70).obj;
+    this.proteinTag = tag('protein', 'Protein clump', 'Peptide aggregate · digests into amino acids', new THREE.Object3D(), 35, 70).obj;
+    this.glycogenTag = tag('glycogenFood', 'Glycogen fragment', 'Branched glucose granule · digests into sugar', new THREE.Object3D(), 145, 70).obj;
     for (const o of [this.glucoseTag, this.proteinTag, this.glycogenTag]) scene.add(o);
     this.glucoseTagMote = -1;
+  }
+
+  setOnEvent(fn) {
+    this.onEvent = typeof fn === 'function' ? fn : null;
+  }
+
+  emitEvent(type, payload) {
+    if (typeof this.onEvent === 'function') this.onEvent(type, payload);
   }
 
   // The camera in the hero's reference space, and how many µm a pixel spans at the hero.
@@ -410,9 +439,10 @@ export class Feeding {
   // ----------------------------------------------------------------------------------- glucose
   buildGlucose() {
     const n = PATCHES * PER_PATCH;
-    const geo = new THREE.IcosahedronGeometry(1, 1);
-    this.motes = new THREE.InstancedMesh(geo, tokenMaterial({ shape: this.hero.shape }), n);
+    const geo = smoothUnitSphereGeo();
+    this.motes = new THREE.InstancedMesh(geo, tokenMaterial({ shape: this.hero.shape, softDroplet: true }), n);
     this.motes.frustumCulled = false;
+    this.motes.renderOrder = 2;
     // nothing is drawn until the first update places the motes (an instance starts as a 1 µm ball at
     // the origin)
     _m.makeScale(0, 0, 0);
@@ -1006,7 +1036,7 @@ export class Feeding {
   // The monomers leaving a digesting vesicle: beads that come off the particle and cross the
   // vesicle's film, then are handed over to the metabolism where they come out.
   buildBeads() {
-    this.beads = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 1), tokenMaterial({ shape: this.hero.shape }), BEADS);
+    this.beads = new THREE.InstancedMesh(smoothUnitSphereGeo(), tokenMaterial({ shape: this.hero.shape }), BEADS);
     this.beads.frustumCulled = false;
     this.group.add(this.beads);
     this.beadState = Array.from({ length: BEADS }, () => ({ on: false, from: new THREE.Vector3(), to: new THREE.Vector3(), at: new THREE.Vector3(), t: 0, th: 0, retry: 0, seed: this.rng() * 100, kind: 'glucose', handed: false }));
@@ -1027,6 +1057,10 @@ export class Feeding {
     e.shrinkGoal = 1 - 0.8 * done;
     e.mixGoal = 0.85 * done;
     const kind = f.kind === 'protein' ? 'aminoAcid' : 'glucose';
+    if (this.time - this._lastMonomerEventTime >= 0.22) {
+      this._lastMonomerEventTime = this.time;
+      this.emitEvent('monomer', { kind, foodKind: f.kind, released: e.released, total: e.monomers });
+    }
     let b = null;
     for (const x of this.beadState) {
       if (!x.on) {
@@ -1170,7 +1204,7 @@ export class Feeding {
     } else onSurface(ref, pos, normal);
   }
 
-  start(f, slot, extraMonomers = 0) {
+  start(f, slot, extraMonomers = 0, opts = {}) {
     const hero = this.hero;
     const body = hero.body;
     // a particle caught while still fading in is caught whole
@@ -1203,6 +1237,8 @@ export class Feeding {
       cMono: this.cDigest[f.kind],
       released: 0,
       monomers: baseMono + extraMonomers,
+      heldFromStart: Boolean(opts.held),
+      cleanSeal: false,
       repicked: false,
       repicking: false,
       search: null,
@@ -1214,6 +1250,7 @@ export class Feeding {
     f.mat.uniforms.uNearFade.value.set(0.08, 0.3);
     this.engulfs[slot] = e;
     this.cooldown = 0.35;
+    this.emitEvent('engulf_start', { kind: f.kind, slot, radius: f.radius });
     if (this.skip > 0) {
       const skip = this.skip;
       this.skip = 0;
@@ -1372,6 +1409,8 @@ export class Feeding {
     e.v1Goal = this.spotOf(e.search).clone();
     e.v1 = e.v1Goal.clone();
     e.pickCam.copy(e.search.toCam);
+    this.hero?.triggerMembraneRipple?.(e.cleanSeal ? 0.92 : 0.52);
+    this.emitEvent('engulf_seal', { clean: Boolean(e.cleanSeal), kind: f.kind, slot: e.slot });
   }
 
   // Where to digest: open cytoplasm (clear of the membrane, the granules, the plasmid, the TCA and
@@ -1512,9 +1551,9 @@ export class Feeding {
     const vols = this.hero.volume.vesicles;
     if (vols) vols[e.slot] = undefined;
     this.engulfs[e.slot] = null;
-    // Reward biomass & DNA when a food blob completes digestion
+    // Reward biomass & DNA when a food blob completes digestion (+2 bonus DNA on Clean Seal)
     this.evolution?.addBiomass?.(f.kind === 'protein' ? 10 : 8);
-    this.evolution?.addDna?.(f.kind === 'protein' ? 5 : 4, 'feeding');
+    this.evolution?.addDna?.((f.kind === 'protein' ? 5 : 4) + (e.cleanSeal ? 2 : 0), 'feeding');
     if (f.isBurst) {
       f.burstAlive = false;
       f.engulf = null;
@@ -1549,6 +1588,7 @@ export class Feeding {
     this.state.engulfing = false;
     this.state.engulfCount = 0;
     this.state.phase = null;
+    this.state.sealWindow = 0;
   }
 
   // ----------------------------------------------------------------------------------- update
@@ -1617,10 +1657,33 @@ export class Feeding {
     const orgCand = !hasWall && slot >= 0 ? combat?.getEngulfCandidate?.(stats) : null;
     const preferFood = canEatFood && (!orgCand || candGap <= orgCand.gap + 0.12);
 
-    if (keys?.has?.('KeyR') && this.cooldown <= 0) {
+    const rDown = Boolean(keys?.has?.('KeyR'));
+    const rJustPressed = rDown && !this._prevRDown;
+    const rJustReleased = !rDown && this._prevRDown;
+    this._prevRDown = rDown;
+
+    // Optional hold-release Clean Seal timing: releasing R during the neck-pinch window snaps a clean seal.
+    // Single-tap R and continuous ?keys=KeyR still complete seamlessly with zero friction.
+    const sealWinStart = T_APPROACH + T_INVAGINATE * 0.72;
+    if (rJustReleased) {
+      for (const e of this.engulfs) {
+        if (!e || !e.heldFromStart || e.ves) continue;
+        if (e.t >= sealWinStart && e.t < T_PINCH) {
+          e.cleanSeal = true;
+          e.monomers += 1;
+          e.t = Math.max(e.t, T_PINCH - 0.12);
+        }
+        e.heldFromStart = false;
+      }
+      combat?.releaseEngulfSeal?.();
+    }
+
+    const holdingSeal = this.engulfs.some((e) => e && e.heldFromStart && !e.ves);
+    const wantEngulf = rJustPressed || (AUTO_KEY_R && rDown && !holdingSeal);
+    if (wantEngulf && this.cooldown <= 0) {
       if (preferFood) {
-        this.start(cand, slot, digestionBonus);
-      } else if (orgCand && combat?.tryEngulfOrganism?.(stats)) {
+        this.start(cand, slot, digestionBonus, { held: true });
+      } else if (orgCand && combat?.tryEngulfOrganism?.(stats, { holdSeal: !AUTO_KEY_R })) {
         this.cooldown = 0.4;
       }
     }
@@ -1643,11 +1706,15 @@ export class Feeding {
     }
 
     // The tag follows the newest engulf: its pocket, then its vesicle (named for what it is now).
-    let newest = null, active = 0;
+    let newest = null, active = 0, sealWin = 0;
     for (const e of this.engulfs) {
       if (!e) continue;
       active++;
       if (!newest || e.t < newest.t) newest = e;
+      if (e.heldFromStart && !e.ves && e.t >= sealWinStart && e.t < T_PINCH) {
+        const w = (e.t - sealWinStart) / Math.max(T_PINCH - sealWinStart, 1e-4);
+        sealWin = Math.max(sealWin, Math.sin(Math.min(1, Math.max(0, w)) * Math.PI));
+      }
     }
     const a = this.vesicleAnchor;
     this.vesicleTag.visible = !!newest && newest.t > T_APPROACH;
@@ -1659,6 +1726,7 @@ export class Feeding {
     this.state.engulfing = active > 0;
     this.state.engulfCount = active;
     this.state.phase = newest ? phaseName(newest.t) : null;
+    this.state.sealWindow = sealWin;
   }
 }
 

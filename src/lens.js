@@ -13,17 +13,17 @@ import { envUniforms } from './env-state.js';
 
 const TONE = { AgX: THREE.AgXToneMapping, ACES: THREE.ACESFilmicToneMapping, Neutral: THREE.NeutralToneMapping };
 
-// Display colours of the morning wet-mount drop (sRGB hex): luminous sea-foam meniscus overhead,
-// rich glacial-teal mid-water (~36-46% luma) so translucent membranes & backlit SSS pop naturally,
-// and deep shadowed forest-teal below hinting at the leaf cuticle.
+// Display colours of the morning wet-mount drop (sRGB hex): sunlit sea-foam meniscus overhead,
+// crisp clear aquamarine-jade mid-water so translucent membranes & backlit SSS pop naturally,
+// and deep shadowed jade-teal below hinting at the leaf cuticle.
 const DROP = {
-  meniscus: 0xaed4cb, // luminous sunlit underside of the meniscus overhead
-  sky: 0x679d9c, // the drop's upper translucent optical body
-  horizon: 0x3d6e73, // looking level: also the fog colour, so distance melts into rich teal depth
-  haze: 0x4b777d, // subtle oblique scattered mist band just below level
-  deep: 0x1a3e46, // deep botanical teal below
-  abyss: 0x0c2129, // dark shadowed leaf floor far below
-  sun: 0xfff0d4,
+  meniscus: 0xbce8de, // luminous sunlit underside of the meniscus overhead
+  sky: 0x6ab3ad, // the drop's upper translucent optical body
+  horizon: 0x3b7d80, // looking level: also the fog colour, melting distance into clear aquamarine-jade
+  haze: 0x5a9999, // sparkling oblique scattered mist band around eye level
+  deep: 0x184b52, // rich clear jade-teal below
+  abyss: 0x0b2932, // dark shadowed botanical floor far below
+  sun: 0xffe9b8,
 };
 
 const START = 0.76; // the Neutral curve's shoulder (0.8 - 0.04)
@@ -58,133 +58,152 @@ export function sceneColor(hex, gain = 1, out = null) {
   return (out ?? new THREE.Color()).setRGB(v[0], v[1], v[2]).multiplyScalar(gain / LOOK.exposure);
 }
 
+// Physically clean solar UV curve: strictly 0 before 08:30 and after 16:30,
+// peaking smoothly at 1.0 around solar noon (12:30) so ghost Solar UV warnings never fire at Dawn/Night.
+export function computeSolarUv(hour) {
+  const h = ((Number.isFinite(hour) ? hour : 10) % 24 + 24) % 24;
+  if (h <= 8.5 || h >= 16.5) return 0;
+  const u = (h - 12.5) / 4.0;
+  const bell = 0.5 + 0.5 * Math.cos(u * Math.PI);
+  return Math.pow(bell, 1.15);
+}
+
 export const LOOK = {
   toneMapping: 'Neutral',
   exposure: 1,
   // Optical halation on sunlit caustics, backlit rims, micro-glints, and nocturnal bioluminescence.
-  bloom: { strength: 0.24, radius: 0.34, threshold: 1.45 },
+  bloom: { strength: 0.25, radius: 0.36, threshold: 1.42 },
   // The microscope lens grade (display space, fused right after Neutral tone mapping + sRGB OETF).
   lens: {
-    lift: [0.05, 0.13, 0.16], // deep velvety glacial-teal floor (never washed-out pastel)
+    lift: [0.04, 0.14, 0.16], // clear velvety aquamarine-teal floor (never muddy grey)
     liftAmount: 0.018,
-    warmth: 0.022, // subtle sunlit highlight warmth
-    contrast: 0.14, // filmic S-curve on mid-tones for wet-mount clarity
-    saturation: 0.08, // gentle natural saturation on living pigments
-    clarity: 0.55, // local micro-contrast on luma (4 diagonal px), skipped below quality 0.55
-    vignette: 0.17, // dark microscope optical-barrel framing by day, deeper at night
-    dispersion: 1.55, // subtle optical chromatic aberration at lens periphery only
+    warmth: 0.036, // sparkling golden oblique highlight warmth
+    contrast: 0.15, // filmic S-curve on mid-tones for wet-mount clarity
+    saturation: 0.10, // natural vibrancy on living pigments & optical water
+    clarity: 0.52, // local micro-contrast on in-focus luma (4 diagonal px), skipped below quality 0.55
+    vignette: 0.16, // soft microscope optical-barrel framing by day, velvety cobalt at night
+    dispersion: 1.45, // subtle optical chromatic aberration at lens periphery only
     grain: 0.011, // fine organic sensor micro-grain
   },
   drop: DROP,
-  sunDir: new THREE.Vector3(0.35, 1, 0.45).normalize(),
+  sunDir: new THREE.Vector3(0.42, 0.86, 0.44).normalize(),
   cellEnvironment: null, // filled below, once sceneColor can run
 };
 
 // What the films mirror overhead in the morning: the luminous meniscus window.
-const FILM_SKY = 0xd2ece4;
+const FILM_SKY = 0xdcf5ee;
 DROP.film = FILM_SKY;
 DROP.light = 0.96;
 DROP.night = 0.0;
 DROP.emit = 0.18;
-DROP.uv = 0.42;
+DROP.uv = computeSolarUv(9.5);
 
 // ---------------------------------------------------------------------------------------------
-// Six rich Wet-Mount Oblique / Dark-Field Day/Night optical palettes (display sRGB).
+// Six dramatic arthouse Wet-Mount Oblique / Dark-Field Day/Night optical palettes (display sRGB).
 // ---------------------------------------------------------------------------------------------
+
+// Midnight (~23:00-04:00): velvety dark-field cobalt/Prussian-blue optical depth (#051422 -> #0c283e)
+// where bioluminescent Vibrio, rim-lit membranes, and moonlit phase-bright halos glow like jewels.
 export const MIDNIGHT = {
-  meniscus: 0x0e2433,
-  sky: 0x091926,
-  horizon: 0x06131f,
-  haze: 0x0c1a2e,
-  deep: 0x030a12,
-  abyss: 0x02060c,
-  sun: 0x8cc2e8,
-  film: 0x224b64,
+  meniscus: 0x163c58,
+  sky: 0x0e2d45,
+  horizon: 0x0a2136,
+  haze: 0x11324c,
+  deep: 0x061626,
+  abyss: 0x04101d,
+  sun: 0x9ad4ff,
+  film: 0x326a8e,
   sunDir: [-0.25, 0.72, -0.35],
-  light: 0.14,
+  light: 0.20,
   night: 1.0,
-  emit: 1.15,
+  emit: 1.28,
   uv: 0.0,
-  lens: { lift: [0.03, 0.08, 0.13], liftAmount: 0.015, warmth: -0.02 },
+  lens: { lift: [0.025, 0.085, 0.155], liftAmount: 0.042, warmth: -0.024 },
 };
 
-// First light of morning (display sRGB): cool slate-indigo water warming along the eastern glow.
+// Dawn (~06:00): luminous rose-gold / pale champagne oblique back-scatter over misty glacial
+// sea-glass with warm amber-rose shafts and soft lilac-teal shadow depth.
 export const DAWN = {
-  meniscus: 0x8ca9b8,
-  sky: 0x5c7c92,
-  horizon: 0x3b586e,
-  haze: 0x585d7a,
-  deep: 0x1b3042,
-  abyss: 0x101c2d,
-  sun: 0xffcfa3,
-  film: 0xb8cddb,
-  sunDir: [0.35, 0.12, 0.45],
-  light: 0.72,
-  night: 0.18,
-  emit: 0.38,
-  uv: 0.12,
-  lens: { lift: [0.08, 0.11, 0.17], liftAmount: 0.022, warmth: 0.012 },
+  meniscus: 0xf4d4bc,
+  sky: 0x7ea2a8,
+  horizon: 0x456f7c,
+  haze: 0xb68b84,
+  deep: 0x223b4e,
+  abyss: 0x132234,
+  sun: 0xffc896,
+  film: 0xf6dfd0,
+  sunDir: [0.68, 0.24, 0.42],
+  light: 0.80,
+  night: 0.14,
+  emit: 0.34,
+  uv: 0.0,
+  lens: { lift: [0.13, 0.11, 0.15], liftAmount: 0.032, warmth: 0.078 },
 };
 
+// Morning (~09:30): crisp, clear wet-mount aquamarine-jade with sparkling golden oblique DIC relief.
 export const MORNING = {
   ...DROP,
-  sunDir: [0.35, 1.0, 0.45],
+  sunDir: [0.42, 0.86, 0.44],
   light: 0.96,
   night: 0.0,
   emit: 0.18,
-  uv: 0.42,
+  uv: computeSolarUv(9.5),
   lens: { lift: [...LOOK.lens.lift], liftAmount: LOOK.lens.liftAmount, warmth: LOOK.lens.warmth },
 };
 
+// Solar Noon (~12:45): radiant glacial turquoise with crisp high-contrast overhead sunbeams,
+// dancing turquoise-gold caustics, and vivid translucent SSS.
 export const NOON = {
-  meniscus: 0xc2e3db,
-  sky: 0x72aba9,
-  horizon: 0x437a80,
-  haze: 0x51838a,
-  deep: 0x1e4a54,
-  abyss: 0x0f2a34,
-  sun: 0xfff8e8,
-  film: 0xe2f5ef,
+  meniscus: 0xd6f6f0,
+  sky: 0x6bc9cc,
+  horizon: 0x3892a0,
+  haze: 0x5eb8c4,
+  deep: 0x145568,
+  abyss: 0x082e3d,
+  sun: 0xfff9e0,
+  film: 0xecfaf7,
   sunDir: [0.12, 0.99, 0.14],
   light: 1.0,
   night: 0.0,
   emit: 0.14,
   uv: 1.0,
-  lens: { lift: [0.05, 0.14, 0.18], liftAmount: 0.014, warmth: 0.018 },
+  lens: { lift: [0.03, 0.16, 0.21], liftAmount: 0.014, warmth: 0.024 },
 };
 
+// Golden Hour (~17:15): deep burnished copper-amber sun shafts slicing through cool slate-indigo water.
 export const GOLDEN = {
-  meniscus: 0xd4bea0,
-  sky: 0x7c8c85,
-  horizon: 0x4b6366,
-  haze: 0x6b676e,
-  deep: 0x20383e,
-  abyss: 0x112029,
-  sun: 0xffbe7a,
-  film: 0xe8d9c2,
-  sunDir: [-0.62, 0.34, 0.42],
-  light: 0.84,
+  meniscus: 0xf0b26e,
+  sky: 0x767286,
+  horizon: 0x364a68,
+  haze: 0xb8704a,
+  deep: 0x18233e,
+  abyss: 0x0c1328,
+  sun: 0xff9e3d,
+  film: 0xf4c48c,
+  sunDir: [-0.72, 0.28, 0.38],
+  light: 0.86,
   night: 0.08,
-  emit: 0.3,
-  uv: 0.25,
-  lens: { lift: [0.10, 0.11, 0.13], liftAmount: 0.02, warmth: 0.042 },
+  emit: 0.36,
+  uv: 0.0,
+  lens: { lift: [0.08, 0.08, 0.17], liftAmount: 0.028, warmth: 0.105 },
 };
 
+// Dusk (~19:25): ember-copper last shafts fading through velvety slate-indigo twilight into dark-field.
 export const DUSK = {
-  meniscus: 0x2c425e,
-  sky: 0x1e324a,
-  horizon: 0x152538,
-  haze: 0x272a4a,
-  deep: 0x0b1624,
-  abyss: 0x070d1a,
-  sun: 0xf0936a,
-  film: 0x47617f,
-  sunDir: [-0.72, 0.1, 0.28],
-  light: 0.36,
-  night: 0.68,
+  meniscus: 0x505278,
+  sky: 0x243a60,
+  horizon: 0x162948,
+  haze: 0x764552,
+  deep: 0x0d1932,
+  abyss: 0x071022,
+  sun: 0xff8238,
+  film: 0x7c6e86,
+  sunDir: [-0.78, 0.14, 0.26],
+  light: 0.48,
+  night: 0.56,
   emit: 0.78,
-  uv: 0.02,
-  lens: { lift: [0.05, 0.08, 0.14], liftAmount: 0.018, warmth: 0.01 },
+  uv: 0.0,
+  lens: { lift: [0.05, 0.08, 0.18], liftAmount: 0.026, warmth: 0.068 },
 };
 
 export const DAY_PALETTES = { MIDNIGHT, DAWN, MORNING, NOON, GOLDEN, DUSK };
@@ -194,10 +213,10 @@ const DAY_STOPS = [
   [4.2, MIDNIGHT],
   [6.0, DAWN],
   [9.5, MORNING],
-  [13.0, NOON],
-  [17.5, GOLDEN],
-  [19.8, DUSK],
-  [21.8, MIDNIGHT],
+  [12.75, NOON],
+  [17.2, GOLDEN],
+  [19.4, DUSK],
+  [21.4, MIDNIGHT],
   [24.0, MIDNIGHT],
 ];
 
@@ -234,7 +253,7 @@ export function lerpDrop(a, b, s, out = null) {
   const aLight = a.light ?? 1, bLight = b.light ?? 1;
   const aNight = a.night ?? 0, bNight = b.night ?? 0;
   const aEmit = a.emit ?? 0.18, bEmit = b.emit ?? 0.18;
-  const aUv = a.uv ?? 0.25, bUv = b.uv ?? 0.25;
+  const aUv = a.uv ?? 0, bUv = b.uv ?? 0;
   out.light = aLight + (bLight - aLight) * s;
   out.night = aNight + (bNight - aNight) * s;
   out.emit = aEmit + (bEmit - aEmit) * s;
@@ -256,7 +275,10 @@ export function sampleDayPalette(hour, out = null) {
   const [h1, p1] = DAY_STOPS[i + 1];
   const t = h1 > h0 ? THREE.MathUtils.clamp((h - h0) / (h1 - h0), 0, 1) : 0;
   const s = t * t * (3 - 2 * t);
-  return lerpDrop(p0, p1, s, out);
+  const res = lerpDrop(p0, p1, s, out);
+  // Enforce exact solar UV window (strictly 0 before 08:30 and after 16:30, peaking at solar noon).
+  res.uv = computeSolarUv(h);
+  return res;
 }
 
 // Puts a drop (from sampleDayPalette, lerpDrop, or LOOK.drop itself) on everything that shows it:
@@ -336,8 +358,8 @@ export function applyLook(renderer, { cellPass, bloom, lens } = {}) {
 
 // ---------------------------------------------------------------------------------------------
 // FastBloomPass: lightweight 2-mip HalfFloatType Dual-Kawase bloom (4 tiny draws instead of
-// UnrealBloomPass's 13 passes & 11 FBOs). Exposes .enabled, .strength, .threshold, .radius and
-// .bloomTintColors so intro.js and applyLook remain 100% compatible.
+// UnrealBloomPass's 13 passes & 11 FBOs). Modulated smoothly by LivingPulse (uBreath, uBloomImpulse)
+// for optical climax halation while preserving zero-MSAA performance.
 // ---------------------------------------------------------------------------------------------
 const quadVertex = /* glsl */ `
   varying vec2 vUv;
@@ -401,7 +423,7 @@ export class FastBloomPass extends Pass {
     this.radius = radius;
     this.threshold = threshold;
     this.needsSwap = false;
-    this.bloomTintColors = [new THREE.Color(1.0, 0.93, 0.84)];
+    this.bloomTintColors = [new THREE.Color(1.0, 0.94, 0.86)];
 
     const w = Math.max(2, Math.floor((resolution?.x ?? 256) / 4));
     const h = Math.max(2, Math.floor((resolution?.y ?? 256) / 4));
@@ -444,14 +466,19 @@ export class FastBloomPass extends Pass {
   }
 
   render(renderer, writeBuffer, readBuffer) {
-    if (this.strength <= 0.001) return;
+    const impulse = THREE.MathUtils.clamp(envUniforms.uBloomImpulse?.value ?? 0, 0, 1);
+    const breath = THREE.MathUtils.clamp(envUniforms.uBreath?.value ?? 0.5, 0, 1);
+    const effStrength = this.strength * (1.0 + 0.08 * (breath - 0.5) + 0.92 * impulse);
+    if (effStrength <= 0.001) return;
+
     const prevAutoClear = renderer.autoClear;
     renderer.autoClear = false;
-    const spread = 1.0 + this.radius * 3.5;
+    const spread = 1.0 + (this.radius + 0.14 * impulse) * 3.5;
+    const effThreshold = Math.max(0.28, this.threshold * (1.0 - 0.24 * impulse));
 
     // 1. Quarter-res bright extract + box downsample
     this._brightMat.uniforms.tDiffuse.value = readBuffer.texture;
-    this._brightMat.uniforms.uThreshold.value = this.threshold;
+    this._brightMat.uniforms.uThreshold.value = effThreshold;
     this._quad.material = this._brightMat;
     renderer.setRenderTarget(this.rt1);
     this._quad.render(renderer);
@@ -471,7 +498,7 @@ export class FastBloomPass extends Pass {
 
     // 4. Additive halation blend back onto HDR readBuffer
     this._blendMat.uniforms.tBloom.value = this.rt1.texture;
-    this._blendMat.uniforms.uStrength.value = this.strength;
+    this._blendMat.uniforms.uStrength.value = effStrength;
     this._quad.material = this._blendMat;
     renderer.setRenderTarget(this.renderToScreen ? null : readBuffer);
     this._quad.render(renderer);
@@ -490,21 +517,38 @@ export class FastBloomPass extends Pass {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Fused Output + Lens Grade Shader.
-// Runs directly on scene-linear HDR from CellPass/FrontPass/FastBloomPass, applying Khronos PBR
-// Neutral tone mapping + sRGB OETF (eliminating the separate OutputPass fullscreen pass & FBO swap)
-// followed by Codon's high-key / nocturnal lens grade.
-// When uQuality < 0.55, skips clarity & chromatic dispersion completely (1 texture fetch vs 11).
+// Fused Output + Microscope Optical Depth-of-Field + Lens Grade Shader.
+// Runs directly on scene-linear HDR from CellPass/FrontPass/FastBloomPass:
+//   - Unrolled 6-tap golden-angle Poisson optical DoF (ZERO shader loops -> instant FXC compile!)
+//     gated by uQuality >= 0.65 && uDofEnabled > 0.5, keeping the hero & ±1.6 µm focal slab
+//     razor-sharp while melting distant algae, trichomes, and diatoms into creamy lens bokeh.
+//   - Khronos PBR Neutral tone mapping + sRGB OETF (eliminating separate OutputPass FBO swap).
+//   - Wet-mount / dark-field cobalt optical grade coupled softly to LivingPulse (uBreath/uBloomImpulse).
 // ---------------------------------------------------------------------------------------------
 export const LensShader = {
   uniforms: {
     tDiffuse: { value: null },
+    tDepth: { value: null },
+    tCells: { value: null },
     uTime: { value: 0 },
     uRes: { value: new THREE.Vector2(1, 1) },
     uExposure: { value: LOOK.exposure },
     uQuality: { value: 1.0 },
     uNight: { value: 0.0 },
+    uBreath: { value: 0.5 },
+    uTension: { value: 0.0 },
+    uBloomImpulse: { value: 0.0 },
     uHitPulse: { value: 0.0 },
+    // Microscope DoF uniforms (set via LensPass.setDepthTexture / setFocusDistance / auto-linked)
+    uDofEnabled: { value: 0.0 },
+    uNear: { value: 0.02 },
+    uFar: { value: 800.0 },
+    uFocus: { value: 6.2 },
+    uDofSlab: { value: 1.6 },
+    uDofMaxPx: { value: 5.4 },
+    uHasCellMask: { value: 0.0 },
+    uCellMaskBounds: { value: new THREE.Vector4(2, 2, -1, -1) },
+    // Film / lens grade uniforms
     uLift: { value: new THREE.Vector3(...LOOK.lens.lift) },
     uLiftAmount: { value: LOOK.lens.liftAmount },
     uWarmth: { value: LOOK.lens.warmth },
@@ -514,7 +558,7 @@ export const LensShader = {
     uVignette: { value: LOOK.lens.vignette },
     uDispersion: { value: LOOK.lens.dispersion },
     uGrain: { value: LOOK.lens.grain },
-    uFlash: { value: 0 }, // 0..1 toward white over the whole frame (the opening's crossing)
+    uFlash: { value: 0 }, // 0..1 toward pearlescent white over the whole frame (opening crossing)
   },
   vertexShader: /* glsl */ `
     varying vec2 vUv;
@@ -522,13 +566,86 @@ export const LensShader = {
   `,
   fragmentShader: /* glsl */ `
     uniform sampler2D tDiffuse;
-    uniform float uTime, uExposure, uQuality, uNight, uHitPulse;
+    uniform sampler2D tDepth;
+    uniform sampler2D tCells;
+    uniform float uTime, uExposure, uQuality, uNight, uBreath, uTension, uBloomImpulse, uHitPulse;
+    uniform float uDofEnabled, uNear, uFar, uFocus, uDofSlab, uDofMaxPx, uHasCellMask;
+    uniform vec4 uCellMaskBounds;
     uniform vec2 uRes;
     uniform vec3 uLift;
     uniform float uLiftAmount, uWarmth, uContrast, uSaturation, uClarity, uVignette, uDispersion, uGrain, uFlash;
     varying vec2 vUv;
 
     float luma(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
+
+    // Fast Reinhard compressed luma directly from HDR linear samples (avoids 4x toDisplay() in clarity).
+    float fastLuma(vec3 c) {
+      float y = max(dot(max(c, vec3(0.0)), vec3(0.2126, 0.7152, 0.0722)) * uExposure, 0.0);
+      return y / (1.0 + y);
+    }
+
+    float linearDepth(float d) {
+      return (uNear * uFar) / max(uFar - (uFar - uNear) * d, 1e-4);
+    }
+
+    float cellProtect(vec2 uv) {
+      if (uHasCellMask < 0.5) return 0.0;
+      if (uv.x < uCellMaskBounds.x || uv.x > uCellMaskBounds.z || uv.y < uCellMaskBounds.y || uv.y > uCellMaskBounds.w) return 0.0;
+      return smoothstep(0.992, 0.88, texture2D(tCells, uv).a);
+    }
+
+    // Circle-of-confusion for 3D scene geometry (0 on open water dome or inside ±slab around uFocus).
+    float sampleGeomCoc(vec2 uv, out float zOut) {
+      float d = texture2D(tDepth, uv).x;
+      if (d >= 0.9999) {
+        zOut = uFar;
+        return 0.0;
+      }
+      float z = linearDepth(d);
+      zOut = z;
+      // Macro objective slab tightens naturally when zoomed close (Inspect), staying ±1.6 µm at normal orbit.
+      float slab = min(uDofSlab, max(0.85, uFocus * 0.28));
+      float dz = max(abs(z - uFocus) - slab, 0.0);
+      float coc = z >= uFocus
+        ? dz / (dz + max(uFocus * 0.82, 1.15))
+        : min(dz / max(z * 0.65, 0.4), 1.0);
+      float prot = cellProtect(uv);
+      if (prot > 0.001) {
+        coc *= (1.0 - prot);
+        if (prot > 0.5) zOut = uFocus;
+      }
+      return clamp(coc, 0.0, 1.0);
+    }
+
+    // Unrolled single dual-ring Zeiss bokeh tap: zero random jitter, strict foreground bleed rejection,
+    // and soft bilateral thin-filament protection so sharp cells & flagella never scatter halo speckles.
+    void accumDofTap(vec2 baseUv, vec2 dir, vec2 stepUv, float ringW, float cZ, float cCoc, float cLuma, bool centerOpenWater, inout vec3 sumCol, inout float sumW) {
+      vec2 suv = clamp(baseUv + dir * stepUv, vec2(0.001), vec2(0.999));
+      float tz;
+      float tCoc = sampleGeomCoc(suv, tz);
+      // Reject in-focus foreground (hero cell, motors, flagella depth spines) from bleeding into blurred bg.
+      float bgOk = tz < cZ - 0.28 ? smoothstep(0.08, 0.38, tCoc) : 1.0;
+      float w = max(tCoc, cCoc * 0.44) * bgOk * ringW;
+      if (w > 0.002) {
+        vec3 tap = texture2D(tDiffuse, suv).rgb;
+        float tLuma = fastLuma(tap);
+        if (centerOpenWater) {
+          // Soft bilateral guard prevents bright foreground filaments/glints over open water from blurring.
+          float edgeBi = exp(-abs(tLuma - cLuma) * 3.4);
+          w *= edgeBi * smoothstep(0.06, 0.26, tCoc);
+        } else if (tz >= uFar * 0.99) {
+          // Blend defocused geometry edge softly with matching water while blocking bright open-water spikes.
+          float brightSpike = max(tLuma - cLuma, 0.0);
+          w *= 0.52 * (1.0 - 0.88 * smoothstep(0.06, 0.28, brightSpike));
+        } else {
+          // Gentle bokeh highlight weighting on genuine out-of-focus sunlit glints & bioluminescence.
+          float pk = max(tap.r, max(tap.g, tap.b));
+          w *= 1.0 + 0.28 * smoothstep(0.88, 2.2, pk);
+        }
+        sumCol += tap * w;
+        sumW += w;
+      }
+    }
 
     // Khronos PBR Neutral tone mapping + linearToOutputTexel sRGB OETF (matches Three.js OutputPass).
     vec3 toDisplay(vec3 color) {
@@ -547,7 +664,7 @@ export const LensShader = {
         color = mix(color, vec3(newPeak), g);
       }
       color = clamp(color, 0.0, 1.0);
-      return mix(pow(color, vec3(0.41666)) * 1.055 - vec3(0.055), color * 12.92, vec3(lessThanEqual(color, vec3(0.0031308))));
+      return mix(pow(max(color, vec3(1e-6)), vec3(0.41666)) * 1.055 - vec3(0.055), color * 12.92, vec3(lessThanEqual(color, vec3(0.0031308))));
     }
 
     void main() {
@@ -559,52 +676,107 @@ export const LensShader = {
 
       vec3 col;
       if (uQuality < 0.55) {
-        // Low / eco fast path: single texture fetch, no dispersion or clarity ring.
+        // Low / eco fast path: single texture fetch, no DoF, dispersion, or clarity ring.
         col = toDisplay(texture2D(tDiffuse, vUv).rgb);
       } else {
-        // Colour separation at corners (and briefly intensified on combat hit).
+        // Colour separation at lens periphery (and briefly intensified on combat hit); safe center normalize.
         float disp = uDispersion + uHitPulse * 4.5;
-        vec2 off = normalize(c + 1e-6) * px * disp * (smoothstep(0.45, 1.0, r) * r + uHitPulse * 0.35 * r);
+        vec2 dirC = c / max(length(c), 1e-5);
+        vec2 off = dirC * px * disp * (smoothstep(0.45, 1.0, r) * r + uHitPulse * 0.35 * r);
         vec3 hdr = disp > 0.01 && (r > 0.44 || uHitPulse > 0.01)
           ? vec3(texture2D(tDiffuse, vUv + off).r, texture2D(tDiffuse, vUv).g, texture2D(tDiffuse, vUv - off).b)
           : texture2D(tDiffuse, vUv).rgb;
+
+        // Unrolled 8-tap dual-ring zero-jitter Zeiss Microscope Depth-of-Field (zero shader loops).
+        float dofCoc = 0.0;
+        if (uQuality >= 0.65 && uDofEnabled > 0.5) {
+          float heroProt = cellProtect(vUv);
+          if (heroProt < 0.98) {
+            float cZ;
+            float cCoc = sampleGeomCoc(vUv, cZ);
+            float resScale = uRes.y / 720.0;
+            bool centerOpenWater = (cCoc < 0.01 && cZ >= uFar * 0.99);
+            // Tight 1.6 px diagonal edge check (replaces detached 4 px cardinal apron): smoothly feathers
+            // out-of-focus geometry silhouettes without detaching halos on thin filaments.
+            if (centerOpenWater) {
+              vec2 micro = px * (1.6 * resScale);
+              float z1, z2, z3, z4;
+              float eCoc = max(
+                max(sampleGeomCoc(vUv + vec2( micro.x,  micro.y), z1), sampleGeomCoc(vUv + vec2(-micro.x,  micro.y), z2)),
+                max(sampleGeomCoc(vUv + vec2(-micro.x, -micro.y), z3), sampleGeomCoc(vUv + vec2( micro.x, -micro.y), z4))
+              );
+              cCoc = eCoc * 0.48;
+            }
+            cCoc *= (1.0 - heroProt);
+            dofCoc = cCoc;
+            if (cCoc > 0.04) {
+              float macroBoost = mix(1.0, 1.18, smoothstep(5.0, 3.0, uFocus));
+              float maxPx = min(uDofMaxPx * macroBoost, 6.4);
+              vec2 stepUv = px * (maxPx * resScale * cCoc);
+              float cLuma = fastLuma(hdr);
+              vec3 sumCol = hdr;
+              float sumW = 1.0;
+              // Inner 3-tap symmetric ring (r = 0.45, exact 0 centroid -> cohesive bokeh core).
+              accumDofTap(vUv, vec2( 0.390,  0.225), stepUv, 1.12, cZ, cCoc, cLuma, centerOpenWater, sumCol, sumW);
+              accumDofTap(vUv, vec2(-0.390,  0.225), stepUv, 1.12, cZ, cCoc, cLuma, centerOpenWater, sumCol, sumW);
+              accumDofTap(vUv, vec2( 0.000, -0.450), stepUv, 1.12, cZ, cCoc, cLuma, centerOpenWater, sumCol, sumW);
+              // Outer 5-tap interleaved pentagon ring (r = 0.92, exact 0 centroid -> creamy circular disc).
+              accumDofTap(vUv, vec2( 0.875,  0.284), stepUv, 0.78, cZ, cCoc, cLuma, centerOpenWater, sumCol, sumW);
+              accumDofTap(vUv, vec2( 0.000,  0.920), stepUv, 0.78, cZ, cCoc, cLuma, centerOpenWater, sumCol, sumW);
+              accumDofTap(vUv, vec2(-0.875,  0.284), stepUv, 0.78, cZ, cCoc, cLuma, centerOpenWater, sumCol, sumW);
+              accumDofTap(vUv, vec2(-0.541, -0.744), stepUv, 0.78, cZ, cCoc, cLuma, centerOpenWater, sumCol, sumW);
+              accumDofTap(vUv, vec2( 0.541, -0.744), stepUv, 0.78, cZ, cCoc, cLuma, centerOpenWater, sumCol, sumW);
+              hdr = sumCol / max(sumW, 1e-4);
+            }
+          }
+        }
+
         col = toDisplay(hdr);
 
-        // Precomputed 4-tap diagonal clarity ring (4 px radius, zero trig in shader).
-        if (uClarity > 0.01) {
+        // Fast 4-tap diagonal clarity ring on in-focus pixels using linear/Reinhard luma (zero extra toDisplay()).
+        float effClarity = uClarity * (0.94 + 0.12 * uBreath) * (1.0 - smoothstep(0.06, 0.28, dofCoc));
+        if (effClarity > 0.01) {
           vec2 d = px * 2.8284271;
           float lb = (
-            luma(toDisplay(texture2D(tDiffuse, vUv + vec2( d.x,  d.y)).rgb)) +
-            luma(toDisplay(texture2D(tDiffuse, vUv + vec2(-d.x,  d.y)).rgb)) +
-            luma(toDisplay(texture2D(tDiffuse, vUv + vec2(-d.x, -d.y)).rgb)) +
-            luma(toDisplay(texture2D(tDiffuse, vUv + vec2( d.x, -d.y)).rgb))
+            fastLuma(texture2D(tDiffuse, vUv + vec2( d.x,  d.y)).rgb) +
+            fastLuma(texture2D(tDiffuse, vUv + vec2(-d.x,  d.y)).rgb) +
+            fastLuma(texture2D(tDiffuse, vUv + vec2(-d.x, -d.y)).rgb) +
+            fastLuma(texture2D(tDiffuse, vUv + vec2( d.x, -d.y)).rgb)
           ) * 0.25;
-          float dl = luma(col) - lb;
-          col += clamp(dl, -0.025, 0.025) * (1.0 - smoothstep(0.015, 0.06, abs(dl))) * uClarity;
+          float dl = fastLuma(hdr) - lb;
+          col += clamp(dl, -0.025, 0.025) * (1.0 - smoothstep(0.015, 0.06, abs(dl))) * effClarity;
           col = max(col, 0.0);
         }
       }
 
       float l = luma(col);
-      // Gentle S-curve around the middle: definition without muddying night darks or pale water.
+      // Gentle S-curve around the middle: optical definition without crushing night darks or pale water.
       float ls = l + uContrast * (l - 0.5) * (1.0 - abs(l * 2.0 - 1.0)) * 2.0;
       col *= ls / max(l, 1e-4);
       l = ls;
 
-      // Purity for saturated biology (and nocturnal bioluminescence); neutral water untouched.
+      // Purity for saturated biology & nocturnal bioluminescence; neutral water untouched.
       float chroma = max(col.r, max(col.g, col.b)) - min(col.r, min(col.g, col.b));
-      float satBoost = uSaturation + uNight * 0.1;
-      col = mix(vec3(l), col, 1.0 + satBoost * smoothstep(0.14, 0.42, chroma));
+      float satBoost = uSaturation + uNight * 0.14;
+      col = mix(vec3(l), col, 1.0 + satBoost * smoothstep(0.12, 0.40, chroma));
 
-      // Subtle shadow floor lift, dampened further at night so dark-field abyss stays velvety.
-      float effLift = uLiftAmount * mix(1.0, 0.45, uNight);
-      col = mix(col, uLift, effLift * pow(1.0 - clamp(l, 0.0, 1.0), 2.5));
-      col *= 1.0 + uWarmth * (1.0 - uNight) * smoothstep(0.76, 1.0, l) * vec3(1.0, 0.25, -0.75);
+      // Velvety shadow floor lift (keeps Prussian-cobalt depth at night instead of crushed black).
+      float effLift = uLiftAmount * mix(1.0, 0.78, uNight);
+      col = mix(col, uLift, effLift * pow(max(1.0 - clamp(l, 0.0, 1.0), 1e-4), 2.35));
 
-      // Dark optical microscope-barrel vignette: frames the specimen softly by day and deepens at night.
-      vec3 vigTarget = mix(vec3(0.04, 0.11, 0.14), vec3(0.01, 0.04, 0.07), uNight);
-      float vigAmt = mix(uVignette, uVignette * 1.65, uNight);
-      col = mix(col, vigTarget, vigAmt * smoothstep(0.42, 1.18, r));
+      // Diurnal highlight warmth: preserves rose-gold Dawn and burnished copper Dusk, cooling cleanly at Night.
+      float warmMask = 1.0 - smoothstep(0.62, 0.98, uNight);
+      col *= 1.0 + (uWarmth * warmMask + 0.028 * uBloomImpulse) * smoothstep(0.62, 1.0, l) * vec3(1.0, 0.30, -0.78);
+
+      // Subtle living-pulse halation lift on biological climax events (engulf, division, gene express).
+      if (uBloomImpulse > 0.004) {
+        col += col * vec3(0.10, 0.095, 0.08) * uBloomImpulse * (1.0 - 0.42 * r);
+      }
+
+      // Optical microscope-barrel vignette: velvety dark-field cobalt (#051422) at night, deep sea-glass by day.
+      vec3 vigTarget = mix(uLift * 0.65 + vec3(0.015, 0.045, 0.075), vec3(0.020, 0.078, 0.133), uNight);
+      float vigAmt = mix(uVignette, uVignette * 1.24, uNight) * (1.0 + (0.5 - uBreath) * 0.08 + uTension * 0.14);
+      col = mix(col, vigTarget, clamp(vigAmt, 0.0, 0.55) * smoothstep(0.44, 1.18, r));
 
       // Subtle tactile combat impact vignette pulse (viscous, zero camera shake).
       if (uHitPulse > 0.005) {
@@ -616,22 +788,79 @@ export const LensShader = {
       float n = fract(sin(dot(g, vec2(12.9898, 78.233))) * 43758.5453) + fract(sin(dot(g + 17.0, vec2(39.346, 11.135))) * 24634.6345) - 1.0;
       col += n * uGrain * (0.4 + 0.6 * (1.0 - abs(l * 2.0 - 1.0)));
 
-      // The flash limit: never brighter than 0.9 of display white.
-      col = mix(col, max(col, vec3(0.9)), clamp(uFlash, 0.0, 1.0));
+      // Pearlescent sea-glass crossing flash (softened ceiling for the opening meniscus crossing).
+      col = mix(col, max(col, vec3(0.86, 0.94, 0.92)), clamp(uFlash, 0.0, 1.0));
       gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
     }
   `,
 };
 
-// The fused Output + Lens pass, keeping resolution, exposure, and hit-pulse decay in step.
+// The fused Output + DoF + Lens pass, keeping resolution, exposure, depth/focus sync, and hit-pulse in step.
 export class LensPass extends ShaderPass {
   constructor() {
     super(LensShader);
-    // Link shared live quality & night uniforms by reference.
-    this.uniforms.uQuality = envUniforms.uQuality;
-    this.uniforms.uNight = envUniforms.uNight;
-    this.material.uniforms.uQuality = envUniforms.uQuality;
-    this.material.uniforms.uNight = envUniforms.uNight;
+    // Link shared live quality, night, and LivingPulse uniforms by reference.
+    const link = (name, src) => {
+      if (!src) return;
+      this.uniforms[name] = src;
+      this.material.uniforms[name] = src;
+    };
+    link('uQuality', envUniforms.uQuality);
+    link('uNight', envUniforms.uNight);
+    link('uBreath', envUniforms.uBreath);
+    link('uTension', envUniforms.uTension);
+    link('uBloomImpulse', envUniforms.uBloomImpulse);
+
+    this._dofRequested = true;
+    this._explicitDepth = false;
+    this._explicitFocus = false;
+    this._autoSources = null;
+  }
+
+  // Called by main.js (Wave 2B) or auto-synced by composeLook to wire scenePass.depthTexture.
+  setDepthTexture(tex, near = 0.02, far = 800) {
+    this._explicitDepth = Boolean(tex);
+    this.uniforms.tDepth.value = tex ?? null;
+    if (Number.isFinite(near) && near > 0) this.uniforms.uNear.value = near;
+    if (Number.isFinite(far) && far > near) this.uniforms.uFar.value = far;
+    this.uniforms.uDofEnabled.value = tex && this._dofRequested ? 1.0 : 0.0;
+  }
+
+  // Called by main.js (Wave 2B) each frame with camera-to-hero focus distance in µm.
+  setFocusDistance(dist, slab = null) {
+    if (Number.isFinite(dist) && dist > 0.05) {
+      this._explicitFocus = true;
+      this.uniforms.uFocus.value = dist;
+    }
+    if (Number.isFinite(slab) && slab > 0.1) {
+      this.uniforms.uDofSlab.value = slab;
+    }
+  }
+
+  setDofEnabled(enabled) {
+    this._dofRequested = Boolean(enabled);
+    this.uniforms.uDofEnabled.value = this._dofRequested && this.uniforms.tDepth.value ? 1.0 : 0.0;
+  }
+
+  setDofSlab(slab) {
+    if (Number.isFinite(slab) && slab > 0.1) {
+      this.uniforms.uDofSlab.value = slab;
+    }
+  }
+
+  setCellMask(tex, boundsVec4 = null) {
+    this.uniforms.tCells.value = tex ?? null;
+    if (boundsVec4) {
+      this.uniforms.uCellMaskBounds.value.copy(boundsVec4);
+      this.uniforms.uHasCellMask.value = tex && boundsVec4.z > boundsVec4.x && boundsVec4.w > boundsVec4.y ? 1.0 : 0.0;
+    } else {
+      this.uniforms.uHasCellMask.value = 0.0;
+    }
+  }
+
+  // Internal auto-link from composeLook so DoF stays synced across resizes & before explicit wiring.
+  _bindAutoSources({ scenePass = null, camera = null, cellPass = null, water = null } = {}) {
+    this._autoSources = { scenePass, camera, cellPass, water };
   }
 
   setSize(width, height) {
@@ -646,12 +875,58 @@ export class LensPass extends ShaderPass {
       const next = hp * Math.exp(-dt * 7.5);
       this.uniforms.uHitPulse.value = next < 0.001 ? 0 : next;
     }
+
+    // Sync live scene depth, camera planes, focus distance, and hero cell mask safely (zero feedback loops).
+    const src = this._autoSources;
+    let depthTex = this.uniforms.tDepth.value;
+    let scaleOk = true;
+    if (src) {
+      if (!this._explicitDepth && src.scenePass) {
+        depthTex = src.scenePass.enabled ? src.scenePass.depthTexture : null;
+        this.uniforms.tDepth.value = depthTex ?? null;
+      }
+      if (src.camera) {
+        this.uniforms.uNear.value = src.camera.near;
+        this.uniforms.uFar.value = src.camera.far;
+      }
+      if (!this._explicitFocus && src.water && Number.isFinite(src.water.focus) && src.water.focus > 0.05) {
+        this.uniforms.uFocus.value = src.water.focus;
+      }
+      if (src.water && Number.isFinite(src.water.scale) && src.water.scale > 1.8) {
+        // Suppress gameplay DoF during macro-to-micro intro descent until arrival at cell scale.
+        scaleOk = false;
+      }
+      if (src.cellPass && src.cellPass.enabled && src.cellPass.target?.texture) {
+        const hb = src.cellPass.heroBounds;
+        const hasHero = hb && hb.z > hb.x && hb.w > hb.y;
+        this.uniforms.tCells.value = hasHero ? src.cellPass.target.texture : null;
+        if (hasHero) this.uniforms.uCellMaskBounds.value.copy(hb);
+        this.uniforms.uHasCellMask.value = hasHero ? 1.0 : 0.0;
+      } else {
+        this.uniforms.uHasCellMask.value = 0.0;
+      }
+    }
+
+    // Guard against WebGL2 FBO feedback loop when another pass (e.g. Intro VeilPass) follows LensPass.
+    const target = this.renderToScreen ? null : writeBuffer;
+    const feedbackLoop = Boolean(depthTex && target && target.depthTexture === depthTex);
+    if (feedbackLoop) {
+      this.uniforms.tDepth.value = null;
+      this.uniforms.uDofEnabled.value = 0.0;
+    } else {
+      this.uniforms.uDofEnabled.value = this._dofRequested && scaleOk && depthTex ? 1.0 : 0.0;
+    }
+
     super.render(renderer, writeBuffer, readBuffer, deltaTime, maskActive);
+
+    if (feedbackLoop) {
+      this.uniforms.tDepth.value = depthTex;
+    }
   }
 }
 
 // The scene's first render, remembering which depth texture it drew into, so later passes (the
-// particles in front of the cells) can be hidden behind opaque meshes.
+// particles in front of the cells and LensPass DoF) can read scene depth without extra renders.
 class ScenePass extends RenderPass {
   render(renderer, writeBuffer, readBuffer, deltaTime, maskActive) {
     super.render(renderer, writeBuffer, readBuffer, deltaTime, maskActive);
@@ -668,7 +943,7 @@ const QUALITY_TIERS = {
 
 // Builds the lean post-FX pipeline:
 //   scene (HDR, with depth) -> cells (CellPass) -> water in front of cells
-//   -> lightweight 2-mip FastBloomPass (toggleable) -> fused Output+LensPass (tone map + sRGB + grade).
+//   -> lightweight 2-mip FastBloomPass (toggleable) -> fused Output+DoF+LensPass (tone map + sRGB + grade).
 export function composeLook(composer, renderer, { scene, camera, cellPass = null, water = null } = {}) {
   const size = renderer.getDrawingBufferSize(new THREE.Vector2());
   const scenePass = new ScenePass(scene, camera);
@@ -679,6 +954,7 @@ export function composeLook(composer, renderer, { scene, camera, cellPass = null
   const bloom = new FastBloomPass(size, LOOK.bloom.strength, LOOK.bloom.radius, LOOK.bloom.threshold);
   composer.addPass(bloom);
   const lens = new LensPass();
+  lens._bindAutoSources({ scenePass, camera, cellPass, water });
   composer.addPass(lens);
   applyLook(renderer, { cellPass, bloom, lens });
 
@@ -700,6 +976,15 @@ export function composeLook(composer, renderer, { scene, camera, cellPass = null
       bloom.enabled = cfg.bloom;
       if (cellPass) cellPass.quality = cfg.quality;
     },
+    setFocusDistance(dist, slab = null) {
+      lens.setFocusDistance(dist, slab);
+    },
+    setDepthTexture(tex, near, far) {
+      lens.setDepthTexture(tex, near, far);
+    },
+    setDofEnabled(enabled) {
+      lens.setDofEnabled(enabled);
+    },
     pulseHit(strength = 0.65) {
       const s = THREE.MathUtils.clamp(strength, 0, 1);
       if (s > lens.uniforms.uHitPulse.value) lens.uniforms.uHitPulse.value = s;
@@ -707,8 +992,8 @@ export function composeLook(composer, renderer, { scene, camera, cellPass = null
     setNight(night) {
       const n = THREE.MathUtils.clamp(night, 0, 1);
       envUniforms.uNight.value = n;
-      // Lower bloom threshold smoothly at night (1.45 -> ~0.70) so bioluminescence gains velvety halation.
-      bloom.threshold = LOOK.bloom.threshold * (1 - 0.52 * n);
+      // Lower bloom threshold smoothly at night (1.42 -> ~0.62) so bioluminescence gains velvety halation.
+      bloom.threshold = LOOK.bloom.threshold * (1 - 0.56 * n);
     },
   };
   return look;

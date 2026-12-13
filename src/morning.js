@@ -37,16 +37,16 @@ const POSES = ['hug', 'wipe', 'lean'];
 const JOINTS = Object.keys(POSE.hug);
 const SOB_JOINTS = ['shoulder', 'head', 'hair', 'elbow'];
 // The capsules: [from, radius, to, radius]. The trunk in two (so the back rounds), the neck, a
-// thigh, a shin, a foot (these six melt into one mass), then the near arm in two (kept distinct).
+// thigh, a shin, a foot (joined with a crisp 36 mm smin), then the near arm in two (kept distinct).
 const CAPS = [
-  ['pelvis', 86, 'back', 78],
-  ['back', 78, 'shoulder', 68],
-  ['shoulder', 48, 'head', 40],
-  ['pelvis', 60, 'knee', 52],
-  ['knee', 50, 'ankle', 37],
-  ['ankle', 36, 'toe', 27],
-  ['shoulder', 38, 'elbow', 32],
-  ['elbow', 31, 'hand', 27],
+  ['pelvis', 76, 'back', 70],
+  ['back', 70, 'shoulder', 60],
+  ['shoulder', 38, 'head', 33],
+  ['pelvis', 54, 'knee', 46],
+  ['knee', 44, 'ankle', 33],
+  ['ankle', 32, 'toe', 24],
+  ['shoulder', 34, 'elbow', 28],
+  ['elbow', 27, 'hand', 23],
 ];
 
 export class ChildFigure {
@@ -99,9 +99,9 @@ export class ChildFigure {
     }
     u.uSitA.value[8].w = 0;
     const h = this.at('head');
-    u.uSitHead.value.set(h.x, h.y, h.z, 102);
+    u.uSitHead.value.set(h.x, h.y, h.z, 94);
     const hr = this.at('hair');
-    u.uSitHair.value.set(hr.x, hr.y, hr.z, 44);
+    u.uSitHair.value.set(hr.x, hr.y, hr.z, 42);
     // The brass loupe in the lap, on the near side, between the chest and the thighs.
     const g = _w.set(0, 0, 0).add(this.j.pelvis).lerp(this.j.knee, 0.55).add(_t.set(10, 30, -60)).applyMatrix4(this._m);
     u.uSitGlint.value.set(g.x, g.y, g.z, this.glint);
@@ -233,6 +233,9 @@ export class Morning {
     this.timeScale = 1;
     this.world = 0;
     this.done = false;
+    this.ended = false;
+    this.fallRim = false;
+    this.hidden = [];
     this.parallax = new THREE.Vector2();
     this.cam = { d: CAM.start.d, el: CAM.start.el, az: CAM.start.az, look: new THREE.Vector3(), up: new THREE.Vector3(0, 1, 0) };
     this.bead = PRE.c.clone();
@@ -306,11 +309,17 @@ export class Morning {
   // ------------------------------------------------------------------------------- start
   start() {
     const g = this.garden;
+    if (!g) return;
+    this.ended = false;
+    this.done = false;
+    this.fallRim = false;
     g.setMorning(true);
     g.setTearBead(PRE.c, PRE.r);
     g.setFall(null);
     g.setSatellite(null);
     g.setMerge(null);
+    g.setRim(g.fallIndex, 0);
+    g.setRim(g.fallIndex + 1, 0);
     g.u.uChild.value = 0;
     g.u.uSit.value = 1;
     g.loupeOn = false;
@@ -345,6 +354,7 @@ export class Morning {
   step(real) {
     const t = this.intro.t;
     const g = this.garden;
+    if (!g) return;
     this.timeScale = this.scaleAt(t);
     const w = this.worldAt(t);
     const dw = Math.max(w - (this.world ?? w), 0);
@@ -364,20 +374,18 @@ export class Morning {
   stepLook(t) {
     const g = this.garden;
     const up = smooth(M.rise, M.loupeIn, t); // the rise toward the hub's own settings
-    // Dawn brightens as the image opens; the low views a little darker than the hub (they look
-    // into the sky). Through the rise the pale blade fills the frame: the exposure holds, and comes
-    // up to the hub's only as the dark ground round the leaf comes into view (the hub's exposure is
-    // balanced for that ground), so the light never flares on the way up.
+    // Dawn brightens softly as the image opens; natural backlit exposure holds through the low views
+    // and eases smoothly into the hub's 1.22 balance as the dark ground around the leaf appears.
     const expoUp = smooth(M.loupeIn, M.end - 0.4, t);
-    const low = 0.66 + 0.1 * smooth(M.reveal, 8, t);
+    const low = 0.70 + 0.12 * smooth(M.reveal, 8, t);
     g.expo = low * (1 - expoUp) + 1.22 * expoUp;
     g.farGain = 0.8 + (0.37 - 0.8) * up;
-    // A firmer curve for the low views (dawn light across the leaf has depth), held through the
-    // rise; the hub's own once the hub's frame is nearly there.
+    // Natural dawn contrast curve: preserves atmospheric shadow detail in the silhouetted child and
+    // arched trichomes, settling cleanly to the hub's 0.24 curve as the loupe arrives.
     const lu = this.intro.look?.lens?.uniforms;
-    if (lu) lu.uContrast.value = 0.36 + (0.32 - 0.36) * up + (0.24 - 0.32) * smooth(M.loupeIn + 1, M.end - 0.3, t);
-    // The silver sheen of the hairs builds at grazing angles: let in only once the view is steep.
-    g.u.uGraze.value = 0.1 + 0.9 * smooth(M.rise + 3, M.rise + 5.5, t);
+    if (lu) lu.uContrast.value = 0.32 + (0.28 - 0.32) * up + (0.24 - 0.28) * smooth(M.loupeIn + 1, M.end - 0.3, t);
+    // The silver sheen of the hairs builds at grazing angles: subtle across the low blade, full overhead.
+    g.u.uGraze.value = 0.18 + 0.82 * smooth(M.rise + 3, M.rise + 5.5, t);
     g.u.uYard.value = 1 - smooth(M.rise + 2.5, M.loupeIn + 1.5, t);
     // The child leans in: the sky dims (15% at most) and the top of the frame darkens; then, as we
     // come up into their gaze, they lean in close over the leaf and the sky dims by 15%, a visible
@@ -575,7 +583,7 @@ export class Morning {
 
   // Shot 3: the loupe slides in from the bottom edge, held by the fingertips, and settles over the
   // bead as in the hub's own arrival (the same path), so the last frame is the hub's first.
-  stepLoupe(t) {
+  stepLoupe(t, real = 1 / 60) {
     const g = this.garden;
     const h = this.intro.hub;
     const s = smoother((t - M.loupeIn) / (M.loupeSettle - M.loupeIn));
@@ -594,7 +602,7 @@ export class Morning {
     h.loupe.set(_d.x, 0, _d.z);
     h.d = _d.y;
     h.dGoal = 23;
-    h.tremor = (h.tremor ?? 0) + 1 / 60;
+    h.tremor = (h.tremor ?? 0) + real;
     g.loupePos.set(_d.x, this.bead.y + _d.y, _d.z);
     // The focus pulls onto the glass as it arrives (its engraving reads as it glints), then back
     // through it to the bead.
@@ -607,6 +615,7 @@ export class Morning {
   // Shot 0's veil: black, the dawn gradient, the point of light on the bead's highlight; then the
   // image opens round it. Reduced motion's crossfades let down here.
   stepVeil(t, real) {
+    if (!this.intro.veil) return;
     const v = this.intro.veil.uniforms;
     v.uGrad.value = smooth(M.gradient, 2.6, t);
     v.uPoint.value = smooth(M.point, 3.3, t) * (1 - smooth(4.6, 6.0, t));
@@ -628,34 +637,51 @@ export class Morning {
 
   // Leaves the Garden as the hub expects it: the merged bead, no yard, the hub's grade.
   end() {
-    const g = this.garden;
-    if (!g || this.done && this.ended) return;
+    if (this.ended) return;
     this.ended = true;
-    for (const i of this.hidden ?? []) g.setBeadInstance(i, g.beads[i].c, g.beads[i].r);
-    this.hidden = [];
-    const lu = this.intro.look?.lens?.uniforms;
+    const g = this.garden;
+    if (g) {
+      for (const i of this.hidden ?? []) {
+        if (g.beads[i]) g.setBeadInstance(i, g.beads[i].c, g.beads[i].r);
+      }
+      this.hidden = [];
+      g.setMorning(false);
+      const Rm = Math.cbrt(PRE.r ** 3 + TEAR_R ** 3);
+      g.setTearBead(_c.set(0, PRE.c.y + (Rm - PRE.r), 0), Rm);
+      g.setFall(null);
+      g.setSatellite(null);
+      g.setMerge(null);
+      g.setRim(g.fallIndex, 0);
+      g.setRim(g.fallIndex + 1, 0);
+      g.dof.A = 0;
+      g.shadeTop = 0;
+      g.farSigma1080 = null;
+      g.farGain = 0.37;
+      g.expo = 1.22;
+      g.leafPupil = null;
+      g.u.uGraze.value = 1;
+      g.u.uYard.value = 0;
+      g.u.uSit.value = 0;
+      g.u.uChild.value = 1;
+      g.schlieren = 0.5;
+      g.camera.up.set(0, 0, 1);
+    }
+    const lu = this.intro?.look?.lens?.uniforms;
     if (lu) lu.uContrast.value = 0.24;
-    g.setMorning(false);
-    g.setTearBead(_c.set(0, PRE.c.y + (Math.cbrt(PRE.r ** 3 + TEAR_R ** 3) - PRE.r), 0), Math.cbrt(PRE.r ** 3 + TEAR_R ** 3));
-    g.setFall(null);
-    g.setSatellite(null);
-    g.setMerge(null);
-    g.dof.A = 0;
-    g.shadeTop = 0;
-    g.farSigma1080 = null;
-    g.farGain = 0.37;
-    g.leafPupil = null;
-    g.u.uGraze.value = 1;
-    g.u.uYard.value = 0;
-    g.u.uSit.value = 0;
-    g.u.uChild.value = 1;
-    g.schlieren = 0.5;
-    g.camera.up.set(0, 0, 1);
+    const vu = this.intro?.veil?.uniforms;
+    if (vu) {
+      vu.uHold.value = 0;
+      vu.uFarTone.value.set(0.32, 0.38, 0.37);
+    }
     this.timeScale = 1;
     this.done = true;
   }
 
-  dispose() {}
+  dispose() {
+    if (!this.ended) this.end();
+    this.garden = null;
+    this.intro = null;
+  }
 }
 
 const _zero = new THREE.Vector2();
@@ -671,13 +697,14 @@ const _d = new THREE.Vector3();
 //   onHub(intro)          the hub has taken over (the morning ended, or was skipped);
 //   onDive(source, intro) the player dives from the hub; return true to run the dive yourself (the
 //                         hub holds until you call intro.finish());
+//   onFinish(intro)       called once the replay dive or skip finishes and gameplay resumes;
+//   preserveWorld (false) pass true from mid-game Codex replay to restore live camera/hero intact;
 //   replay (true)         otherwise the dive is the 3 s replay dive (story §5.3): straight into the
-//                         game at the crossing, never the first launch's MicroIntro scenes (the walled
-//                         hero, the salt front, shot 6: the lineage's cell is already soft);
+//                         game at the crossing, never the first launch's MicroIntro scenes;
 //   autoDive (false)      the glass waits in the hub for the player;
-//   audio                 the first launch's IntroAudio, if it still plays (its tide): it gives way.
-// Returns the Intro, which the game loop drives while `intro.active`. Call it from the page's click
-// (or key) handler: it starts at once, with no pre-roll, and the sound starts inside that gesture.
-export function playFirstMorning(deps) {
+//   preroll (false)       starts immediately inside a click/key gesture (pass true for ?morning boot);
+//   audio                 an earlier IntroAudio, if it still plays: it fades out gracefully.
+// Returns the Intro, which the game loop drives while `intro.active`.
+export function playFirstMorning(deps = {}) {
   return new Intro({ preroll: false, autoDive: false, replay: true, ...deps, Morning });
 }

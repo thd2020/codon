@@ -261,7 +261,8 @@ export const FLOW_GLSL = /* glsl */ `
   }
 `;
 
-// Interior objects: warp a world-space position through the cell's body space.
+// Interior objects: warp a world-space position through the cell's body space, and apply exact
+// inverse-transpose normal correction for anisotropic uForm.xyz stretch (e.g. Sheet 0.56 Y / 1.48 X).
 export const BODY_WARP_GLSL = /* glsl */ `
   uniform mat4 uBody;
   uniform mat4 uBodyInv;
@@ -269,6 +270,11 @@ export const BODY_WARP_GLSL = /* glsl */ `
     vec4 pb = uBodyInv * wp;
     pb.xyz = flowWarp(pb.xyz);
     return uBody * pb;
+  }
+  vec3 bodyWarpNormal(vec3 wn) {
+    vec3 nb = mat3(uBodyInv) * wn;
+    nb /= max(uForm.xyz, vec3(0.05));
+    return normalize(mat3(uBody) * nb + vec3(1e-6));
   }
 `;
 
@@ -328,7 +334,7 @@ const organicVertex = /* glsl */ `
         float distMask = smoothstep(0.0, 1.4, max(p.z, 0.0));
         float flAmp = min(uTremble * 0.45, 0.012) * distMask;
         p.x += (sin(p.z * 7.5 - uTime * 7.8 + ph) * 0.6 + sin(p.z * 16.0 - uTime * 13.5 + ph * 1.7) * 0.4) * flAmp;
-        p.y += (cos(p.z * 6.8 - uTime * 6.9 + ph * 1.3) * 0.6 + cos(p.z * 14.5 - uTime * 12.2 + ph) * 0.4) * flAmp;
+        p.y += (cos(p.z * 6.8 - uTime * 6.9 + ph * 1.3) * 0.6 + cos(p.z * 14.5 - uTime * 12.2 + ph * 1.3) * 0.4) * flAmp;
       #else
         float rLen = length(p);
         vec3 pn = rLen > 1e-5 ? p / rLen : n;
@@ -351,17 +357,26 @@ const organicVertex = /* glsl */ `
         sin(uTime * 2.7 + hash1(id + 1.7) * 40.0),
         sin(uTime * 3.7 + hash1(id + 3.1) * 40.0)) * uJitter;
       vec4 wp = modelMatrix * (instanceMatrix * vec4(p, 1.0) + vec4(jitter, 0.0));
-      n = mat3(instanceMatrix) * n;
+      vec3 c0 = instanceMatrix[0].xyz;
+      vec3 c1 = instanceMatrix[1].xyz;
+      vec3 c2 = instanceMatrix[2].xyz;
+      vec3 invS2 = vec3(
+        1.0 / max(dot(c0, c0), 1e-8),
+        1.0 / max(dot(c1, c1), 1e-8),
+        1.0 / max(dot(c2, c2), 1e-8)
+      );
+      n = mat3(instanceMatrix) * (n * invS2);
     #else
       vec4 wp = modelMatrix * vec4(p, 1.0);
     #endif
     #ifdef BEND
       wp.xyz += uBend * smoothstep(uBendRange.x, uBendRange.y, position.z);
     #endif
+    vN = normalize(mat3(modelMatrix) * n + vec3(1e-6));
     #ifdef FLOW
       wp = bodyWarp(wp);
+      vN = bodyWarpNormal(vN);
     #endif
-    vN = normalize(mat3(modelMatrix) * n);
     vV = cameraPosition - wp.xyz;
     #ifdef USE_INSTANCING_COLOR
       vColor = instanceColor;
@@ -376,6 +391,9 @@ const organicVertex = /* glsl */ `
     #include <fog_vertex>
   }
 `;
+
+const DEFAULT_ENV_BREATH = { value: 0.5 };
+const DEFAULT_ENV_PULSE = { value: 0.0 };
 
 const organicFragment = /* glsl */ `
   #include <common>
@@ -398,6 +416,8 @@ const organicFragment = /* glsl */ `
   uniform float uBumpScale;
   uniform float uPulse;
   uniform float uOpacity;
+  uniform float uEnvBreath;
+  uniform float uEnvPulse;
   #ifdef NEAR_FADE
     uniform vec2 uNearFade;
     varying float vDepth;
@@ -452,10 +472,11 @@ const organicFragment = /* glsl */ `
       grain = b0;
     }
 
-    float facing = clamp(abs(dot(n, v)), 0.0, 1.0);
-    float rim = 1.0 - facing;
+    float facing = clamp(abs(dot(n, v)), 1e-4, 1.0);
+    float rim = clamp(1.0 - facing, 1e-4, 1.0);
     float wrap = dot(n, uSunDir) * 0.5 + 0.5;
     float lightScale = clamp(uLight, 0.06, 1.25);
+    float bioBreath = 1.0 + (uEnvBreath - 0.5) * 0.09 + uEnvPulse * 0.07;
 
     // Wet-mount hemisphere dome fill + soft directional solar wrap (no flat ambient wash).
     vec3 hemi = mix(uDeep, uSky, clamp(n.y * 0.5 + 0.5, 0.0, 1.0));
@@ -466,11 +487,11 @@ const organicFragment = /* glsl */ `
     vec3 c = alb * (amb + diff);
 
     // Directional backlit Subsurface Scattering + translucent edge transmission.
-    float backScatter = pow(clamp(dot(-v, uSunDir), 0.0, 1.0), 2.5);
+    float backScatter = pow(clamp(dot(-v, uSunDir), 1e-4, 1.0), 2.5);
     vec3 sssTint = uUseSssColor > 0.5
       ? uSssColor
       : mix(vColor, vColor * vec3(1.18, 1.03, 0.80) + vec3(0.06, 0.04, 0.015), 0.5);
-    float sssFactor = (backScatter * (0.38 + 0.62 * pow(rim, 1.25)) + pow(rim, 1.85) * 0.44);
+    float sssFactor = (backScatter * (0.38 + 0.62 * pow(rim, 1.25)) + pow(rim, 1.85) * 0.44) * bioBreath;
     c += sssTint * sssFactor * uSssStrength * uTranslucency * (0.30 + 0.85 * lightScale + 0.28 * uNight);
 
     // Nomarski DIC optical relief: asymmetric phase-sheared micro-contrast without outlines.
@@ -481,10 +502,10 @@ const organicFragment = /* glsl */ `
     float fres = 0.025 + 0.975 * pow(rim, 3.8);
     vec3 rdir = reflect(-v, n);
     vec3 reflDome = mix(uDeep, uSky, clamp(rdir.y * 0.5 + 0.5, 0.0, 1.0));
-    c += reflDome * fres * (0.32 * lightScale + 0.24 * uNight) * (0.42 + 0.58 * uTranslucency);
+    c += reflDome * fres * (0.32 * lightScale + 0.24 * uNight) * (0.42 + 0.58 * uTranslucency) * (0.96 + 0.08 * uEnvBreath);
 
     // Subtle biochemical self-luminosity, heightened gently at night.
-    c += vColor * (uGlow * (0.85 + uNight * (0.95 + 1.45 * uEmit)));
+    c += vColor * (uGlow * (0.85 + uNight * (0.95 + 1.45 * uEmit))) * bioBreath;
     c *= uPulse;
     gl_FragColor = vec4(c, 1.0);
     #include <tonemapping_fragment>
@@ -552,6 +573,8 @@ export function organicMaterial({
   uniforms.uLight = envUniforms.uLight;
   uniforms.uNight = envUniforms.uNight;
   uniforms.uEmit = envUniforms.uEmit;
+  uniforms.uEnvBreath = envUniforms.uBreath ?? DEFAULT_ENV_BREATH;
+  uniforms.uEnvPulse = envUniforms.uPulse ?? DEFAULT_ENV_PULSE;
   Object.assign(uniforms, shapeUniforms(shape));
   const defines = {};
   if (bend) defines.BEND = '';
@@ -562,16 +585,25 @@ export function organicMaterial({
 
 // ---------------------------------------------------------------------------------------------
 // tokenMaterial: for InstancedMesh of small spheres that are metabolites, ions and sparks.
-// Soft refractive micro-bead falloff with subtle Brownian micro-quiver, glowing core, and delicate
-// phase-bright rim so beads read as suspended translucent molecules rather than solid candy balls.
+// Soft refractive micro-droplet falloff with subtle Brownian micro-quiver, honey-champagne core,
+// and delicate phase-bright Fresnel rim so water motes & intracellular beads read as suspended
+// translucent molecules rather than harsh solid dots.
+// CRITICAL: preserves the 4 exact shader patch substrings required by metabolism.js:563-567.
 // ---------------------------------------------------------------------------------------------
-export function tokenMaterial({ shape = null } = {}) {
-  const uniforms = THREE.UniformsUtils.merge([THREE.UniformsLib.fog, {}]);
+export function tokenMaterial({ shape = null, softDroplet = false } = {}) {
+  const uniforms = THREE.UniformsUtils.merge([
+    THREE.UniformsLib.fog,
+    { uDroplet: { value: softDroplet ? 1 : 0 } },
+  ]);
   uniforms.uTime = clock.uTime;
   uniforms.uNight = envUniforms.uNight;
   uniforms.uLight = envUniforms.uLight;
   uniforms.uSunDir = envUniforms.uSunDir;
+  uniforms.uSunColor = envUniforms.uSunColor;
   uniforms.uSky = envUniforms.uSky;
+  uniforms.uDeep = envUniforms.uDeep;
+  uniforms.uEnvBreath = envUniforms.uBreath ?? DEFAULT_ENV_BREATH;
+  uniforms.uEnvPulse = envUniforms.uPulse ?? DEFAULT_ENV_PULSE;
   Object.assign(uniforms, shapeUniforms(shape));
   return new THREE.ShaderMaterial({
     uniforms,
@@ -601,6 +633,9 @@ export function tokenMaterial({ shape = null } = {}) {
           wp = bodyWarp(wp);
         #endif
         vN = normalize(mat3(modelMatrix) * mat3(instanceMatrix) * normal);
+        #ifdef FLOW
+          vN = bodyWarpNormal(vN);
+        #endif
         vV = cameraPosition - wp.xyz;
         #ifdef USE_INSTANCING_COLOR
           vColor = instanceColor;
@@ -617,24 +652,45 @@ export function tokenMaterial({ shape = null } = {}) {
       uniform float uNight;
       uniform float uLight;
       uniform vec3 uSunDir;
+      uniform vec3 uSunColor;
       uniform vec3 uSky;
+      uniform vec3 uDeep;
+      uniform float uDroplet;
+      uniform float uEnvBreath;
+      uniform float uEnvPulse;
       varying vec3 vN; varying vec3 vV; varying vec3 vColor;
       void main() {
         vec3 n = normalize(vN);
         vec3 v = normalize(vV);
-        float facing = clamp(abs(dot(n, v)), 0.0, 1.0);
-        float rim = 1.0 - facing;
+        float facing = clamp(abs(dot(n, v)), 1e-4, 1.0);
+        float rim = clamp(1.0 - facing, 1e-4, 1.0);
         float sunSide = 0.5 + 0.5 * dot(n, uSunDir);
         vec3 c = vColor * (0.55 + 0.75 * pow(facing, 1.2));
-        // Translucent refractive bead modulation: gentle directional light + delicate phase-bright edge.
-        c *= 0.84 + 0.18 * sunSide;
-        c += mix(vColor, uSky + vec3(0.18), 0.45) * pow(rim, 2.7) * (0.28 + 0.22 * uLight);
-        c *= 1.0 + uNight * 0.36;
-        gl_FragColor = vec4(c, 1.0);
+        // Translucent backlit honey-champagne refractive micro-droplet & pearl optics.
+        float backLit = pow(clamp(dot(-v, uSunDir), 1e-4, 1.0), 2.2);
+        float breath = 1.0 + (uEnvBreath - 0.5) * 0.08 + uEnvPulse * 0.09;
+        vec3 waterEnv = mix(uDeep, uSky, clamp(n.y * 0.5 + 0.5, 0.0, 1.0));
+        vec3 phaseRim = mix(vColor, mix(uSky, uSunColor, 0.45) + vec3(0.20), 0.54);
+        if (uDroplet > 0.5) {
+          vec3 honey = mix(c, c * vec3(1.01, 0.95, 0.85), 0.38);
+          vec3 glassCore = mix(waterEnv * 0.88, honey * (0.74 + 0.28 * sunSide), 0.48 + 0.36 * pow(facing, 0.85));
+          c = glassCore + phaseRim * (pow(rim, 2.35) * (0.36 + 0.28 * uLight) + backLit * 0.24 * (0.35 + 0.65 * uLight));
+          c *= mix(0.94, 0.62 + 0.16 * breath, uNight);
+          float alpha = clamp((0.24 + 0.52 * pow(facing, 0.72) + 0.32 * pow(rim, 2.2)) * smoothstep(0.0, 0.26, facing), 0.0, 0.84);
+          alpha *= mix(1.0, 0.76, uNight);
+          gl_FragColor = vec4(c, alpha);
+        } else {
+          c *= 0.85 + 0.17 * sunSide;
+          c += phaseRim * (pow(rim, 2.65) * (0.26 + 0.20 * uLight) + backLit * 0.14 * uLight);
+          c *= 1.0 + uNight * (0.26 * breath);
+          gl_FragColor = vec4(c, 1.0);
+        }
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
         #include <fog_fragment>
       }`,
+    transparent: Boolean(softDroplet),
+    depthWrite: !softDroplet,
     fog: true,
   });
 }

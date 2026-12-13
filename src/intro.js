@@ -39,7 +39,7 @@ export const hasMicroIntro = !!MicroIntroFound;
 
 const SEEN = 'codon.intro.seen';
 const CAPTIONS = 'codon.captions';
-const FONT = '"Avenir Next", "Futura", "Century Gothic", "Helvetica Neue", Inter, "DejaVu Sans", sans-serif';
+const FONT = '"Avenir Next", "Helvetica Neue", Inter, "DejaVu Sans", system-ui, -apple-system, sans-serif';
 
 // The authored timeline, in seconds of the opening clock (first launch, no input).
 const T = {
@@ -61,6 +61,7 @@ const T = {
 const CAP_MIN = 1.5; // the shortest time a caption stays up (s)
 const BAR_Y = 0.86; // the stepping scale bar's line, as a share of the window's height from the top
 const DIVE = { sink: 3.0, push: 8.0, skin: 9.65, cross: 10.0, flashUp: 0.35, flashDown: 0.35 };
+const CROSS_FLASH_PEAK = 0.62;
 const SKIN = { start: 9.35, end: 0.42, last: 0.27 }; // distance from the skin (mm): start of the push, its end, the last approach
 const H_END = 11.5; // eye above the bead when the glass fills the frame
 const D_END = 10.5; // the glass above the bead then
@@ -84,9 +85,9 @@ const logLerp = (a, b, t) => Math.exp(Math.log(a) + (Math.log(b) - Math.log(a)) 
 const ease = (dt, tau) => 1 - Math.exp(-dt / Math.max(tau, 1e-4));
 
 // ------------------------------------------------------------------------------ the veil
-// Display space, the last pass: black, the dawn gradient and the point of light before the image;
-// the iris that opens the image round the point; crossfades (reduced motion); the crossing flash
-// (ramped over at least 0.3 s, at most 0.9 of white); the skip blink (a soft dip, not a flash).
+// Display space, the last pass: dawn gradient and the point of light before the image;
+// the iris that opens the image round the point; crossfades (reduced motion); the crossing bloom
+// (silky pearlescent sea-glass refraction veil, capped softly at ~0.62); the skip blink.
 const veilFragment = /* glsl */ `
   uniform sampler2D tDiffuse, tHold;
   uniform float uGrad, uPoint, uReveal, uFlash, uHold, uDim, uAspect, uTime;
@@ -94,7 +95,23 @@ const veilFragment = /* glsl */ `
   uniform vec3 uFarTone;
   varying vec2 vUv;
   void main() {
-    vec3 scene = texture2D(tDiffuse, vUv).rgb;
+    vec2 dc = (vUv - 0.5) * vec2(uAspect, 1.0);
+    float rc = length(dc);
+    float fl = clamp(uFlash, 0.0, 0.70);
+    float ripple = 0.0;
+    vec3 scene;
+    if (fl > 0.001) {
+      // Subtle radial meniscus refraction ripple as the eye crosses the water skin.
+      vec2 rDir = dc / max(rc, 1e-4);
+      ripple = sin(rc * 18.0 - uTime * 8.5) * 0.5 + 0.5;
+      float disp = fl * 0.014 * smoothstep(0.05, 0.88, rc) * (0.65 + 0.35 * ripple);
+      vec2 uvR = clamp(vUv - rDir * (disp * 1.16), vec2(0.001), vec2(0.999));
+      vec2 uvG = clamp(vUv - rDir * disp, vec2(0.001), vec2(0.999));
+      vec2 uvB = clamp(vUv - rDir * (disp * 0.82), vec2(0.001), vec2(0.999));
+      scene = vec3(texture2D(tDiffuse, uvR).r, texture2D(tDiffuse, uvG).g, texture2D(tDiffuse, uvB).b);
+    } else {
+      scene = texture2D(tDiffuse, vUv).rgb;
+    }
     vec2 d = (vUv - uPointPos) * vec2(uAspect, 1.0);
     float r = length(d);
     // Before the image: a blue-lilac dawn gradient, lighter toward the top, with a slow breath.
@@ -117,8 +134,13 @@ const veilFragment = /* glsl */ `
     col = mix(col, texture2D(tHold, vUv).rgb, uHold);
     // The blink: the light dips toward deep lilac.
     col = mix(col, col * vec3(0.32, 0.3, 0.42), uDim);
-    col = mix(col, vec3(1.0), clamp(uFlash, 0.0, 0.9));
-    gl_FragColor = vec4(col, 1.0);
+    // Silky pearlescent sea-glass refraction bloom across the meniscus (never harsh white flash).
+    if (fl > 0.001) {
+      vec3 pearl = mix(vec3(0.84, 0.94, 0.92), vec3(0.91, 0.97, 0.95), (1.0 - smoothstep(0.0, 0.95, rc)) * 0.48 + 0.16 * ripple);
+      float bloomK = fl * (0.88 + 0.12 * (1.0 - smoothstep(0.12, 0.92, rc)));
+      col = mix(col, max(col * 0.45 + pearl * 0.58, pearl), bloomK);
+    }
+    gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
   }
 `;
 
@@ -233,57 +255,189 @@ function el(tag, style, parent, html) {
   return e;
 }
 
+function makePreDitherUrl() {
+  try {
+    const c = document.createElement('canvas');
+    c.width = 64;
+    c.height = 64;
+    const ctx = c.getContext?.('2d');
+    if (!ctx) return '';
+    const img = ctx.createImageData(64, 64);
+    const d = img.data;
+    let s = 0x9e3779b9;
+    const next = () => {
+      s = (Math.imul(s ^ (s >>> 15), 0x85ebca6b) + 0x27d4eb2d) >>> 0;
+      return s / 4294967296;
+    };
+    for (let i = 0; i < d.length; i += 4) {
+      // Triangular-distribution fine grain so dark 8-bit radial gradients never band.
+      const v = Math.round(((next() + next()) * 0.5) * 255);
+      d[i] = v;
+      d[i + 1] = v;
+      d[i + 2] = v;
+      d[i + 3] = 255;
+    }
+    ctx.putImageData(img, 0, 0);
+    return c.toDataURL('image/png');
+  } catch {
+    return '';
+  }
+}
+
 class IntroUI {
-  constructor(iconUrl) {
-    const halo = '0 0 1px rgb(248 246 240), 0 0 3px rgb(248 246 240), 0 0 7px rgb(248 246 240 / 0.75)';
-    this.root = el('div', { position: 'fixed', inset: '0', pointerEvents: 'none', zIndex: 20, fontFamily: FONT, color: '#2b2340' }, document.body);
+  constructor(_iconUrl) {
+    const capShadow = '0 1px 4px rgba(4, 10, 16, 0.82), 0 0 12px rgba(4, 10, 16, 0.48)';
+    this.root = el('div', { position: 'fixed', inset: '0', pointerEvents: 'none', zIndex: 20, fontFamily: FONT, color: '#e6f0ee' }, document.body);
     this.root.className = 'codon-intro';
-    // Pre-roll.
+    el('style', {}, this.root, `
+      @keyframes codon-pre-breath {
+        0%, 100% { transform: scale(0.975); opacity: 0.72; }
+        38% { transform: scale(1.032); opacity: 0.96; }
+      }
+      @keyframes codon-pre-halo {
+        0%, 100% { transform: scale(0.95); opacity: 0.24; }
+        38% { transform: scale(1.07); opacity: 0.52; }
+      }
+      @keyframes codon-pre-glow {
+        0%, 100% { opacity: 0.46; }
+        38% { opacity: 0.82; }
+      }
+      @keyframes codon-pre-enter {
+        0%, 100% { opacity: 0.24; }
+        38% { opacity: 0.40; }
+      }
+      .codon-intro-ring { animation: codon-pre-breath 8s cubic-bezier(0.37, 0, 0.63, 1) infinite; transform-origin: center; }
+      .codon-intro-halo { animation: codon-pre-halo 8s cubic-bezier(0.37, 0, 0.63, 1) infinite; transform-origin: center; }
+      .codon-intro-warm { animation: codon-pre-glow 8s cubic-bezier(0.37, 0, 0.63, 1) infinite; }
+      .codon-intro-enter { animation: codon-pre-enter 8s cubic-bezier(0.37, 0, 0.63, 1) infinite; }
+      @media (prefers-reduced-motion: reduce) {
+        .codon-intro-ring, .codon-intro-halo, .codon-intro-warm, .codon-intro-enter { animation: none !important; }
+      }
+    `);
+
+    // Breathing twilight-to-dawn pre-roll: dithered radial warmth + translucent hairline C-cell ring + tracked wordmark.
     this.pre = el('div', {
-      position: 'absolute', inset: '0', background: '#000', display: 'none', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '22px',
-      pointerEvents: 'auto', cursor: 'pointer', transition: 'opacity 0.5s ease', opacity: '1',
+      position: 'absolute', inset: '0',
+      background: 'radial-gradient(ellipse 68% 58% at 50% 48%, rgba(26, 40, 52, 0.56) 0%, rgba(10, 19, 27, 0.88) 50%, #050a0f 100%)',
+      backgroundColor: '#050a0f',
+      display: 'none', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '18px',
+      pointerEvents: 'auto', cursor: 'pointer', transition: 'opacity 0.65s cubic-bezier(0.22, 1, 0.36, 1)', opacity: '1',
+      overflow: 'hidden',
     }, this.root);
-    el('img', { width: '64px', height: '64px', borderRadius: '15px', opacity: '0.92' }, this.pre).src = iconUrl;
-    el('div', { color: 'rgba(236,232,244,0.78)', fontSize: '14px', letterSpacing: '0.06em' }, this.pre, 'click or press any key');
-    // The stepping scale bar.
-    // Placed by the middle of its line (setBar), so in the glide it can settle exactly onto the
-    // HUD's own 1 µm bar and hand over to it in place.
-    this.bar = el('div', { position: 'absolute', left: '50%', top: '86vh', transform: 'translate(-50%, -2.5px)', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '7px', opacity: '0', transition: 'opacity 0.6s ease' }, this.root);
+    this.pre.setAttribute('role', 'button');
+    this.pre.setAttribute('aria-label', 'Codon — Enter');
+    el('div', {
+      position: 'absolute', inset: '0', pointerEvents: 'none',
+      background: 'radial-gradient(ellipse 54% 44% at 62% 28%, rgba(214, 168, 138, 0.11) 0%, rgba(114, 152, 162, 0.06) 44%, transparent 74%)',
+    }, this.pre).className = 'codon-intro-warm';
+    const ditherUrl = makePreDitherUrl();
+    if (ditherUrl) {
+      el('div', {
+        position: 'absolute', inset: '0', pointerEvents: 'none',
+        backgroundImage: `url("${ditherUrl}")`,
+        backgroundRepeat: 'repeat',
+        opacity: '0.014',
+      }, this.pre);
+    }
+    el('div', { position: 'relative', width: '92px', height: '92px', display: 'flex', alignItems: 'center', justifyContent: 'center' }, this.pre,
+      `<svg width="92" height="92" viewBox="0 0 92 92" fill="none" aria-hidden="true">
+        <circle class="codon-intro-halo" cx="46" cy="46" r="40" stroke="rgba(186, 224, 218, 0.24)" stroke-width="0.9"/>
+        <g class="codon-intro-ring">
+          <circle cx="46" cy="46" r="30.5" stroke="rgba(230, 240, 238, 0.22)" stroke-width="0.9" stroke-dasharray="1.5 5.5"/>
+          <path d="M58.5 36.2 C54.8 33.4 50.4 32 45.2 32 C36.2 32 29.4 38.2 29.4 46 C29.4 53.8 36.2 60 45.2 60 C50.4 60 54.8 58.6 58.5 55.8"
+                stroke="rgba(226, 242, 239, 0.84)" stroke-width="1.45" stroke-linecap="round"/>
+          <path d="M56.2 38.4 C53.1 36.3 49.4 35.3 45.2 35.3 C38.1 35.3 32.8 40 32.8 46 C32.8 52 38.1 56.7 45.2 56.7 C49.4 56.7 53.1 55.7 56.2 53.6"
+                stroke="rgba(116, 212, 190, 0.42)" stroke-width="0.9" stroke-linecap="round"/>
+          <circle cx="46.2" cy="46" r="3.4" stroke="rgba(230, 240, 238, 0.72)" stroke-width="1.15" fill="rgba(116, 212, 190, 0.16)"/>
+          <circle cx="46.2" cy="46" r="1.2" fill="rgba(238, 246, 244, 0.92)"/>
+        </g>
+      </svg>`);
+    el('div', {
+      position: 'relative', color: 'rgba(230, 240, 238, 0.78)', fontSize: '13px', fontWeight: '300',
+      letterSpacing: '0.36em', paddingLeft: '0.36em', textTransform: 'lowercase',
+      textShadow: '0 1px 12px rgba(4, 10, 16, 0.6)',
+    }, this.pre, 'codon');
+    el('div', {
+      position: 'relative', marginTop: '-6px', color: 'rgba(230, 240, 238, 0.34)', fontSize: '10px', fontWeight: '300',
+      letterSpacing: '0.30em', paddingLeft: '0.30em', textTransform: 'lowercase',
+      opacity: '0.34', transition: 'opacity 0.5s ease',
+    }, this.pre, 'enter').className = 'codon-intro-enter';
+
+    // Stepping optical caliper scale bar: 1.5px hairline with end ticks, smoothly transitioning
+    // from dark slate on the sunlit leaf to etched optical ivory underwater (1:1 handoff to HUD).
+    this.bar = el('div', {
+      position: 'absolute', left: '50%', top: '86vh', transform: 'translate(-50%, -3px)',
+      display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '6px',
+      opacity: '0', transition: 'opacity 0.55s cubic-bezier(0.22, 1, 0.36, 1)',
+    }, this.root);
     this.barLine = el('div', {
-      height: '5px', borderRadius: '3px', background: 'linear-gradient(90deg, rgba(94,58,140,0) 0%, #5e3a8c 9%, #5e3a8c 91%, rgba(94,58,140,0) 100%)',
-      boxShadow: '0 0 6px rgba(248,246,240,0.95), 0 0 14px rgba(248,246,240,0.6)', width: '100px', transition: 'opacity 0.25s ease',
+      position: 'relative', height: '6px', width: '100px',
+      display: 'flex', alignItems: 'center', transition: 'opacity 0.25s ease',
     }, this.bar);
-    this.barLabel = el('div', { fontSize: '13px', fontWeight: '700', color: '#5e3a8c', textShadow: halo, letterSpacing: '0.02em', fontVariantNumeric: 'tabular-nums', transition: 'opacity 0.25s ease' }, this.bar);
-    // Captions: up to two lines at once (the newer below), each held at least CAP_MIN seconds; any
-    // more wait their turn.
-    this.cap = el('div', { position: 'absolute', left: '50%', bottom: '3.6vh', transform: 'translateX(-50%)', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '3px' }, this.root);
+    this.barRule = el('div', {
+      width: '100%', height: '1.5px', background: 'rgba(26, 40, 48, 0.82)',
+      boxShadow: '0 0 6px rgba(246, 249, 248, 0.48)', transition: 'background 0.45s ease, box-shadow 0.45s ease',
+    }, this.barLine);
+    const tickStyle = {
+      position: 'absolute', top: '0.5px', width: '1px', height: '5px',
+      background: 'rgba(26, 40, 48, 0.82)', transition: 'background 0.45s ease',
+    };
+    this.barTickL = el('div', { ...tickStyle, left: '0' }, this.barLine);
+    this.barTickR = el('div', { ...tickStyle, right: '0' }, this.barLine);
+    this.barLabel = el('div', {
+      fontSize: '11px', fontWeight: '400', color: 'rgba(26, 40, 48, 0.88)',
+      textShadow: '0 0 8px rgba(246, 249, 248, 0.58)', letterSpacing: '0.09em',
+      fontVariantNumeric: 'tabular-nums', transition: 'opacity 0.25s ease, color 0.45s ease, text-shadow 0.45s ease',
+    }, this.bar);
+
+    // Accessibility captions: cinema-ivory subtitles with clean dark drop shadow.
+    this.cap = el('div', { position: 'absolute', left: '50%', bottom: '3.6vh', transform: 'translateX(-50%)', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '4px' }, this.root);
     this.capLines = [0, 1].map(() => ({
-      node: el('div', { fontSize: '15px', fontStyle: 'italic', color: '#4f4366', textShadow: halo, opacity: '0', transition: 'opacity 0.4s ease', whiteSpace: 'nowrap', order: '0' }, this.cap),
+      node: el('div', {
+        fontSize: '14px', fontWeight: '400', letterSpacing: '0.02em', color: '#eef4f2',
+        textShadow: capShadow, opacity: '0', transition: 'opacity 0.4s ease', whiteSpace: 'nowrap', order: '0',
+      }, this.cap),
       until: 0,
       since: 0,
     }));
     this.capQueue = [];
     this.capOrder = 0;
-    // The hub's pictogram: a circle (the glass) and a scroll arrow.
-    this.picto = el('div', { position: 'absolute', opacity: '0', transition: 'opacity 1.2s ease', filter: 'drop-shadow(0 0 3px rgba(248,246,240,0.9))' }, this.root,
-      `<svg width="58" height="40" viewBox="0 0 58 40" fill="none">
-        <circle cx="16" cy="20" r="11" stroke="#5e3a8c" stroke-width="3" opacity="0.85"/>
-        <rect x="38" y="7" width="12" height="20" rx="6" stroke="#5e3a8c" stroke-width="2.6" opacity="0.85"/>
-        <circle cx="44" cy="13.5" r="1.8" fill="#5e3a8c"/>
-        <path d="M44 31 l-4 -3.5 h8 z" fill="#5e3a8c" opacity="0.85"/>
-        <path d="M44 3.2 l-4 3.2 h8 z" fill="#5e3a8c" opacity="0.85"/></svg>`);
-    // The skip ring.
+
+    // Hub optical focus cue: delicate 1px concentric focus ring & caliper ticks matching the brass loupe.
+    this.picto = el('div', {
+      position: 'absolute', opacity: '0', transition: 'opacity 1.2s ease',
+      filter: 'drop-shadow(0 1px 3px rgba(20, 28, 32, 0.28))',
+    }, this.root,
+      `<svg width="46" height="36" viewBox="0 0 46 36" fill="none">
+        <circle cx="17" cy="18" r="10.5" stroke="rgba(34, 46, 52, 0.72)" stroke-width="1"/>
+        <circle cx="17" cy="18" r="10.5" stroke="rgba(238, 244, 242, 0.42)" stroke-width="0.6" stroke-dasharray="2 3"/>
+        <line x1="17" y1="4.5" x2="17" y2="7.5" stroke="rgba(34, 46, 52, 0.65)" stroke-width="1"/>
+        <line x1="17" y1="28.5" x2="17" y2="31.5" stroke="rgba(34, 46, 52, 0.65)" stroke-width="1"/>
+        <line x1="3.5" y1="18" x2="6.5" y2="18" stroke="rgba(34, 46, 52, 0.65)" stroke-width="1"/>
+        <line x1="27.5" y1="18" x2="30.5" y2="18" stroke="rgba(34, 46, 52, 0.65)" stroke-width="1"/>
+        <line x1="37" y1="10" x2="37" y2="26" stroke="rgba(34, 46, 52, 0.56)" stroke-width="1"/>
+        <path d="M34.5 12.5 L37 9.5 L39.5 12.5" stroke="rgba(34, 46, 52, 0.72)" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+        <path d="M34.5 23.5 L37 26.5 L39.5 23.5" stroke="rgba(34, 46, 52, 0.72)" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+        <circle cx="37" cy="18" r="1.5" fill="rgba(34, 46, 52, 0.74)"/>
+      </svg>`);
+
+    // Delicate 1px optical hairline skip ring matching the brass loupe & cell silhouette.
     this.skip = el('div', { position: 'absolute', opacity: '0', transition: 'opacity 0.2s ease' }, this.root,
-      `<svg viewBox="0 0 100 100" width="100%" height="100%"><circle cx="50" cy="50" r="46" fill="none" stroke="rgba(248,246,240,0.85)" stroke-width="6"/>
-       <circle class="arc" cx="50" cy="50" r="46" fill="none" stroke="#5e3a8c" stroke-width="4" stroke-linecap="round" stroke-dasharray="289" stroke-dashoffset="289" transform="rotate(-90 50 50)"/></svg>`);
+      `<svg viewBox="0 0 100 100" width="100%" height="100%">
+        <circle class="track" cx="50" cy="50" r="48" fill="none" stroke="rgba(232, 240, 238, 0.26)" stroke-width="1.1"/>
+        <circle class="arc" cx="50" cy="50" r="48" fill="none" stroke="rgba(232, 242, 239, 0.90)" stroke-width="1.6" stroke-linecap="round" stroke-dasharray="301.6" stroke-dashoffset="301.6" transform="rotate(-90 50 50)"/>
+      </svg>`);
+    this.skipTrack = this.skip.querySelector('.track');
     this.skipArc = this.skip.querySelector('.arc');
+    this.barTheme = null;
+    this.skipTheme = null;
     this.label = null;
     this.was = {}; // the last value written to each style, so a frame writes only what changed
   }
 
   // Writes a style (or attribute, for `attr`) only when its value changes.
   put(node, key, value, attr = false) {
-    const k = `${node === this.skipArc ? 'a' : node === this.bar ? 'b' : node === this.barLine ? 'l' : node === this.picto ? 'p' : node === this.barLabel ? 'L' : 's'}.${key}`;
+    const k = `${node === this.skipArc ? 'a' : node === this.skipTrack ? 't' : node === this.bar ? 'b' : node === this.barLine ? 'l' : node === this.picto ? 'p' : node === this.barLabel ? 'L' : 's'}.${key}`;
     if (this.was[k] === value) return;
     this.was[k] = value;
     if (attr) node.setAttribute(key, value);
@@ -332,38 +486,58 @@ class IntroUI {
     }
   }
 
-  // x, y: where the middle of the line sits (CSS px); by default centred, low in the frame.
-  // labelOn false lets the label go first (the HUD's own label takes its place).
-  setBar(visible, label, px, x = innerWidth / 2, y = BAR_Y * innerHeight, labelOn = true) {
+  // x, y: where the middle of the caliper sits (CSS px); by default centred, low in the frame.
+  // underwater switches smoothly from warm dark slate on the sunlit leaf to etched ivory in the drop.
+  setBar(visible, label, px, x = innerWidth / 2, y = BAR_Y * innerHeight, labelOn = true, underwater = false) {
     this.put(this.bar, 'opacity', visible ? '1' : '0');
     if (!visible) return;
+    const theme = underwater ? 'water' : 'leaf';
+    if (theme !== this.barTheme) {
+      this.barTheme = theme;
+      const stroke = underwater ? 'rgba(230, 240, 238, 0.72)' : 'rgba(26, 40, 48, 0.80)';
+      const lineShadow = underwater ? '0 1px 6px rgba(4, 14, 20, 0.55)' : '0 0 6px rgba(246, 249, 248, 0.48)';
+      const textCol = underwater ? 'rgba(230, 240, 238, 0.86)' : 'rgba(26, 40, 48, 0.88)';
+      const textShadow = underwater ? '0 1px 5px rgba(4, 14, 20, 0.62)' : '0 0 8px rgba(246, 249, 248, 0.58)';
+      this.barRule.style.background = stroke;
+      this.barRule.style.boxShadow = lineShadow;
+      this.barTickL.style.background = stroke;
+      this.barTickR.style.background = stroke;
+      this.barLabel.style.color = textCol;
+      this.barLabel.style.textShadow = textShadow;
+    }
     this.put(this.barLabel, 'opacity', labelOn ? '1' : '0');
     if (label !== this.label) {
       this.label = label;
       this.barLabel.textContent = label;
     }
-    this.put(this.barLine, 'width', `${Math.round(clamp(px, 4, innerWidth * 0.6))}px`);
+    this.put(this.barLine, 'width', `${Math.round(clamp(px, 6, innerWidth * 0.6))}px`);
     this.put(this.bar, 'left', `${x.toFixed(1)}px`);
     this.put(this.bar, 'top', `${y.toFixed(1)}px`);
   }
 
   setPicto(on, x, y) {
-    this.put(this.picto, 'opacity', on ? '0.7' : '0');
+    this.put(this.picto, 'opacity', on ? '0.78' : '0');
     if (x != null && on) {
       this.put(this.picto, 'left', `${Math.round(x)}px`);
-      this.put(this.picto, 'top', `${Math.round(y - 20)}px`);
+      this.put(this.picto, 'top', `${Math.round(y - 18)}px`);
     }
   }
 
-  setSkip(p, x, y, r) {
+  setSkip(p, x, y, r, underwater = false) {
     const on = p > 0.02;
     this.put(this.skip, 'opacity', on ? '1' : '0');
-    if (!on && this.was['s.opacity'] === '0' && this.was['a.stroke-dashoffset'] === '289.0') return;
+    if (!on && this.was['s.opacity'] === '0' && this.was['a.stroke-dashoffset'] === '301.6') return;
+    const theme = underwater ? 'water' : 'leaf';
+    if (theme !== this.skipTheme) {
+      this.skipTheme = theme;
+      this.put(this.skipTrack, 'stroke', underwater ? 'rgba(230, 240, 238, 0.24)' : 'rgba(244, 246, 242, 0.42)', true);
+      this.put(this.skipArc, 'stroke', underwater ? 'rgba(230, 240, 238, 0.90)' : 'rgba(34, 46, 52, 0.86)', true);
+    }
     this.put(this.skip, 'left', `${Math.round(x - r)}px`);
     this.put(this.skip, 'top', `${Math.round(y - r)}px`);
     this.put(this.skip, 'width', `${Math.round(2 * r)}px`);
     this.put(this.skip, 'height', `${Math.round(2 * r)}px`);
-    this.put(this.skipArc, 'stroke-dashoffset', `${(289 * (1 - clamp(p, 0, 1))).toFixed(1)}`, true);
+    this.put(this.skipArc, 'stroke-dashoffset', `${(301.6 * (1 - clamp(p, 0, 1))).toFixed(1)}`, true);
   }
 
   dispose() {
@@ -402,8 +576,8 @@ export class Intro {
   // IntroAudio still playing (main.js's first-launch `intro.audio`): it fades out and closes as this
   // one starts, so its tide never plays under the dawn. feeding: the game's Feeding (optional): its
   // food and glucose motes are kept out of the opening and grow back in at the hand-over.
-  constructor({ renderer, composer, look, scene, camera, controls, cellPass, water, hero, neighbours, player, hud, feeding = null, params, MicroIntro = null, iconUrl, Morning = null, onHub = null, onDive = null, autoDive = true, replay = false, preroll = true, audio = null } = {}) {
-    Object.assign(this, { renderer, composer, look, scene, camera, controls, cellPass, water, hero, neighbours, player, hud, onHub, onDive, autoDive, replay });
+  constructor({ renderer, composer, look, scene, camera, controls, cellPass, water, hero, neighbours, player, hud, feeding = null, params, MicroIntro = null, iconUrl, Morning = null, onHub = null, onDive = null, onFinish = null, autoDive = true, replay = false, preserveWorld = false, preroll = true, audio = null } = {}) {
+    Object.assign(this, { renderer, composer, look, scene, camera, controls, cellPass, water, hero, neighbours, player, hud, onHub, onDive, onFinish, autoDive, replay, preserveWorld });
     params = params ?? new URLSearchParams(location.search);
     this.params = params;
     this.headless = params.has('frames');
@@ -421,6 +595,19 @@ export class Intro {
     this.diveRate = 1;
     this.wallLast = null; // performance.now() of the last update (the cue clock runs on the wall clock)
     this.pad = null; // the gamepad, polled once per step
+
+    // Snapshot live gameplay camera/hero when replaying mid-game so replay never teleports the player.
+    this._savedWorld = preserveWorld && camera && hero?.group ? {
+      camPos: camera.position.clone(),
+      camQuat: camera.quaternion.clone(),
+      camUp: camera.up.clone(),
+      camNear: camera.near,
+      camFar: camera.far,
+      target: controls?.target?.clone?.() ?? null,
+      heroPos: hero.group.position.clone(),
+      heroQuat: hero.group.quaternion.clone(),
+      heroScale: hero.group.scale.clone(),
+    } : null;
 
     // Input.
     this.cursor = new THREE.Vector2(0, 0);
@@ -956,17 +1143,23 @@ export class Intro {
       },
       keydown: (e) => {
         if (this.state === 'preroll') {
-          if (e.code === 'Escape') return; // not a user activation: it could not start the sound
+          if (e.code === 'Escape' || e.code === 'KeyM') return; // Escape cannot start sound; M toggles mute without launching
           // A bare modifier (switching windows, a shortcut) is not "press any key".
           if (['Shift', 'Control', 'Alt', 'Meta', 'OS', 'CapsLock', 'AltGraph'].includes(e.key) || e.ctrlKey || e.metaKey || e.altKey) return;
           if (e.code === 'KeyC') this.setCaptions(true);
+          if (e.code === 'Space' || e.code === 'ArrowUp' || e.code === 'ArrowDown' || e.code === 'ArrowLeft' || e.code === 'ArrowRight') e.preventDefault();
           return this.gesture();
         }
         if (this.state === 'done') return;
         if (e.code !== 'Escape') this.wake();
+        if (e.code === 'Space' || e.code === 'ArrowUp' || e.code === 'ArrowDown' || e.code === 'ArrowLeft' || e.code === 'ArrowRight') {
+          e.preventDefault();
+        }
         this.keys.add(e.code);
         if (e.code === 'KeyC' && !e.repeat) this.setCaptions(!this.captions);
-        if (e.code === 'KeyW' && this.state === 'garden' && this.t >= T.control) this.requestDive('key');
+        if ((e.code === 'Space' || e.code === 'Enter') && !e.repeat && this.state === 'garden' && this.t >= T.control && !this.diveAt) {
+          this.requestDive('key');
+        }
       },
       keyup: (e) => this.keys.delete(e.code),
       blur: () => this.keys.clear(),
@@ -1289,15 +1482,38 @@ export class Intro {
       h.d = _d.y;
       h.dGoal = LOUPE.rest;
     } else if (!this.diveAt) {
-      // The cursor steers the glass (once it moves), scroll or the triggers raise and lower it.
+      // Keyboard loupe steering (WASD / Arrow keys) & thin-lens focus height (Q/E or =/-),
+      // plus mouse cursor follow, wheel focus, and gamepad controls.
+      const keys = this.keys;
+      const kx = (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0) - (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0);
+      const ky = (keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0) - (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0);
+      const kf = (keys.has('KeyE') || keys.has('Equal') || keys.has('NumpadAdd') ? 1 : 0)
+               - (keys.has('KeyQ') || keys.has('Minus') || keys.has('NumpadSubtract') ? 1 : 0);
+
       if (this.cursorMoved) h.following = true;
-      if (pad && (pad.x || pad.y)) {
+      if (kx || ky) {
         h.following = false;
-        h.loupe.x -= pad.x * 40 * real;
-        h.loupe.z -= pad.y * 40 * real;
+        this.cursorMoved = false;
+        const len = Math.hypot(kx, ky) || 1;
+        // Garden frame: +x is screen left, +z is screen up -> right moves -x, up moves +z.
+        const targetVx = (-kx / len) * 34;
+        const targetVz = (ky / len) * 34;
+        const kVel = ease(real, 0.08);
+        h.vel.x += (targetVx - h.vel.x) * kVel;
+        h.vel.y += (targetVz - h.vel.y) * kVel;
+        h.loupe.x += h.vel.x * real;
+        h.loupe.z += h.vel.y * real;
+        // Subtle head parallax following keyboard exploration when pointer is idle.
+        this.cursor.set(clamp(-h.loupe.x / 46, -1, 1) * 0.55, clamp(h.loupe.z / 46, -1, 1) * 0.55);
         this.lastInput = t;
-      }
-      if (h.following) {
+      } else if (pad && (pad.x || pad.y)) {
+        h.following = false;
+        this.cursorMoved = false;
+        h.vel.set(-pad.x * 40, -pad.y * 40);
+        h.loupe.x += h.vel.x * real;
+        h.loupe.z += h.vel.y * real;
+        this.lastInput = t;
+      } else if (h.following) {
         // Where the cursor meets the bead's plane.
         _ray.setFromCamera(this.cursor, cam);
         const k = (B.y - _ray.ray.origin.y) / _ray.ray.direction.y;
@@ -1315,12 +1531,22 @@ export class Intro {
           h.loupe.x += h.vel.x * dt;
           h.loupe.z += h.vel.y * dt;
         }
+      } else {
+        // Smooth viscous deceleration after releasing keyboard/gamepad steering.
+        const damp = Math.exp(-real / 0.08);
+        h.vel.multiplyScalar(damp);
+        h.loupe.x += h.vel.x * real;
+        h.loupe.z += h.vel.y * real;
       }
       const r = Math.hypot(h.loupe.x, h.loupe.z);
       if (r > 46) h.loupe.multiplyScalar(46 / r);
       if (this.wheel) {
         h.dGoal = clamp(h.dGoal + this.wheel * 0.012, LOUPE.min, LOUPE.max);
         this.wheel = 0;
+      }
+      if (kf) {
+        h.dGoal = clamp(h.dGoal + kf * 24 * real, LOUPE.min, LOUPE.max);
+        this.lastInput = t;
       }
       if (pad) {
         const tr = pad.rt - pad.lt;
@@ -1333,7 +1559,7 @@ export class Intro {
       h.d += (h.dGoal - h.d) * ease(real, 0.12);
       // A felt thock as the glass starts to move.
       const speed = h.vel.length();
-      if (speed > 25 && !h.moving && t - h.lastThock > 0.4) {
+      if (speed > 20 && !h.moving && t - h.lastThock > 0.4) {
         this.audio.thock();
         h.lastThock = t;
       }
@@ -1401,7 +1627,7 @@ export class Intro {
     const showPicto = idle && t >= T.pictogram;
     const css = this.cssOf(o.discC, _css);
     const rCss = (o.discR / g.size.y) * innerHeight;
-    this.ui.setPicto(showPicto, css.x + rCss + 18, css.y);
+    this.ui.setPicto(showPicto, css.x + rCss + 30, css.y);
     // The dive by itself: 0:17 with no input; otherwise after 9 s of rest, and at 0:38 at the latest.
     const due = idle ? T.autoDive : Math.min(T.hubLimit, Math.max(T.autoDive, this.lastInput + 9));
     if (t >= due && this.autoDive !== false) this.requestDive('auto');
@@ -1451,10 +1677,9 @@ export class Intro {
       g.loupePos.set(h.loupe.x, B.y + h.d, h.loupe.z);
       return;
     }
-    // W, scroll or a trigger hurries the dive, never past four times the authored pace (the whole
-    // path then still takes longer than the 3 s replay dive).
+    // W, Up, Space, Enter, scroll or a trigger hurries the dive, never past four times the authored pace.
     const pad = this.pad;
-    const want = this.replay || this.keys.has('KeyW') || this.wheel > 0 || (pad && pad.rt > 0.3) ? 4 : 1;
+    const want = this.replay || this.keys.has('KeyW') || this.keys.has('ArrowUp') || this.keys.has('Space') || this.keys.has('Enter') || this.wheel > 0 || (pad && pad.rt > 0.3) ? 4 : 1;
     this.wheel = 0;
     // The replay dive runs at the fastest pace throughout: about 3 s from the hub to the crossing.
     if (this.replay) this.diveRate = 4;
@@ -1530,10 +1755,10 @@ export class Intro {
       g.skin = smooth(7.2, 9.2, td);
       this.frameH = hFrame;
     }
-    // The crossing: a soft white flash, ramped and capped; MicroIntro starts at its peak.
+    // The crossing: silky pearlescent sea-glass refraction bloom (capped at CROSS_FLASH_PEAK ~0.62).
     if (td >= DIVE.skin && this.state === 'garden') {
       const f = smooth(DIVE.skin, DIVE.cross, td);
-      this.flash = 0.9 * f;
+      this.flash = CROSS_FLASH_PEAK * f;
       if (td >= DIVE.cross) this.cross();
     }
     this.audio.setScale(this.frameH * 1e-3);
@@ -1593,33 +1818,60 @@ export class Intro {
     return Number.isFinite(M) ? clamp(M, -30, 30) : 30;
   }
 
-  // Under the meniscus: hand the micro part to MicroIntro, the flash at its peak (MicroIntro lets it
-  // down over 0.35 s from wherever the lens's flash is when it starts).
+  _restoreSavedWorld() {
+    const sw = this._savedWorld;
+    if (!sw) return;
+    if (this.camera) {
+      this.camera.position.copy(sw.camPos);
+      this.camera.quaternion.copy(sw.camQuat);
+      this.camera.up.copy(sw.camUp);
+      this.camera.near = sw.camNear;
+      this.camera.far = sw.camFar;
+      this.camera.updateProjectionMatrix();
+    }
+    if (this.controls && sw.target) {
+      this.controls.target.copy(sw.target);
+      this.controls.update();
+    }
+    if (this.hero?.group) {
+      this.hero.group.position.copy(sw.heroPos);
+      this.hero.group.quaternion.copy(sw.heroQuat);
+      this.hero.group.scale.copy(sw.heroScale);
+    }
+  }
+
+  // Under the meniscus: hand the micro part to MicroIntro with VeilPass carrying the pearlescent bloom.
   cross() {
     if (this.replay) return this.crossReplay();
     this.enterMicro();
     this.state = 'micro';
     this.tm = 0;
     const lf = this.look.lens?.uniforms?.uFlash;
-    if (lf) lf.value = this.reducedMotion ? 0 : 0.9;
+    if (lf) lf.value = 0;
+    if (this.veil) this.veil.uniforms.uFlash.value = this.reducedMotion ? 0 : CROSS_FLASH_PEAK;
     this.flash = 0;
     this.startMicro();
     this.micro.update?.(0, 0);
   }
 
-  // The replay dive's crossing: no shot 6 and no first-launch scenes; under the flash's peak the game
-  // comes up as the hand-over leaves it (MicroIntro.skip()), and the flash lets down over it.
+  // The replay dive's crossing: no shot 6 and no first-launch scenes; under the pearlescent crossing
+  // bloom the game returns (preserving live world pose when preserveWorld is true).
   crossReplay() {
     this.enterMicro();
     this.state = 'replay';
     this.tm = 0;
     this.flash = 0;
     const lf = this.look.lens?.uniforms?.uFlash;
-    if (lf) lf.value = this.reducedMotion ? 0 : 0.9;
-    try {
-      this.micro.skip();
-    } catch (err) {
-      console.warn('Intro: MicroIntro.skip threw in the replay dive.', err);
+    if (lf) lf.value = 0;
+    if (this.veil) this.veil.uniforms.uFlash.value = this.reducedMotion ? 0 : CROSS_FLASH_PEAK;
+    if (this.preserveWorld) {
+      this._restoreSavedWorld();
+    } else {
+      try {
+        this.micro.skip();
+      } catch (err) {
+        console.warn('Intro: MicroIntro.skip threw in the replay dive.', err);
+      }
     }
     this.timeScale = 1;
     this.ui.setBar(false);
@@ -1632,18 +1884,23 @@ export class Intro {
 
   stepReplayOut(real) {
     this.tm += real;
-    const f = this.reducedMotion ? 0 : 0.9 * (1 - smooth(0, DIVE.flashDown, this.tm));
+    const f = this.reducedMotion ? 0 : CROSS_FLASH_PEAK * (1 - smooth(0, DIVE.flashDown, this.tm));
     const lf = this.look.lens?.uniforms?.uFlash;
-    if (lf) lf.value = f;
-    this.veil.uniforms.uFlash.value = lf ? 0 : f;
+    if (lf) lf.value = 0;
+    if (this.veil) {
+      this.veil.uniforms.uFlash.value = f;
+      this.veil.uniforms.uTime.value = this.t;
+    }
     if (this.tm >= DIVE.flashDown + 0.05) {
-      if (lf) lf.value = 0;
+      if (this.veil) this.veil.uniforms.uFlash.value = 0;
       this.finish();
     }
   }
 
   startMicro() {
-    if (this.audio.on && this.microOwnsSound) this.micro.attachAudio(this.audio.ctx, this.audio.master);
+    if (this.audio.on && this.microOwnsSound) {
+      this.micro.attachAudio(this.audio.ctx, this.audio.master, { verb: this.audio.verb });
+    }
     this.micro.start();
   }
 
@@ -1677,16 +1934,21 @@ export class Intro {
     this.frameH = (m.frameHeight ?? 4.8) * 1e-3;
     this.audio.setScale(this.frameH * 1e-3);
     if (this.reducedMotion) this.veil.uniforms.uHold.value = Math.max(0, this.veil.uniforms.uHold.value - real / 1.0);
+    // Sync early handoff if MicroIntro started the glide (via intentional swim key or gaze).
+    if (m.glideAt != null && !this.handedOver) {
+      this.handedOver = true;
+      this.hudAt = m.glideAt + (m.hudDelay ?? 0.45);
+    }
     // Resting the view on the soft cell hands over (only after a look around, and not mid-drag).
     if (m.canHandOver && !this.handedOver && this.lookedAround && !this.dragging) {
       this.gazeT = m.gazeOnHero?.(_zero) ? this.gazeT + real : 0;
       if (this.gazeT >= 0.8) {
         m.handOver();
         this.handedOver = true;
-        this.hudAt = this.tm + 0.6;
+        this.hudAt = this.tm + (m.hudDelay ?? 0.45);
       }
     }
-    if (!this.hudShown && (this.tm >= (this.hudAt ?? 17.6) || m.done)) this.showHud();
+    if (!this.hudShown && (this.tm >= (this.hudAt ?? 17.45) || m.done)) this.showHud();
     this.stepFeeding();
     this.updateBar();
     if (m.done) this.finish();
@@ -1793,7 +2055,7 @@ export class Intro {
         r = clamp((1.9 / dist) * px, 40, innerHeight * 0.3);
       }
     }
-    this.ui.setSkip(this.skipHold, x, y, r);
+    this.ui.setSkip(this.skipHold, x, y, r, this.inMicro);
     if (this.skipHold >= 1) {
       // Skipping The First Morning lands in the hub with the lens in hand (story §5.3).
       this.blinkTo = this.state === 'morning' ? 'hub' : 'game';
@@ -1801,7 +2063,7 @@ export class Intro {
       this.blinkT = 0;
       this.landed = false;
       this.skipHold = 0;
-      this.ui.setSkip(0, x, y, r);
+      this.ui.setSkip(0, x, y, r, this.inMicro);
     }
   }
 
@@ -1815,7 +2077,8 @@ export class Intro {
     if (!this.landed && b >= 0.3) {
       this.landed = true;
       if (!this.inMicro) this.enterMicro();
-      this.micro.skip();
+      if (this.preserveWorld) this._restoreSavedWorld();
+      else this.micro.skip();
       // Whatever the veil was doing (a skip in the first seconds), the blink comes up on the game.
       u.uGrad.value = 0;
       u.uPoint.value = 0;
@@ -1870,6 +2133,7 @@ export class Intro {
     if (!this.veil) return;
     const u = this.veil.uniforms;
     const t = this.t;
+    const lf = this.look.lens?.uniforms?.uFlash;
     if (this.state === 'garden') {
       u.uGrad.value = smooth(T.gradient, 2.6, t);
       u.uPoint.value = smooth(T.point, 3.3, t) * (1 - smooth(4.6, 6.0, t));
@@ -1878,19 +2142,16 @@ export class Intro {
       const g = this.garden;
       const p = g.toScreen(_a.copy(B).add(_b.set(0.85, 1.4, 1.1)));
       u.uPointPos.value.set(p.x / g.size.x, p.y / g.size.y);
-      // The crossing's flash rides on the lens's own flash when it has one (MicroIntro then lets it
-      // down); otherwise on the veil.
-      const lf = this.look.lens?.uniforms?.uFlash;
-      if (lf) lf.value = this.flash ?? 0;
-      u.uFlash.value = lf ? 0 : this.flash ?? 0;
+      // Route pearlescent crossing bloom cleanly through VeilPass (keep LensPass uFlash at 0).
+      if (lf) lf.value = 0;
+      u.uFlash.value = this.flash ?? 0;
     } else if (this.state === 'micro') {
       u.uGrad.value = 0;
       u.uPoint.value = 0;
       u.uReveal.value = 1;
-      const lf = this.look.lens?.uniforms?.uFlash;
-      const f = this.reducedMotion ? 0 : 0.9 * (1 - smooth(0, DIVE.flashDown, this.tm));
-      if (lf && !this.microOwnsHud) lf.value = f; // a stand-in doesn't let the flash down itself
-      u.uFlash.value = lf ? 0 : f;
+      const f = this.reducedMotion ? 0 : CROSS_FLASH_PEAK * (1 - smooth(0, DIVE.flashDown, this.tm));
+      if (lf) lf.value = 0;
+      u.uFlash.value = f;
     }
     if (this.reducedMotion) u.uFlash.value = 0;
     u.uTime.value = t;
@@ -1901,7 +2162,7 @@ export class Intro {
   // In the glide it settles onto the HUD's own 1 µm bar (same place, same length) and stays until
   // the HUD's bar has half faded in, so the stepping bar becomes the game's bar in place.
   updateBar() {
-    const overlap = this.hudShown && this.inMicro && this.tm < (this.hudShownAt ?? 0) + 0.6;
+    const overlap = this.hudShown && this.inMicro && this.tm < (this.hudShownAt ?? 0) + 0.55;
     const show = this.diveAt != null && this.t >= this.diveAt + 0.6 && this.state !== 'done' && (!this.hudShown || overlap);
     const h = this.frameH; // mm
     if (!show || !(h > 0)) return this.ui.setBar(false);
@@ -1916,7 +2177,8 @@ export class Intro {
     let x = innerWidth / 2, y = BAR_Y * innerHeight;
     const m = this.micro;
     if (this.inMicro && m?.glideAt != null && Math.abs(len - 1e-3) < 1e-9) {
-      const k = smoother((this.tm - m.glideAt) / 1.2);
+      const glideSpan = Math.min(1.2, (m.glideLen ?? 1.6) * 0.75);
+      const k = smoother((this.tm - m.glideAt) / Math.max(glideSpan, 0.4));
       const at = this.hudBarPlace();
       if (at && k > 0) {
         x += (at.x - x) * k;
@@ -1924,7 +2186,7 @@ export class Intro {
         px += (at.z - px) * k;
       }
     }
-    this.ui.setBar(true, label, px, x, y, !overlap);
+    this.ui.setBar(true, label, px, x, y, !overlap, this.inMicro);
   }
 
   // Where the HUD's own 1 µm bar is on screen: (x, y) the middle of its line in CSS px, z its length.
@@ -1937,6 +2199,12 @@ export class Intro {
     return _bar.set(k.cx, k.cy - box.y / k.upp, 1 / k.upp);
   }
 
+  // Currently held key codes (Set<string>) preserved across handoff so Wave 3B / player can seed
+  // movement keys held through the glide with zero Frame-1 dead zone.
+  getHeldKeys() {
+    return Array.from(this.keys);
+  }
+
   // ------------------------------------------------------------------------------ handoff
   finish() {
     if (this.state === 'done') return;
@@ -1944,18 +2212,25 @@ export class Intro {
     this.active = false;
     this.timeScale = 1;
     this.focus = null;
+    if (this.look?.lens?.uniforms?.uFlash) this.look.lens.uniforms.uFlash.value = 0;
     if (!this.hudShown) this.showHud();
     this.restoreFeeding();
     if (!this.inMicro) this.enterMicro();
+    if (this.preserveWorld) this._restoreSavedWorld();
     if (this.controls) this.controls.enabled = true;
-    if (this.player && 'enabled' in this.player) this.player.enabled = true;
+    if (this.player && 'enabled' in this.player) {
+      this.player.enabled = true;
+      this.player.seedHeldKeys?.(this.keys);
+    }
     try {
       localStorage.setItem(SEEN, '1');
     } catch {
       /* storage blocked */
     }
     this.audio.settle();
+    const cb = this.onFinish;
     this.dispose({ defer: !this.headless });
+    cb?.(this);
   }
 
   // Removes the Garden, its passes and the opening's interface; the scene is left as the game
@@ -1975,6 +2250,11 @@ export class Intro {
       if (this.look.bloom) this.look.bloom.enabled = this.gated.bloom;
       this.gated = null;
     }
+    const morning = this.morning;
+    this.morning = null;
+    if (morning && !morning.ended) {
+      try { morning.end(); } catch { /* ignore */ }
+    }
     const garden = this.garden;
     const veil = this.veil;
     if (garden) {
@@ -1985,12 +2265,10 @@ export class Intro {
     }
     const micro = this.micro;
     this.micro = null;
-    if (micro) {
+    if (micro && !this.preserveWorld) {
       if (typeof micro.detach === 'function') micro.detach();
       else if (!defer) micro.dispose?.();
     }
-    const morning = this.morning;
-    this.morning = null;
 
     this.restoreFeeding();
     this.ui.dispose();

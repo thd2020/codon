@@ -26,96 +26,149 @@ function getParam(params, key) {
 // DayNightSystem delegates directly to it with zero allocations.
 const FALLBACK_KEYFRAMES = [
   {
-    hour: 0.0, // Midnight: serene moonlit dark-field abyss
+    hour: 0.0, // Midnight: velvety dark-field cobalt/Prussian-blue optical depth
     palette: {
-      meniscus: 0x0e2433,
-      sky: 0x091926,
-      horizon: 0x06131f,
-      haze: 0x0c1a2e,
-      deep: 0x030a12,
-      abyss: 0x02060c,
-      sun: 0x8cc2e8,
-      film: 0x224b64,
+      meniscus: 0x163c58,
+      sky: 0x0e2d45,
+      horizon: 0x0a2136,
+      haze: 0x11324c,
+      deep: 0x061626,
+      abyss: 0x04101d,
+      sun: 0x9ad4ff,
+      film: 0x326a8e,
       sunDir: [-0.25, 0.72, -0.35],
-      lens: { lift: [0.03, 0.08, 0.13], liftAmount: 0.015, warmth: -0.02 },
+      light: 0.20,
+      night: 1.0,
+      emit: 1.28,
+      uv: 0.0,
+      lens: { lift: [0.025, 0.085, 0.155], liftAmount: 0.042, warmth: -0.024 },
     },
   },
   {
-    hour: 6.0, // Dawn: slate-indigo first light warming eastward
+    hour: 6.0, // Dawn: luminous rose-gold / champagne back-scatter over misty glacial sea-glass
     palette: {
-      meniscus: 0x8ca9b8,
-      sky: 0x5c7c92,
-      horizon: 0x3b586e,
-      haze: 0x585d7a,
-      deep: 0x1b3042,
-      abyss: 0x101c2d,
-      sun: 0xffcfa3,
-      film: 0xb8cddb,
-      sunDir: [0.35, 0.12, 0.45],
-      lens: { lift: [0.08, 0.11, 0.17], liftAmount: 0.022, warmth: 0.012 },
+      meniscus: 0xf4d4bc,
+      sky: 0x7ea2a8,
+      horizon: 0x456f7c,
+      haze: 0xb68b84,
+      deep: 0x223b4e,
+      abyss: 0x132234,
+      sun: 0xffc896,
+      film: 0xf6dfd0,
+      sunDir: [0.68, 0.24, 0.42],
+      light: 0.80,
+      night: 0.14,
+      emit: 0.34,
+      uv: 0.0,
+      lens: { lift: [0.13, 0.11, 0.15], liftAmount: 0.032, warmth: 0.078 },
     },
   },
   {
-    hour: 9.5, // Morning: luminous wet-mount glacial teal
+    hour: 9.5, // Morning: clear wet-mount aquamarine-jade with sparkling golden oblique relief
     palette: {
-      meniscus: 0xaed4cb,
-      sky: 0x679d9c,
-      horizon: 0x3d6e73,
-      haze: 0x4b777d,
-      deep: 0x1a3e46,
-      abyss: 0x0c2129,
-      sun: 0xfff0d4,
-      film: 0xd2ece4,
-      sunDir: [0.35, 1.0, 0.45],
-      lens: { lift: [0.05, 0.13, 0.16], liftAmount: 0.018, warmth: 0.022 },
+      meniscus: 0xbce8de,
+      sky: 0x6ab3ad,
+      horizon: 0x3b7d80,
+      haze: 0x5a9999,
+      deep: 0x184b52,
+      abyss: 0x0b2932,
+      sun: 0xffe9b8,
+      film: 0xdcf5ee,
+      sunDir: [0.42, 0.86, 0.44],
+      light: 0.96,
+      night: 0.0,
+      emit: 0.18,
+      uv: 0.11,
+      lens: { lift: [0.04, 0.14, 0.16], liftAmount: 0.018, warmth: 0.036 },
     },
   },
   {
-    hour: 13.0, // Solar Noon: deep sunlit emerald-teal clarity
+    hour: 12.75, // Solar Noon: radiant glacial turquoise with crisp overhead sunbeams
     palette: {
-      meniscus: 0xc2e3db,
-      sky: 0x72aba9,
-      horizon: 0x437a80,
-      haze: 0x51838a,
-      deep: 0x1e4a54,
-      abyss: 0x0f2a34,
-      sun: 0xfff8e8,
-      film: 0xe2f5ef,
+      meniscus: 0xd6f6f0,
+      sky: 0x6bc9cc,
+      horizon: 0x3892a0,
+      haze: 0x5eb8c4,
+      deep: 0x145568,
+      abyss: 0x082e3d,
+      sun: 0xfff9e0,
+      film: 0xecfaf7,
       sunDir: [0.12, 0.99, 0.14],
-      lens: { lift: [0.05, 0.14, 0.18], liftAmount: 0.014, warmth: 0.018 },
+      light: 1.0,
+      night: 0.0,
+      emit: 0.14,
+      uv: 1.0,
+      lens: { lift: [0.03, 0.16, 0.21], liftAmount: 0.014, warmth: 0.024 },
     },
   },
   {
-    hour: 17.5, // Golden Hour: honeyed amber-slate sea-glass
+    hour: 17.2, // Golden Hour: burnished copper-amber shafts slicing through cool slate-indigo
     palette: {
-      meniscus: 0xd4bea0,
-      sky: 0x7c8c85,
-      horizon: 0x4b6366,
-      haze: 0x6b676e,
-      deep: 0x20383e,
-      abyss: 0x112029,
-      sun: 0xffbe7a,
-      film: 0xe8d9c2,
-      sunDir: [-0.62, 0.34, 0.42],
-      lens: { lift: [0.10, 0.11, 0.13], liftAmount: 0.02, warmth: 0.042 },
+      meniscus: 0xf0b26e,
+      sky: 0x767286,
+      horizon: 0x364a68,
+      haze: 0xb8704a,
+      deep: 0x18233e,
+      abyss: 0x0c1328,
+      sun: 0xff9e3d,
+      film: 0xf4c48c,
+      sunDir: [-0.72, 0.28, 0.38],
+      light: 0.86,
+      night: 0.08,
+      emit: 0.36,
+      uv: 0.0,
+      lens: { lift: [0.08, 0.08, 0.17], liftAmount: 0.028, warmth: 0.105 },
     },
   },
   {
-    hour: 19.8, // Dusk: deep twilight sinking into dark-field
+    hour: 19.4, // Dusk: ember-copper twilight sinking into dark-field Prussian indigo
     palette: {
-      meniscus: 0x2c425e,
-      sky: 0x1e324a,
-      horizon: 0x152538,
-      haze: 0x272a4a,
-      deep: 0x0b1624,
-      abyss: 0x070d1a,
-      sun: 0xf0936a,
-      film: 0x47617f,
-      sunDir: [-0.72, 0.1, 0.28],
-      lens: { lift: [0.05, 0.08, 0.14], liftAmount: 0.018, warmth: 0.01 },
+      meniscus: 0x505278,
+      sky: 0x243a60,
+      horizon: 0x162948,
+      haze: 0x764552,
+      deep: 0x0d1932,
+      abyss: 0x071022,
+      sun: 0xff8238,
+      film: 0x7c6e86,
+      sunDir: [-0.78, 0.14, 0.26],
+      light: 0.48,
+      night: 0.56,
+      emit: 0.78,
+      uv: 0.0,
+      lens: { lift: [0.05, 0.08, 0.18], liftAmount: 0.026, warmth: 0.068 },
     },
   },
 ];
+
+// Strictly 0 before 08:30 and after 16:30, peaking cleanly around solar noon (12:30).
+function computeUvForHour(hour) {
+  if (typeof Lens.computeSolarUv === 'function') return Lens.computeSolarUv(hour);
+  const h = wrap24(hour);
+  if (h <= 8.5 || h >= 16.5) return 0;
+  const u = (h - 12.5) / 4.0;
+  const bell = 0.5 + 0.5 * Math.cos(u * Math.PI);
+  return Math.pow(bell, 1.15);
+}
+
+function makeDropScratch() {
+  return {
+    meniscus: 0xbce8de,
+    sky: 0x6ab3ad,
+    horizon: 0x3b7d80,
+    haze: 0x5a9999,
+    deep: 0x184b52,
+    abyss: 0x0b2932,
+    sun: 0xffe9b8,
+    film: 0xdcf5ee,
+    sunDir: new THREE.Vector3(0.42, 0.86, 0.44).normalize(),
+    light: 0.96,
+    night: 0.0,
+    emit: 0.18,
+    uv: 0.0,
+    lens: { lift: [0.04, 0.14, 0.16], liftAmount: 0.018, warmth: 0.036 },
+  };
+}
 
 function fallbackSampleDayPalette(hour, out) {
   const h = wrap24(hour);
@@ -131,8 +184,12 @@ function fallbackSampleDayPalette(hour, out) {
   const hc = next === 0 && h < h0 ? h + 24 : h;
   const span = Math.max(h1 - h0, 1e-4);
   const s = smoothstep(0, 1, (hc - h0) / span);
-  return Lens.lerpDrop(kf[i].palette, kf[next].palette, s, out);
+  const res = Lens.lerpDrop(kf[i].palette, kf[next].palette, s, out);
+  res.uv = computeUvForHour(h);
+  return res;
 }
+
+const DROP_CYCLE_SCALE = 80; // 24h in 18.0 minutes (86400 / 80 = 1080 s)
 
 export function getPhaseForHour(hour) {
   const h = wrap24(hour);
@@ -165,18 +222,9 @@ export class DayNightSystem {
 
     // Reusable scratch objects (zero per-frame allocations)
     this._date = new Date();
-    this._drop = {
-      meniscus: 0xaed4cb,
-      sky: 0x679d9c,
-      horizon: 0x3d6e73,
-      haze: 0x4b777d,
-      deep: 0x1a3e46,
-      abyss: 0x0c2129,
-      sun: 0xfff0d4,
-      film: 0xd2ece4,
-      sunDir: new THREE.Vector3(0.35, 1.0, 0.45).normalize(),
-      lens: { lift: [0.05, 0.13, 0.16], liftAmount: 0.018, warmth: 0.022 },
-    };
+    this._drop = makeDropScratch();
+    this._fromDrop = makeDropScratch();
+    this._toDrop = makeDropScratch();
     this._applyTargets = { water: this.water, cellPass: this.cellPass, lens: this.lens };
     this._sunOrbital = new THREE.Vector3();
     this._moonDir = new THREE.Vector3(-0.26, 0.82, 0.51).normalize();
@@ -186,9 +234,19 @@ export class DayNightSystem {
     this._lastTheme = null;
     this._oxygenOverride = null;
 
+    // Smooth palette crossfade state (used by transitionFrom() after intro handoff)
+    this._transActive = false;
+    this._transFromHour = 9.5;
+    this._transElapsed = 0;
+    this._transDur = 3.5;
+
+    // Optional ~18-minute cinematic diurnal cycle toggle (off by default -> Live 1:1 wall clock)
+    this._dropCycle = false;
+
     // Default: true 1:1 mirror of local wall clock
     envState.liveClock = true;
     envState.timeScale = 1;
+    envState.dropCycle = false;
     envState.hour = this._readLocalClockHour();
 
     // Parse URL debug overrides
@@ -213,6 +271,8 @@ export class DayNightSystem {
         } else {
           envState.liveClock = false;
           envState.timeScale = parsed;
+          this._dropCycle = Math.abs(parsed - DROP_CYCLE_SCALE) < 0.01;
+          envState.dropCycle = this._dropCycle;
         }
       }
     }
@@ -239,8 +299,52 @@ export class DayNightSystem {
     );
   }
 
+  // Smoothly crossfades optical lighting & water palette from `fromHour` (e.g. Intro Morning 9.5)
+  // into the current active clock hour over `durationSec` seconds (zero 1-frame snap on handoff).
+  transitionFrom(fromHour = 9.5, durationSec = 3.5) {
+    if (!Number.isFinite(durationSec) || durationSec <= 0.01) {
+      this._transActive = false;
+      this._apply(envState.hour);
+      return envState;
+    }
+    this._transActive = true;
+    this._transFromHour = wrap24(Number.isFinite(fromHour) ? fromHour : 9.5);
+    this._transElapsed = 0;
+    this._transDur = durationSec;
+    this._apply(envState.hour);
+    return envState;
+  }
+
+  get isTransitioning() {
+    return this._transActive;
+  }
+
+  // Toggles the optional ~18-minute full 24-hour cinematic diurnal loop (timeScale = 80).
+  // Disabling returns cleanly to Live 1:1 local wall-clock time.
+  setDropCycle(enabled = true) {
+    const on = Boolean(enabled);
+    if (on) {
+      this._dropCycle = true;
+      envState.dropCycle = true;
+      envState.liveClock = false;
+      envState.timeScale = DROP_CYCLE_SCALE;
+    } else {
+      this._dropCycle = false;
+      envState.dropCycle = false;
+      this.setLive(true);
+    }
+    return envState;
+  }
+
+  isDropCycle() {
+    return this._dropCycle;
+  }
+
   setHour(h) {
     if (!Number.isFinite(h)) return envState;
+    this._transActive = false;
+    this._dropCycle = false;
+    envState.dropCycle = false;
     envState.hour = wrap24(h);
     envState.liveClock = false;
     envState.timeScale = 0;
@@ -249,7 +353,10 @@ export class DayNightSystem {
   }
 
   setLive(live = true) {
+    this._transActive = false;
     if (live) {
+      this._dropCycle = false;
+      envState.dropCycle = false;
       envState.liveClock = true;
       envState.timeScale = 1;
       envState.hour = this._readLocalClockHour();
@@ -264,7 +371,10 @@ export class DayNightSystem {
   setTimeScale(scale) {
     const s = Number(scale);
     if (!Number.isFinite(s) || s < 0) return envState;
+    this._transActive = false;
     if (s === 1) {
+      this._dropCycle = false;
+      envState.dropCycle = false;
       envState.liveClock = true;
       envState.timeScale = 1;
       envState.hour = this._readLocalClockHour();
@@ -272,6 +382,8 @@ export class DayNightSystem {
     } else {
       envState.liveClock = false;
       envState.timeScale = s;
+      this._dropCycle = Math.abs(s - DROP_CYCLE_SCALE) < 0.01;
+      envState.dropCycle = this._dropCycle;
     }
     return envState;
   }
@@ -302,13 +414,27 @@ export class DayNightSystem {
   }
 
   update(realDt = 0) {
+    const dt = Number.isFinite(realDt) && realDt > 0 ? realDt : 0;
     if (envState.liveClock) {
       envState.hour = this._readLocalClockHour();
-    } else if (envState.timeScale > 0 && realDt > 0) {
-      envState.hour = wrap24(envState.hour + (realDt / 3600) * envState.timeScale);
+    } else if (envState.timeScale > 0 && dt > 0) {
+      envState.hour = wrap24(envState.hour + (dt / 3600) * envState.timeScale);
+    }
+    if (this._transActive && dt > 0) {
+      this._transElapsed += dt;
+      if (this._transElapsed >= this._transDur) {
+        this._transActive = false;
+        this._transElapsed = this._transDur;
+      }
     }
     this._apply(envState.hour);
     return envState;
+  }
+
+  _samplePalette(hour, out) {
+    return typeof Lens.sampleDayPalette === 'function'
+      ? Lens.sampleDayPalette(hour, out)
+      : fallbackSampleDayPalette(hour, out);
   }
 
   _apply(hour) {
@@ -321,15 +447,29 @@ export class DayNightSystem {
     const sunElev = clamp(Math.cos(solarAngle) * 0.92 + 0.08, -1, 1);
     envState.sunElevation = sunElev;
 
-    // Sample optical drop palette first (zero allocation) so visual & simulation curves stay locked
-    const drop = typeof Lens.sampleDayPalette === 'function'
-      ? Lens.sampleDayPalette(h, this._drop)
-      : fallbackSampleDayPalette(h, this._drop);
+    // Sample optical drop palette (with smooth zero-alloc crossfade during intro handoff transition).
+    let drop;
+    let effSunElev = sunElev;
+    if (this._transActive) {
+      const fromDrop = this._samplePalette(this._transFromHour, this._fromDrop);
+      const toDrop = this._samplePalette(h, this._toDrop);
+      const blend = smoothstep(0, 1, this._transElapsed / Math.max(this._transDur, 1e-4));
+      drop = Lens.lerpDrop(fromDrop, toDrop, blend, this._drop);
+      const fromAngle = ((this._transFromHour - 12.75) / 12) * Math.PI;
+      const fromElev = clamp(Math.cos(fromAngle) * 0.92 + 0.08, -1, 1);
+      effSunElev = fromElev + (sunElev - fromElev) * blend;
+    } else {
+      drop = this._samplePalette(h, this._drop);
+    }
 
-    const night = drop.night !== undefined ? clamp(drop.night, 0, 1) : 1 - smoothstep(-0.22, 0.18, sunElev);
-    const light = drop.light !== undefined ? clamp(drop.light, 0.08, 1) : 0.08 + 0.92 * smoothstep(-0.18, 0.45, sunElev);
-    const uv = drop.uv !== undefined ? clamp(drop.uv, 0, 1) : Math.pow(Math.max(0, (sunElev - 0.35) / 0.65), 1.35);
+    const night = drop.night !== undefined ? clamp(drop.night, 0, 1) : 1 - smoothstep(-0.22, 0.18, effSunElev);
+    const light = drop.light !== undefined ? clamp(drop.light, 0.08, 1) : 0.08 + 0.92 * smoothstep(-0.18, 0.45, effSunElev);
+    // Exact UV curve: strictly 0 before 08:30 and after 16:30, peaking cleanly at solar noon.
+    const uv = this._transActive
+      ? clamp(drop.uv ?? 0, 0, 1)
+      : computeUvForHour(h);
     const emit = drop.emit !== undefined ? drop.emit : 0.16 + 0.96 * night;
+    drop.uv = uv;
 
     envState.night = night;
     envState.light = light;
@@ -352,7 +492,7 @@ export class DayNightSystem {
       this._sunOrbital.copy(drop.sunDir).normalize();
     } else {
       const sx = -Math.sin(solarAngle) * 0.86;
-      const sy = 0.14 + 0.84 * Math.max(sunElev, 0);
+      const sy = 0.14 + 0.84 * Math.max(effSunElev, 0);
       const sz = 0.36 + 0.12 * Math.cos(solarAngle);
       this._sunOrbital.set(sx, sy, sz).normalize();
       if (night > 0.001) {
@@ -397,9 +537,11 @@ export class DayNightSystem {
       .set(0.62 + this._sunOrbital.x * 0.22, 0.56 + this._sunOrbital.y * 0.12, 0.46 + this._sunOrbital.z * 0.18)
       .normalize();
 
-    // Modulate water light shafts & caustic intensity cleanly with day/night
+    // Modulate water light shafts & caustic intensity cleanly across Dawn, Noon, Golden/Dusk, and Night.
     if (this.water) {
-      this.water.shaftGain = clamp(smoothstep(0.05, 0.55, sunElev) * (1 - night), 0, 1);
+      const lowSunShaft = smoothstep(-0.22, 0.08, effSunElev);
+      const nightMask = 1 - smoothstep(0.42, 0.85, night);
+      this.water.shaftGain = clamp(lowSunShaft * nightMask, 0, 1);
       if ('caustics' in this.water) {
         this.water.caustics = 0.28 + 0.72 * (1 - night);
       }

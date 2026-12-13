@@ -60,17 +60,17 @@ export const BRAND = {
   ink: 0x2b2340,
 };
 
-// The drop: sunlit sea-foam meniscus overhead, rich glacial-teal wet-mount body, deep shadowed
-// leaf-floor teal below.
+// The drop: sunlit sea-foam meniscus overhead, clear aquamarine-jade wet-mount body, deep shadowed
+// botanical teal below.
 export const WATER = {
-  surface: 0xaed4cb, // luminous meniscus overhead
-  light: 0x679d9c,
-  mid: 0x3d6e73,
-  deep: 0x1a3e46,
-  haze: 0x4b777d,
-  sun: 0xfff0d4,
-  fog: 0x3d6e73,
-  dust: 0xb4d8d4, // suspended pale organic colloids
+  surface: 0xbce8de, // luminous meniscus overhead
+  light: 0x6ab3ad,
+  mid: 0x3b7d80,
+  deep: 0x184b52,
+  haze: 0x5a9999,
+  sun: 0xffe9b8,
+  fog: 0x3b7d80,
+  dust: 0xbce0dc, // suspended pale organic colloids
   glint: 0xfff8eb, // refractive micro-sparkles
-  shaft: 0xffecc8, // warm sunlit Tyndall beams
+  shaft: 0xffe8ba, // warm sunlit Tyndall beams
 };

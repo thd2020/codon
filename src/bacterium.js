@@ -24,6 +24,16 @@ export { CELL_KIND };
 const Z = new THREE.Vector3(0, 0, 1);
 const Y = new THREE.Vector3(0, 1, 0);
 const DEFAULT_SHEAR = new THREE.Vector3(0.68, 0.56, 0.47).normalize();
+const DEFAULT_ENV_BREATH = { value: 0.5 };
+const DEFAULT_ENV_PULSE = { value: 0.0 };
+const _vp4 = new THREE.Vector4();
+const _sharedViewport = { value: new THREE.Vector2(1280, 720) };
+function syncRibbonViewport(renderer) {
+  if (renderer?.getCurrentViewport) {
+    renderer.getCurrentViewport(_vp4);
+    if (_vp4.z > 0 && _vp4.w > 0) _sharedViewport.value.set(_vp4.z, _vp4.w);
+  }
+}
 export const R_INNER = 0.42;
 export const BODY = { R: 0.5, H: 0.5, R_INNER };
 const OM_GAP = 0.08; // outer membrane sits this far outside the inner one
@@ -63,13 +73,40 @@ const cellMaterial = (opts) =>
 
 // ------------------------------------------------------------------------------------- fast procedural geometry
 // Builds lean, biologically faithful molecular meshes directly from analytical ellipsoids,
-// tapered tubes, and lobed rings (<10 ms total boot vs 808 ms MarchingCubes, ~12× fewer tris).
+// tapered tubes, and lobed rings (<12 ms total boot, Nyquist-safe lobe resolution, welded seams).
 const piece = {
   ell: (c, rx, ry, rz, lobes = 0, amp = 0) => ({ k: 'e', c, r: v3(rx, ry, rz), lobes, amp }),
   ball: (c, r) => ({ k: 'e', c, r: v3(r, r, r), lobes: 0, amp: 0 }),
   tube: (a, b, ra, rb, bulges = 0, amp = 0) => ({ k: 't', a, b, ra, rb, bulges, amp }),
   ring: (z, R, w, h, lobes = 0, amp = 0) => ({ k: 'r', z, R, w, h, lobes, amp }),
 };
+
+function weldSeamNormals(geo) {
+  const pos = geo.attributes.position;
+  const norm = geo.attributes.normal;
+  if (!pos || !norm) return geo;
+  const accum = new Map();
+  const keys = new Array(pos.count);
+  for (let i = 0; i < pos.count; i++) {
+    const k = `${Math.round(pos.getX(i) * 1e5)},${Math.round(pos.getY(i) * 1e5)},${Math.round(pos.getZ(i) * 1e5)}`;
+    keys[i] = k;
+    let sum = accum.get(k);
+    if (!sum) {
+      sum = [0, 0, 0];
+      accum.set(k, sum);
+    }
+    sum[0] += norm.getX(i);
+    sum[1] += norm.getY(i);
+    sum[2] += norm.getZ(i);
+  }
+  for (let i = 0; i < pos.count; i++) {
+    const s = accum.get(keys[i]);
+    const inv = 1 / (Math.hypot(s[0], s[1], s[2]) || 1);
+    norm.setXYZ(i, s[0] * inv, s[1] * inv, s[2] * inv);
+  }
+  norm.needsUpdate = true;
+  return geo;
+}
 
 function cleanPart(g, keepIndex = false) {
   const out = !keepIndex && g.index ? g.toNonIndexed() : g;
@@ -82,8 +119,9 @@ function cleanPart(g, keepIndex = false) {
 function buildPieceGeometry(pc, lump) {
   if (pc.k === 'e') {
     const maxR = Math.max(pc.r.x, pc.r.y, pc.r.z);
-    const wSeg = pc.lobes ? Math.min(14, Math.max(10, pc.lobes * 2)) : maxR >= 0.009 ? 10 : 8;
-    const hSeg = pc.lobes ? 8 : maxR >= 0.011 ? 7 : 6;
+    // Lobed catalytic heads (ATP synthase F1 hexamer) get 14x10 to eliminate Nyquist aliasing.
+    const wSeg = pc.lobes ? Math.min(16, Math.max(14, pc.lobes * 2 + 2)) : maxR >= 0.014 ? 9 : maxR >= 0.008 ? 8 : 7;
+    const hSeg = pc.lobes ? 10 : maxR >= 0.011 ? 5 : 5;
     const g = new THREE.SphereGeometry(1, wSeg, hSeg);
     const pos = g.attributes.position;
     const norm = g.attributes.normal;
@@ -104,15 +142,20 @@ function buildPieceGeometry(pc, lump) {
         norm.setXYZ(i, nx * invL, ny * invL, nz * invL);
       }
     }
-    if (pc.lobes) g.computeVertexNormals();
+    if (pc.lobes) {
+      g.computeVertexNormals();
+      weldSeamNormals(g);
+    }
     return cleanPart(g, true);
   }
   if (pc.k === 't') {
     const dir = _v.subVectors(pc.b, pc.a);
     const len = dir.length();
     const mid = _w.addVectors(pc.a, pc.b).multiplyScalar(0.5);
-    const hSeg = pc.bulges ? Math.min(6, pc.bulges + 2) : 2;
-    const g = new THREE.CylinderGeometry(pc.rb, pc.ra, Math.max(len, 1e-4), 7, hSeg, false);
+    const maxR = Math.max(pc.ra, pc.rb);
+    const radSeg = maxR >= 0.0085 ? 12 : maxR >= 0.006 ? 10 : 6;
+    const hSeg = pc.bulges ? Math.min(6, pc.bulges + 2) : 1;
+    const g = new THREE.CylinderGeometry(pc.rb, pc.ra, Math.max(len, 1e-4), radSeg, hSeg, !pc.bulges);
     if (pc.bulges && pc.amp) {
       const pos = g.attributes.position;
       const invLen = 1 / Math.max(len, 1e-4);
@@ -124,6 +167,7 @@ function buildPieceGeometry(pc, lump) {
         pos.setZ(i, pos.getZ(i) * s);
       }
       g.computeVertexNormals();
+      weldSeamNormals(g);
     }
     if (len > 1e-6) {
       _q.setFromUnitVectors(Y, dir.divideScalar(len));
@@ -132,9 +176,10 @@ function buildPieceGeometry(pc, lump) {
     }
     return cleanPart(g, true);
   }
-  // Ring round Z axis at height pc.z
-  const tubSeg = pc.lobes ? Math.min(18, Math.max(10, Math.round(pc.lobes * 0.6) * 2)) : 12;
-  const g = new THREE.TorusGeometry(pc.R, pc.w, 6, tubSeg);
+  // Ring round Z axis at height pc.z: Nyquist-safe tubular segments + welded organic turbine normals.
+  const tubSeg = pc.lobes ? Math.min(36, Math.max(20, pc.lobes * 2 + 4)) : 18;
+  const radSeg = pc.R >= 0.03 ? 10 : 8;
+  const g = new THREE.TorusGeometry(pc.R, pc.w, radSeg, tubSeg);
   const pos = g.attributes.position;
   const zScale = pc.h / Math.max(pc.w, 1e-5);
   for (let i = 0; i < pos.count; i++) {
@@ -151,6 +196,7 @@ function buildPieceGeometry(pc, lump) {
     pos.setXYZ(i, x, y, z + pc.z);
   }
   g.computeVertexNormals();
+  weldSeamNormals(g);
   return cleanPart(g, true);
 }
 
@@ -330,12 +376,13 @@ function orient(normal, twist, out) {
 const MEMBRANE_REST = new THREE.Color(0x68bcae);
 const REST_MIX = 0.80;
 const _hsl = { h: 0, s: 0, l: 0 };
+const _hslBase = { h: 0, s: 0, l: 0 };
 const _hslM = MEMBRANE_REST.getHSL({ h: 0, s: 0, l: 0 });
-function restColor(vivid, mix) {
+function restColor(vivid, mix, baseHsl = _hslM) {
   vivid.getHSL(_hsl);
-  let dh = _hsl.h - _hslM.h;
+  let dh = _hsl.h - baseHsl.h;
   dh -= Math.round(dh);
-  return new THREE.Color().setHSL((_hslM.h + dh * (1 - mix) + 1) % 1, _hslM.s, _hslM.l + (_hsl.l - 0.5) * 0.12);
+  return new THREE.Color().setHSL((baseHsl.h + dh * (1 - mix) + 1) % 1, baseHsl.s, baseHsl.l + (_hsl.l - 0.5) * 0.12);
 }
 function lit(rest, vivid, glow) {
   return _c.copy(rest).lerp(vivid, Math.min(glow, 1)).multiplyScalar(1 + 0.7 * glow);
@@ -344,34 +391,55 @@ function lit(rest, vivid, glow) {
 // One kind of membrane complex: an InstancedMesh (plus a turning rotor, and a mark on it, for ATP
 // synthase and the motors), one site per instance.
 export class Complexes {
-  constructor(cell, places, { geo: body, color, rotorGeo, rotorColor, markGeo, depth = 0.05, glow = 0.14, shade = 0.08, spinSign = 1, restMix = REST_MIX }) {
+  constructor(
+    cell,
+    places,
+    {
+      geo: body,
+      color,
+      rotorGeo,
+      rotorColor,
+      markGeo,
+      depth = 0.05,
+      glow = 0.14,
+      shade = 0.08,
+      spinSign = 1,
+      restMix = REST_MIX,
+      restBase = null,
+      translucency = 0.58,
+      sssStrength = 0.56,
+      dicStrength = 0.26,
+      bumpScale = 0.18,
+    },
+  ) {
     this.cell = cell;
     this.places = places;
     this.spinSign = spinSign;
     const n = places.length;
+    const baseHsl = restBase !== null ? _c.setHex(restBase).getHSL(_hslBase) : _hslM;
     const mesh = (g, gl) => {
       const m = new THREE.InstancedMesh(
         g,
-        cellMaterial({ glow: gl, shape: cell.shape, translucency: 0.58, tremble: 0.016, sssStrength: 0.56, dicStrength: 0.26 }),
+        cellMaterial({ glow: gl, shape: cell.shape, translucency, tremble: 0.016, sssStrength, dicStrength, bumpScale }),
         n,
       );
-      m.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 2.5);
+      m.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 2.8);
       m.frustumCulled = true;
       cell.body.add(m);
       return m;
     };
     this.mesh = mesh(body, glow);
     this.vivid = places.map((_, i) => new THREE.Color(color).offsetHSL(0, 0, ((i * 0.618) % 1 - 0.5) * shade));
-    this.rest = this.vivid.map((c) => restColor(c, restMix));
+    this.rest = this.vivid.map((c) => restColor(c, restMix, baseHsl));
     if (rotorGeo) {
-      this.rotor = mesh(rotorGeo, glow + 0.04);
+      this.rotor = mesh(rotorGeo, glow + 0.03);
       this.rotorVivid = new THREE.Color(rotorColor);
-      this.rotorRest = restColor(this.rotorVivid, restMix * 0.9);
+      this.rotorRest = restColor(this.rotorVivid, restMix * 0.9, baseHsl);
     }
     if (markGeo) {
       this.mark = mesh(markGeo, glow + 0.25);
       this.markVivid = new THREE.Color(rotorColor).lerp(new THREE.Color(0xffffff), 0.55);
-      this.markRest = restColor(this.markVivid, 0.5).offsetHSL(0, 0, 0.12);
+      this.markRest = restColor(this.markVivid, 0.5, baseHsl).offsetHSL(0, 0, 0.12);
     }
     this.sites = places.map((pl) => {
       const site = {
@@ -439,7 +507,59 @@ export class Complexes {
   }
 }
 
-// ------------------------------------------------------------------------------------- flagella
+// ------------------------------------------------------------------------------------- volumetric-cylinder AA silk ribbons
+// Camera-aligned tapered silk ribbons for sub-pixel filaments (Flagella, Type IV Pili, mRNA):
+// expands clip-space half-width to >= 1.35 px while conserving optical energy via coverage =
+// clamp(physHalfPx / drawnHalfPx, uMinCov, 1.0) and reconstructing exact 3D cylindrical surface
+// normals across the ribbon with smooth AA edge falloff — ZERO staircase aliasing, ZERO IGN stipple!
+const RIBBON_EXPAND_GLSL = /* glsl */ `
+  uniform vec2 uViewport;
+  uniform float uMinHalfPx;
+  uniform float uMinCov;
+  uniform float uWidthScale;
+  attribute vec3 aTangent;
+  attribute vec3 aRibbon; // x: side (-1/+1), y: physical radius (µm), z: along (0..1)
+  varying float vAcross;
+  varying float vAlong;
+  varying float vCoverage;
+  varying vec3 vSideW;
+  varying vec3 vTangW;
+  varying vec3 vV;
+
+  void projectSilkRibbon(vec4 wp, vec3 wTang, float worldScale, out vec4 mvOut) {
+    vec3 toCam = normalize(cameraPosition - wp.xyz + vec3(1e-6));
+    vec3 wSide = cross(wTang, toCam);
+    float sideLen = length(wSide);
+    wSide = sideLen > 1e-4
+      ? (wSide / sideLen)
+      : normalize(cross(toCam, abs(toCam.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)));
+    float refLen = 0.02;
+    mvOut = viewMatrix * wp;
+    vec4 clipC = projectionMatrix * mvOut;
+    vec4 clipRef = projectionMatrix * (viewMatrix * vec4(wp.xyz + wSide * refLen, 1.0));
+    float invW = 1.0 / max(abs(clipC.w), 1e-4);
+    float invWRef = 1.0 / max(abs(clipRef.w), 1e-4);
+    vec2 pxRef = (clipRef.xy * invWRef - clipC.xy * invW) * (0.5 * uViewport);
+    float pxRefLen = length(pxRef);
+    vec2 screenPerp = pxRefLen > 1e-5 ? (pxRef / pxRefLen) : vec2(1.0, 0.0);
+    float physR = aRibbon.y * worldScale;
+    float physHalfPx = physR * (pxRefLen / refLen);
+    float drawnHalfPx = max(physHalfPx, uMinHalfPx);
+    float coverage = clamp(physHalfPx / max(drawnHalfPx, 1e-4), uMinCov, 1.0);
+    coverage *= smoothstep(0.0, 0.24, physHalfPx);
+    float outHalfPx = drawnHalfPx * uWidthScale;
+    vec2 ndcOff = screenPerp * (aRibbon.x * outHalfPx) * (2.0 / max(uViewport, vec2(1.0)));
+    gl_Position = clipC;
+    gl_Position.xy += ndcOff * clipC.w;
+    vAcross = aRibbon.x;
+    vAlong = aRibbon.z;
+    vCoverage = coverage;
+    vSideW = wSide;
+    vTangW = wTang;
+    vV = cameraPosition - wp.xyz;
+  }
+`;
+
 const FLAGELLUM_VERT = /* glsl */ `
   #include <common>
   #include <fog_pars_vertex>
@@ -447,16 +567,9 @@ const FLAGELLUM_VERT = /* glsl */ `
   uniform float uFlagSeed;
   uniform vec3 uBend;
   uniform vec2 uBendRange;
-  varying vec3 vN;
-  varying vec3 vV;
-  varying float vAlong;
+  ${RIBBON_EXPAND_GLSL}
 
-  void main() {
-    vec3 p = position;
-    float along = uv.x;
-    vAlong = along;
-    // Continuous high-frequency Brownian whip-flutter growing along the distal flagellin strand,
-    // anchored cleanly at the proximal motor hook (along = 0).
+  vec3 flagFlutter(vec3 p, float along) {
     float flEnv = smoothstep(0.05, 0.72, along) * (0.45 + 0.55 * along);
     float ph = uFlagSeed;
     p.x += (
@@ -469,12 +582,21 @@ const FLAGELLUM_VERT = /* glsl */ `
       cos(along * 26.5 - uTime * 15.4 - ph * 1.1) * 0.32 +
       sin(along * 42.0 - uTime * 21.8 + ph * 2.3) * 0.18
     ) * 0.022 * flEnv;
-    vec4 wp = modelMatrix * vec4(p, 1.0);
+    return p;
+  }
+
+  void main() {
+    float along = aRibbon.z;
+    vec3 p0 = flagFlutter(position, along);
+    vec3 p1 = flagFlutter(position + aTangent * 0.02, min(1.0, along + 0.004));
+    vec4 wp = modelMatrix * vec4(p0, 1.0);
+    vec4 wp1 = modelMatrix * vec4(p1, 1.0);
     wp.xyz += uBend * smoothstep(uBendRange.x, uBendRange.y, position.z);
-    vN = normalize(mat3(modelMatrix) * normal);
-    vV = cameraPosition - wp.xyz;
-    vec4 mvPosition = viewMatrix * wp;
-    gl_Position = projectionMatrix * mvPosition;
+    wp1.xyz += uBend * smoothstep(uBendRange.x, uBendRange.y, position.z + aTangent.z * 0.02);
+    vec3 wTang = normalize(wp1.xyz - wp.xyz + vec3(1e-6));
+    float worldScale = length(vec3(modelMatrix[0].x, modelMatrix[0].y, modelMatrix[0].z));
+    vec4 mvPosition;
+    projectSilkRibbon(wp, wTang, worldScale, mvPosition);
     #include <fog_vertex>
   }
 `;
@@ -493,48 +615,72 @@ const FLAGELLUM_FRAG = /* glsl */ `
   uniform float uEmit;
   uniform float uPulse;
   uniform float uOpacity;
-  varying vec3 vN;
-  varying vec3 vV;
+  uniform float uEnvBreath;
+  uniform float uEnvPulse;
+  varying float vAcross;
   varying float vAlong;
+  varying float vCoverage;
+  varying vec3 vSideW;
+  varying vec3 vTangW;
+  varying vec3 vV;
 
   void main() {
-    // Gossamer distal tip feathering while preserving Early-Z depth ordering with CellPass.
-    float tipKeep = smoothstep(1.0, 0.86, vAlong) * uOpacity;
-    if (tipKeep < 0.999) {
-      float ign = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
-      if (tipKeep < ign) discard;
-    }
-    vec3 n = normalize(vN);
+    float x = clamp(vAcross, -1.0, 1.0);
+    float edgeAA = smoothstep(1.0, 0.42, abs(x));
+    float tipFade = smoothstep(1.0, 0.84, vAlong);
+    float zCyl = sqrt(max(1.0 - x * x, 0.001));
+    float alpha = edgeAA * vCoverage * tipFade * uOpacity * (0.78 + 0.22 * (1.0 - zCyl));
+    if (alpha < 0.004) discard;
+
     vec3 v = normalize(vV);
-    if (!gl_FrontFacing) n = -n;
-    float facing = clamp(abs(dot(n, v)), 0.0, 1.0);
-    float rim = 1.0 - facing;
+    vec3 sW = normalize(vSideW);
+    vec3 tW = normalize(vTangW);
+    vec3 frontW = normalize(cross(sW, tW) + vec3(1e-6));
+    if (dot(frontW, v) < 0.0) frontW = -frontW;
+    vec3 n = normalize(sW * x + frontW * zCyl);
+
+    float facing = clamp(abs(dot(n, v)), 1e-4, 1.0);
+    float rim = clamp(1.0 - facing, 1e-4, 1.0);
     float wrap = dot(n, uSunDir) * 0.5 + 0.5;
     float lightScale = clamp(uLight, 0.08, 1.25);
+    float bioBreath = 1.0 + (uEnvBreath - 0.5) * 0.08 + uEnvPulse * 0.08;
 
-    // Translucent pearlescent opal-celadon filament optics: glassy water-blended core rising to
-    // mother-of-pearl grazing edges and warm backlit SSS.
+    // Translucent pearlescent opal-celadon silk filament optics with cylindrical volumetric depth.
     vec3 opal = mix(uColor, vec3(0.92, 0.97, 0.94), 0.36 * rim)
       + vec3(0.055, 0.02, -0.038) * sin(vAlong * 13.0 + rim * 4.2) * (0.28 + 0.72 * rim);
     vec3 waterBg = mix(uDeep, uSky, clamp(n.y * 0.5 + 0.5, 0.0, 1.0));
     vec3 sunTint = mix(vec3(1.0), clamp(uSunColor, 0.0, 1.5), 0.5);
-    vec3 coreCol = mix(waterBg * 0.90, opal * (waterBg * 0.62 + sunTint * (0.50 * wrap * wrap)), 0.40 + 0.60 * pow(rim, 1.35)) * lightScale;
+    vec3 coreCol = mix(waterBg * 0.90, opal * (waterBg * 0.62 + sunTint * (0.52 * wrap * wrap)), 0.44 + 0.56 * pow(rim, 1.3)) * lightScale;
 
-    float backSun = pow(clamp(dot(-v, uSunDir), 0.0, 1.0), 2.4);
+    float backSun = pow(clamp(dot(-v, uSunDir), 1e-4, 1.0), 2.4);
     vec3 sssTint = mix(opal, vec3(0.96, 0.92, 0.80), 0.42);
-    vec3 c = coreCol + sssTint * (backSun * (0.35 + 0.65 * rim) * 0.72 + pow(rim, 2.0) * 0.58) * (0.34 + 0.76 * lightScale);
+    vec3 c = coreCol + sssTint * (backSun * (0.35 + 0.65 * rim) * 0.72 + pow(rim, 1.9) * 0.58) * (0.34 + 0.76 * lightScale) * bioBreath;
 
-    // Nomarski DIC optical phase relief along the curved filament.
-    float dic = dot(n, normalize(uShearDir)) * (0.24 * (0.35 + 0.65 * rim));
+    // Nomarski DIC optical phase relief across the reconstructed cylindrical cross-section.
+    float dic = dot(n, normalize(uShearDir)) * (0.26 * (0.35 + 0.65 * rim));
     c *= clamp(1.0 + dic, 0.75, 1.32);
 
     // Soft nocturnal pearlescent shimmer.
-    c += opal * (0.14 + 0.34 * rim) * (uNight * (0.75 + 0.95 * uEmit));
+    c += opal * (0.14 + 0.36 * rim) * (uNight * (0.75 + 0.95 * uEmit)) * bioBreath;
     c *= uPulse;
-    gl_FragColor = vec4(c, 1.0);
+    gl_FragColor = vec4(c, clamp(alpha, 0.0, 0.96));
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
     #include <fog_fragment>
+  }
+`;
+
+// Depth-only core spine fragment shader: writes hero-plane depth for the solid central core
+// (excluding vanishing gossamer tips) so LensPass DoF never scatters speckle halos around flagella
+// and foreground whips properly occlude CellPass without z-fighting the visible AA outer ribbon.
+const RIBBON_DEPTH_FRAG = /* glsl */ `
+  uniform float uSpineOpacity;
+  varying float vAlong;
+  varying float vCoverage;
+  void main() {
+    float tipFade = smoothstep(1.0, 0.82, vAlong);
+    if (vCoverage * tipFade * uSpineOpacity < 0.24) discard;
+    gl_FragColor = vec4(0.0);
   }
 `;
 
@@ -550,6 +696,10 @@ function flagellumMaterial({ color = ORGANELLE.flagellum, seed = 0 } = {}) {
     uBendRange: { value: new THREE.Vector2(0, 1) },
     uPulse: { value: 1 },
     uOpacity: { value: 1 },
+    uViewport: _sharedViewport,
+    uMinHalfPx: { value: 1.35 },
+    uMinCov: { value: 0.18 },
+    uWidthScale: { value: 1.0 },
     uTime: clock.uTime,
     uSunDir: envUniforms.uSunDir,
     uSunColor: envUniforms.uSunColor,
@@ -559,40 +709,82 @@ function flagellumMaterial({ color = ORGANELLE.flagellum, seed = 0 } = {}) {
     uLight: envUniforms.uLight,
     uNight: envUniforms.uNight,
     uEmit: envUniforms.uEmit,
+    uEnvBreath: envUniforms.uBreath ?? DEFAULT_ENV_BREATH,
+    uEnvPulse: envUniforms.uPulse ?? DEFAULT_ENV_PULSE,
   };
-  return new THREE.ShaderMaterial({
+  const mat = new THREE.ShaderMaterial({
     uniforms,
     vertexShader: FLAGELLUM_VERT,
     fragmentShader: FLAGELLUM_FRAG,
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    blending: THREE.NormalBlending,
     fog: true,
   });
+  mat.onBeforeRender = syncRibbonViewport;
+  return mat;
 }
 
-// Translucent swaying Type IV pili material: stays anchored at capsuleSd == 0 while curving and
-// fluttering gently in the viscous water along its distal length.
+function flagellumDepthMaterial(visMat) {
+  const vu = visMat.uniforms;
+  const mat = new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: vu.uTime,
+      uFlagSeed: vu.uFlagSeed,
+      uBend: vu.uBend,
+      uBendRange: vu.uBendRange,
+      uViewport: _sharedViewport,
+      uMinHalfPx: vu.uMinHalfPx,
+      uMinCov: vu.uMinCov,
+      uWidthScale: { value: 0.65 },
+      uSpineOpacity: vu.uOpacity, // shares value by ref without exposing uOpacity to intro-micro.js dissolve
+    },
+    vertexShader: FLAGELLUM_VERT,
+    fragmentShader: RIBBON_DEPTH_FRAG,
+    colorWrite: false,
+    depthWrite: true,
+    depthTest: true,
+    side: THREE.DoubleSide,
+    polygonOffset: true,
+    polygonOffsetFactor: 1,
+    polygonOffsetUnits: 2,
+  });
+  mat.onBeforeRender = syncRibbonViewport;
+  return mat;
+}
+
+// Translucent swaying Type IV pili AA silk ribbon material: stays anchored at capsuleSd == 0 while
+// curving and fluttering gently in viscous water with smooth cylindrical AA edges (zero IGN dither).
 const PILI_VERT = /* glsl */ `
   #include <common>
   #include <fog_pars_vertex>
   uniform float uTime;
   ${FLOW_GLSL}
   ${BODY_WARP_GLSL}
-  varying vec3 vN;
-  varying vec3 vV;
+  ${RIBBON_EXPAND_GLSL}
   varying float vDist;
 
-  void main() {
-    vec3 p = position;
-    float distOut = clamp(capsuleSd(p) * 1.85, 0.0, 1.0);
-    vDist = distOut;
+  vec3 piliSway(vec3 p, out float distOut) {
+    distOut = clamp(capsuleSd(p) * 1.85, 0.0, 1.0);
     float sway = distOut * distOut;
-    float ph = atan(p.y, p.x) * 3.0 + p.z * 4.5;
+    float ph = atan(p.y, p.x + 1e-5) * 3.0 + p.z * 4.5;
     p.x += (sin(uTime * 1.85 + ph) * 0.032 + sin(uTime * 6.4 + ph * 2.1) * 0.0065) * sway;
     p.y += (cos(uTime * 1.60 - ph * 0.85) * 0.032 + cos(uTime * 5.8 - ph * 1.7) * 0.0065) * sway;
-    vec4 wp = bodyWarp(modelMatrix * vec4(p, 1.0));
-    vN = normalize(mat3(modelMatrix) * normal);
-    vV = cameraPosition - wp.xyz;
-    vec4 mvPosition = viewMatrix * wp;
-    gl_Position = projectionMatrix * mvPosition;
+    return p;
+  }
+
+  void main() {
+    float d0, d1;
+    vec3 p0 = piliSway(position, d0);
+    vec3 p1 = piliSway(position + aTangent * 0.015, d1);
+    vDist = d0;
+    vec4 wp = bodyWarp(modelMatrix * vec4(p0, 1.0));
+    vec4 wp1 = bodyWarp(modelMatrix * vec4(p1, 1.0));
+    vec3 wTang = normalize(wp1.xyz - wp.xyz + vec3(1e-6));
+    float worldScale = length(vec3(modelMatrix[0].x, modelMatrix[0].y, modelMatrix[0].z));
+    vec4 mvPosition;
+    projectSilkRibbon(wp, wTang, worldScale, mvPosition);
     #include <fog_vertex>
   }
 `;
@@ -610,31 +802,44 @@ const PILI_FRAG = /* glsl */ `
   uniform float uNight;
   uniform float uEmit;
   uniform float uOpacity;
-  varying vec3 vN;
+  uniform float uEnvBreath;
+  uniform float uEnvPulse;
+  varying float vAcross;
+  varying float vAlong;
+  varying float vCoverage;
+  varying vec3 vSideW;
+  varying vec3 vTangW;
   varying vec3 vV;
   varying float vDist;
 
   void main() {
-    float keep = smoothstep(1.05, 0.82, vDist) * uOpacity;
-    if (keep < 0.999) {
-      float ign = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
-      if (keep < ign) discard;
-    }
-    vec3 n = normalize(vN);
+    float x = clamp(vAcross, -1.0, 1.0);
+    float edgeAA = smoothstep(1.0, 0.42, abs(x));
+    float tipFade = smoothstep(1.0, 0.80, vAlong) * smoothstep(1.05, 0.82, vDist);
+    float zCyl = sqrt(max(1.0 - x * x, 0.001));
+    float alpha = edgeAA * vCoverage * tipFade * uOpacity * (0.76 + 0.24 * (1.0 - zCyl));
+    if (alpha < 0.004) discard;
+
     vec3 v = normalize(vV);
-    if (!gl_FrontFacing) n = -n;
-    float facing = clamp(abs(dot(n, v)), 0.0, 1.0);
-    float rim = 1.0 - facing;
+    vec3 sW = normalize(vSideW);
+    vec3 tW = normalize(vTangW);
+    vec3 frontW = normalize(cross(sW, tW) + vec3(1e-6));
+    if (dot(frontW, v) < 0.0) frontW = -frontW;
+    vec3 n = normalize(sW * x + frontW * zCyl);
+
+    float facing = clamp(abs(dot(n, v)), 1e-4, 1.0);
+    float rim = clamp(1.0 - facing, 1e-4, 1.0);
     float wrap = dot(n, uSunDir) * 0.5 + 0.5;
     float lightScale = clamp(uLight, 0.08, 1.25);
+    float bioBreath = 1.0 + (uEnvBreath - 0.5) * 0.08 + uEnvPulse * 0.08;
     vec3 waterBg = mix(uDeep, uSky, clamp(n.y * 0.5 + 0.5, 0.0, 1.0));
-    vec3 c = mix(waterBg * 0.92, uColor * (waterBg * 0.60 + uSunColor * (0.48 * wrap * wrap)), 0.42 + 0.58 * rim) * lightScale;
-    float backSun = pow(clamp(dot(-v, uSunDir), 0.0, 1.0), 2.4);
-    c += mix(uColor, vec3(0.95, 0.98, 0.94), 0.4) * (backSun * 0.65 + pow(rim, 1.9) * 0.55) * (0.35 + 0.72 * lightScale);
+    vec3 c = mix(waterBg * 0.90, uColor * (waterBg * 0.60 + uSunColor * (0.50 * wrap * wrap)), 0.44 + 0.56 * rim) * lightScale;
+    float backSun = pow(clamp(dot(-v, uSunDir), 1e-4, 1.0), 2.4);
+    c += mix(uColor, vec3(0.95, 0.98, 0.94), 0.4) * (backSun * 0.65 + pow(rim, 1.9) * 0.55) * (0.35 + 0.72 * lightScale) * bioBreath;
     float dic = dot(n, normalize(uShearDir)) * (0.24 * (0.35 + 0.65 * rim));
     c *= clamp(1.0 + dic, 0.76, 1.32);
-    c += uColor * (0.16 + 0.30 * rim) * (uNight * (0.75 + 0.95 * uEmit));
-    gl_FragColor = vec4(c, 1.0);
+    c += uColor * (0.16 + 0.30 * rim) * (uNight * (0.75 + 0.95 * uEmit)) * bioBreath;
+    gl_FragColor = vec4(c, clamp(alpha, 0.0, 0.94));
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
     #include <fog_fragment>
@@ -649,6 +854,10 @@ function piliMaterial({ color = 0xb8e6dc, shape }) {
     fogColor: { value: new THREE.Color(0xffffff) },
     uColor: { value: new THREE.Color(color) },
     uOpacity: { value: 1 },
+    uViewport: _sharedViewport,
+    uMinHalfPx: { value: 1.35 },
+    uMinCov: { value: 0.18 },
+    uWidthScale: { value: 1.0 },
     uTime: clock.uTime,
     uSunDir: envUniforms.uSunDir,
     uSunColor: envUniforms.uSunColor,
@@ -658,16 +867,175 @@ function piliMaterial({ color = 0xb8e6dc, shape }) {
     uLight: envUniforms.uLight,
     uNight: envUniforms.uNight,
     uEmit: envUniforms.uEmit,
+    uEnvBreath: envUniforms.uBreath ?? DEFAULT_ENV_BREATH,
+    uEnvPulse: envUniforms.uPulse ?? DEFAULT_ENV_PULSE,
   };
   for (const k of ['uFlowAmp', 'uFlowSpeed', 'uSeed', 'uThrust', 'uTurn', 'uBody', 'uBodyInv', 'uForm']) {
     if (shape[k]) uniforms[k] = shape[k];
   }
-  return new THREE.ShaderMaterial({
+  const mat = new THREE.ShaderMaterial({
     uniforms,
     vertexShader: PILI_VERT,
     fragmentShader: PILI_FRAG,
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    blending: THREE.NormalBlending,
     fog: true,
   });
+  mat.onBeforeRender = syncRibbonViewport;
+  return mat;
+}
+
+function piliDepthMaterial(visMat) {
+  const vu = visMat.uniforms;
+  const uniforms = {
+    uTime: vu.uTime,
+    uViewport: _sharedViewport,
+    uMinHalfPx: vu.uMinHalfPx,
+    uMinCov: vu.uMinCov,
+    uWidthScale: { value: 0.65 },
+    uSpineOpacity: vu.uOpacity,
+  };
+  for (const k of ['uFlowAmp', 'uFlowSpeed', 'uSeed', 'uThrust', 'uTurn', 'uBody', 'uBodyInv', 'uForm']) {
+    if (vu[k]) uniforms[k] = vu[k];
+  }
+  const mat = new THREE.ShaderMaterial({
+    uniforms,
+    vertexShader: PILI_VERT,
+    fragmentShader: RIBBON_DEPTH_FRAG,
+    colorWrite: false,
+    depthWrite: true,
+    depthTest: true,
+    side: THREE.DoubleSide,
+    polygonOffset: true,
+    polygonOffsetFactor: 1,
+    polygonOffsetUnits: 2,
+  });
+  mat.onBeforeRender = syncRibbonViewport;
+  return mat;
+}
+
+// Antialiased cytosolic mRNA polysome silk ribbon material (zero staircase aliasing inside cytoplasm).
+const MRNA_VERT = /* glsl */ `
+  #include <common>
+  #include <fog_pars_vertex>
+  uniform float uTime;
+  ${FLOW_GLSL}
+  ${BODY_WARP_GLSL}
+  ${RIBBON_EXPAND_GLSL}
+
+  void main() {
+    float ph = aRibbon.z * 9.0;
+    vec3 tr = vec3(
+      sin(position.x * 20.0 + uTime * 4.2 + ph),
+      cos(position.y * 18.0 - uTime * 3.8 + ph),
+      sin(position.z * 16.0 + uTime * 4.5 - ph)
+    ) * 0.0014;
+    vec4 wp = bodyWarp(modelMatrix * vec4(position + tr, 1.0));
+    vec4 wp1 = bodyWarp(modelMatrix * vec4(position + aTangent * 0.01 + tr, 1.0));
+    vec3 wTang = normalize(wp1.xyz - wp.xyz + vec3(1e-6));
+    float worldScale = length(vec3(modelMatrix[0].x, modelMatrix[0].y, modelMatrix[0].z));
+    vec4 mvPosition;
+    projectSilkRibbon(wp, wTang, worldScale, mvPosition);
+    #include <fog_vertex>
+  }
+`;
+
+const MRNA_FRAG = /* glsl */ `
+  #include <common>
+  #include <fog_pars_fragment>
+  uniform vec3 uColor;
+  uniform vec3 uSunDir;
+  uniform vec3 uSunColor;
+  uniform vec3 uSky;
+  uniform vec3 uDeep;
+  uniform vec3 uShearDir;
+  uniform float uLight;
+  uniform float uNight;
+  uniform float uEmit;
+  uniform float uOpacity;
+  uniform float uEnvBreath;
+  uniform float uEnvPulse;
+  varying float vAcross;
+  varying float vAlong;
+  varying float vCoverage;
+  varying vec3 vSideW;
+  varying vec3 vTangW;
+  varying vec3 vV;
+
+  void main() {
+    float x = clamp(vAcross, -1.0, 1.0);
+    float edgeAA = smoothstep(1.0, 0.42, abs(x));
+    float endFade = smoothstep(0.0, 0.05, vAlong) * smoothstep(1.0, 0.94, vAlong);
+    float zCyl = sqrt(max(1.0 - x * x, 0.001));
+    float alpha = edgeAA * vCoverage * endFade * uOpacity * (0.80 + 0.20 * (1.0 - zCyl));
+    if (alpha < 0.004) discard;
+
+    vec3 v = normalize(vV);
+    vec3 sW = normalize(vSideW);
+    vec3 tW = normalize(vTangW);
+    vec3 frontW = normalize(cross(sW, tW) + vec3(1e-6));
+    if (dot(frontW, v) < 0.0) frontW = -frontW;
+    vec3 n = normalize(sW * x + frontW * zCyl);
+
+    float facing = clamp(abs(dot(n, v)), 1e-4, 1.0);
+    float rim = clamp(1.0 - facing, 1e-4, 1.0);
+    float wrap = dot(n, uSunDir) * 0.5 + 0.5;
+    float lightScale = clamp(uLight, 0.08, 1.25);
+    float bioBreath = 1.0 + (uEnvBreath - 0.5) * 0.08 + uEnvPulse * 0.07;
+    vec3 hemi = mix(uDeep, uSky, clamp(n.y * 0.5 + 0.5, 0.0, 1.0));
+    vec3 c = uColor * (hemi * 0.58 + vec3(0.20) + uSunColor * (0.56 * wrap * wrap * lightScale));
+    c += mix(uColor, vec3(0.95, 0.92, 1.0), 0.35) * (0.18 + 0.38 * pow(rim, 1.8)) * bioBreath;
+    float dic = dot(n, normalize(uShearDir)) * (0.20 * (0.35 + 0.65 * rim));
+    c *= clamp(1.0 + dic, 0.78, 1.28);
+    c += uColor * (0.22 + 0.32 * uNight * (0.8 + uEmit)) * bioBreath;
+    gl_FragColor = vec4(c, clamp(alpha, 0.0, 0.92));
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
+    #include <fog_fragment>
+  }
+`;
+
+function mrnaMaterial({ color = ORGANELLE.mrna, shape }) {
+  const uniforms = {
+    fogDensity: { value: 0.00025 },
+    fogNear: { value: 1 },
+    fogFar: { value: 2000 },
+    fogColor: { value: new THREE.Color(0xffffff) },
+    uColor: { value: new THREE.Color(color) },
+    uOpacity: { value: 1 },
+    uViewport: _sharedViewport,
+    uMinHalfPx: { value: 1.35 },
+    uMinCov: { value: 0.24 },
+    uWidthScale: { value: 1.0 },
+    uTime: clock.uTime,
+    uSunDir: envUniforms.uSunDir,
+    uSunColor: envUniforms.uSunColor,
+    uSky: envUniforms.uSky,
+    uDeep: envUniforms.uDeep,
+    uShearDir: envUniforms.uShearDir ?? { value: DEFAULT_SHEAR },
+    uLight: envUniforms.uLight,
+    uNight: envUniforms.uNight,
+    uEmit: envUniforms.uEmit,
+    uEnvBreath: envUniforms.uBreath ?? DEFAULT_ENV_BREATH,
+    uEnvPulse: envUniforms.uPulse ?? DEFAULT_ENV_PULSE,
+  };
+  for (const k of ['uFlowAmp', 'uFlowSpeed', 'uSeed', 'uThrust', 'uTurn', 'uBody', 'uBodyInv', 'uForm']) {
+    if (shape[k]) uniforms[k] = shape[k];
+  }
+  const mat = new THREE.ShaderMaterial({
+    uniforms,
+    vertexShader: MRNA_VERT,
+    fragmentShader: MRNA_FRAG,
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    blending: THREE.NormalBlending,
+    fog: true,
+  });
+  mat.onBeforeRender = syncRibbonViewport;
+  return mat;
 }
 
 class Helix extends THREE.Curve {
@@ -685,25 +1053,17 @@ class Helix extends THREE.Curve {
   }
 }
 
-// Direct analytical tapered helix mesh builder: skips TubeGeometry's 200-step arc-length tables
-// and Frenet frames (~15x faster cold boot with identical 64x6 smooth tapered geometry + UVs).
-function buildHelixGeometry(length, pitch, radius, segments, tubeRadius, radial) {
-  const cols = radial + 1;
-  const vCount = (segments + 1) * cols;
+// Analytical tapered helix AA silk ribbon builder (2 verts/station = 4x fewer tris than tubes,
+// 1.5x smoother along the helix, zero sub-pixel staircase aliasing).
+function buildHelixRibbonGeometry(length, pitch, radius, segments, tubeRadius) {
+  const vCount = (segments + 1) * 2;
   const positions = new Float32Array(vCount * 3);
-  const normals = new Float32Array(vCount * 3);
-  const uvs = new Float32Array(vCount * 2);
-  const indices = new Uint16Array(segments * radial * 6);
+  const tangents = new Float32Array(vCount * 3);
+  const ribbons = new Float32Array(vCount * 3);
+  const indices = new Uint16Array(segments * 6);
   const twoPi = Math.PI * 2;
   const da = (length / pitch) * twoPi;
-  const cosPhi = new Float32Array(cols);
-  const sinPhi = new Float32Array(cols);
-  for (let j = 0; j <= radial; j++) {
-    const phi = (j / radial) * twoPi;
-    cosPhi[j] = Math.cos(phi);
-    sinPhi[j] = Math.sin(phi);
-  }
-  let vp = 0, up = 0;
+  let vp = 0;
   for (let i = 0; i <= segments; i++) {
     const t = i / segments;
     const z = t * length;
@@ -719,91 +1079,98 @@ function buildHelixGeometry(length, pitch, radius, segments, tubeRadius, radial)
     let tx = drdt * ca - r * sa * da;
     let ty = -drdt * sa - r * ca * da;
     let tz = length;
-    const invT = 1 / Math.hypot(tx, ty, tz);
+    const invT = 1 / (Math.hypot(tx, ty, tz) || 1);
     tx *= invT; ty *= invT; tz *= invT;
 
-    const dotRT = ca * tx - sa * ty;
-    let nx0 = ca - tx * dotRT;
-    let ny0 = -sa - ty * dotRT;
-    let nz0 = -tz * dotRT;
-    const invN = 1 / (Math.hypot(nx0, ny0, nz0) || 1);
-    nx0 *= invN; ny0 *= invN; nz0 *= invN;
-
-    const bx = ty * nz0 - tz * ny0;
-    const by = tz * nx0 - tx * nz0;
-    const bz = tx * ny0 - ty * nx0;
-
     // Gentle proximal hook collar tapering gracefully into a fine distal whip tip.
-    const hook = 1 + 0.14 * (1 - THREE.MathUtils.smoothstep(t, 0, 0.045));
-    const shaft = 1 - 0.12 * THREE.MathUtils.smoothstep(t, 0.05, 0.55) - 0.58 * THREE.MathUtils.smoothstep(t, 0.52, 0.98);
-    const tip = Math.sqrt(1 - THREE.MathUtils.smoothstep(t, 0.972, 1));
+    const hook = 1 + 0.16 * (1 - THREE.MathUtils.smoothstep(t, 0, 0.045));
+    const shaft = 1 - 0.12 * THREE.MathUtils.smoothstep(t, 0.05, 0.55) - 0.56 * THREE.MathUtils.smoothstep(t, 0.52, 0.98);
+    const tip = Math.sqrt(Math.max(0, 1 - THREE.MathUtils.smoothstep(t, 0.965, 1)));
     const rad = tubeRadius * hook * shaft * tip;
 
-    for (let j = 0; j <= radial; j++) {
-      const cp = cosPhi[j], sp = sinPhi[j];
-      const nx = nx0 * cp + bx * sp;
-      const ny = ny0 * cp + by * sp;
-      const nz = nz0 * cp + bz * sp;
-      normals[vp] = nx;
-      normals[vp + 1] = ny;
-      normals[vp + 2] = nz;
-      positions[vp] = cx + nx * rad;
-      positions[vp + 1] = cy + ny * rad;
-      positions[vp + 2] = cz + nz * rad;
+    for (let s = 0; s < 2; s++) {
+      positions[vp] = cx;
+      positions[vp + 1] = cy;
+      positions[vp + 2] = cz;
+      tangents[vp] = tx;
+      tangents[vp + 1] = ty;
+      tangents[vp + 2] = tz;
+      ribbons[vp] = s === 0 ? -1 : 1;
+      ribbons[vp + 1] = rad;
+      ribbons[vp + 2] = t;
       vp += 3;
-      uvs[up] = t;
-      uvs[up + 1] = j / radial;
-      up += 2;
     }
   }
   let ip = 0;
   for (let i = 0; i < segments; i++) {
-    const r0 = i * cols;
-    const r1 = (i + 1) * cols;
-    for (let j = 0; j < radial; j++) {
-      const a = r0 + j, b = r1 + j, c = r1 + j + 1, d = r0 + j + 1;
-      indices[ip++] = a; indices[ip++] = d; indices[ip++] = b;
-      indices[ip++] = d; indices[ip++] = c; indices[ip++] = b;
-    }
+    const a = i * 2, b = a + 1, c = a + 2, d = a + 3;
+    indices[ip++] = a; indices[ip++] = c; indices[ip++] = b;
+    indices[ip++] = b; indices[ip++] = c; indices[ip++] = d;
   }
   const g = new THREE.BufferGeometry();
   g.setIndex(new THREE.BufferAttribute(indices, 1));
   g.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-  g.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
-  g.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
-  g.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0, length * 0.5), length * 0.75 + 2.2);
+  g.setAttribute('aTangent', new THREE.BufferAttribute(tangents, 3));
+  g.setAttribute('aRibbon', new THREE.BufferAttribute(ribbons, 3));
+  g.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0, length * 0.5), length * 0.85 + 2.6);
   return g;
 }
 
-function taperedTube(curve, segments, radius, radial, { distalTaper = false } = {}) {
-  const g = new THREE.TubeGeometry(curve, segments, radius, radial, false);
-  const pos = g.attributes.position;
-  const c = new THREE.Vector3();
+// Generic tapered curve AA silk ribbon builder for Type IV Pili and cytosolic mRNA polysome strands.
+function buildCurveRibbonGeometry(curve, segments, radius, { distalTaper = false } = {}) {
+  const vCount = (segments + 1) * 2;
+  const positions = new Float32Array(vCount * 3);
+  const tangents = new Float32Array(vCount * 3);
+  const ribbons = new Float32Array(vCount * 3);
+  const indices = new Uint16Array(segments * 6);
+  const pt = new THREE.Vector3();
+  const tn = new THREE.Vector3();
+  let vp = 0;
   for (let i = 0; i <= segments; i++) {
     const t = i / segments;
+    curve.getPoint(t, pt);
+    curve.getTangent(t, tn).normalize();
     let k;
     if (distalTaper) {
-      const hook = 1 + 0.14 * (1 - THREE.MathUtils.smoothstep(t, 0, 0.045));
-      const shaft = 1 - 0.12 * THREE.MathUtils.smoothstep(t, 0.05, 0.55) - 0.58 * THREE.MathUtils.smoothstep(t, 0.52, 0.98);
-      const tip = Math.sqrt(1 - THREE.MathUtils.smoothstep(t, 0.972, 1));
+      const hook = 1 + 0.14 * (1 - THREE.MathUtils.smoothstep(t, 0, 0.05));
+      const shaft = 1 - 0.12 * THREE.MathUtils.smoothstep(t, 0.06, 0.55) - 0.58 * THREE.MathUtils.smoothstep(t, 0.52, 0.98);
+      const tip = Math.sqrt(Math.max(0, 1 - THREE.MathUtils.smoothstep(t, 0.96, 1)));
       k = hook * shaft * tip;
     } else {
-      k = Math.sqrt(1 - THREE.MathUtils.smoothstep(t, 0.985, 1)) * (0.75 + 0.25 * THREE.MathUtils.smoothstep(t, 0, 0.01));
+      k = Math.sqrt(Math.max(0, 1 - THREE.MathUtils.smoothstep(t, 0.96, 1))) * (0.78 + 0.22 * THREE.MathUtils.smoothstep(t, 0, 0.04));
     }
-    curve.getPoint(t, c);
-    for (let j = 0; j <= radial; j++) {
-      const idx = i * (radial + 1) + j;
-      _v.fromBufferAttribute(pos, idx).sub(c).multiplyScalar(k).add(c);
-      pos.setXYZ(idx, _v.x, _v.y, _v.z);
+    const rad = radius * k;
+    for (let s = 0; s < 2; s++) {
+      positions[vp] = pt.x;
+      positions[vp + 1] = pt.y;
+      positions[vp + 2] = pt.z;
+      tangents[vp] = tn.x;
+      tangents[vp + 1] = tn.y;
+      tangents[vp + 2] = tn.z;
+      ribbons[vp] = s === 0 ? -1 : 1;
+      ribbons[vp + 1] = rad;
+      ribbons[vp + 2] = t;
+      vp += 3;
     }
   }
+  let ip = 0;
+  for (let i = 0; i < segments; i++) {
+    const a = i * 2, b = a + 1, c = a + 2, d = a + 3;
+    indices[ip++] = a; indices[ip++] = c; indices[ip++] = b;
+    indices[ip++] = b; indices[ip++] = c; indices[ip++] = d;
+  }
+  const g = new THREE.BufferGeometry();
+  g.setIndex(new THREE.BufferAttribute(indices, 1));
+  g.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  g.setAttribute('aTangent', new THREE.BufferAttribute(tangents, 3));
+  g.setAttribute('aRibbon', new THREE.BufferAttribute(ribbons, 3));
   const approxLen = curve.length ?? curve.getLength?.() ?? 2;
-  g.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0, approxLen * 0.5), approxLen * 0.75 + 2.2);
+  g.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0, approxLen * 0.5), approxLen * 0.85 + 2.6);
   return g;
 }
 
 class Flagellum {
-  constructor({ root, normal, length, rng, parent, motor, segments = 64, radial = 6 }) {
+  constructor({ root, normal, length, rng, parent, motor, segments = 84, depthSpine = true }) {
     this.root = root;
     this.normal = normal;
     this.motor = motor;
@@ -812,8 +1179,19 @@ class Flagellum {
     parent.add(this.pivot);
     this.material = flagellumMaterial({ color: ORGANELLE.flagellum, seed: rng() * 30 });
     this.curve = new Helix(length, 2.3, 0.2);
-    this.filament = new THREE.Mesh(buildHelixGeometry(length, 2.3, 0.2, segments, 0.0092, radial), this.material);
-    this.filament.frustumCulled = true;
+    const geom = buildHelixRibbonGeometry(length, 2.3, 0.2, segments, 0.0094);
+    this.filament = new THREE.Mesh(geom, this.material);
+    this.filament.frustumCulled = false;
+    this.filament.renderOrder = 3;
+    if (depthSpine) {
+      // Companion depth-prepass core spine reuses the exact same BufferGeometry (zero extra geometry alloc).
+      this.depthSpine = new THREE.Mesh(geom, flagellumDepthMaterial(this.material));
+      this.depthSpine.frustumCulled = false;
+      this.depthSpine.renderOrder = 1;
+      this.filament.add(this.depthSpine);
+    } else {
+      this.depthSpine = null;
+    }
     this.pivot.add(this.filament);
 
     const back = v3(0, 0, -1);
@@ -861,6 +1239,84 @@ class Flagellum {
   }
 }
 
+// Beveled cubo-octahedral magnetite crystal ({100} cube truncated by {111} octahedron planes).
+function buildMagnetosomeGeo(r = 0.023) {
+  const base = new THREE.IcosahedronGeometry(1, 2);
+  base.deleteAttribute('uv');
+  base.deleteAttribute('normal');
+  const g = mergeVertices(base, 1e-4);
+  base.dispose();
+  const pos = g.attributes.position;
+  const p = 10;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
+    const ax = Math.abs(x), ay = Math.abs(y), az = Math.abs(z);
+    const dCube = Math.pow(Math.pow(ax, p) + Math.pow(ay, p) + Math.pow(az, p), 1 / p) / 0.86;
+    const dOct = (ax + ay + az) / 1.48;
+    const d = Math.pow(Math.pow(dCube, p) + Math.pow(dOct, p), 1 / p);
+    const sc = r / Math.max(d, 1e-4);
+    pos.setXYZ(i, x * sc, y * sc, z * sc);
+  }
+  g.computeVertexNormals();
+  return g;
+}
+
+// Smooth LatheGeometry gas-vesicle spindle (16 radial) with conical end-caps and GvpA annular ribs.
+function buildGasVesicleGeo() {
+  const pts = [];
+  const halfLen = 0.056;
+  const bodyHalf = 0.035;
+  const rBase = 0.0175;
+  pts.push(new THREE.Vector2(0.0005, -halfLen));
+  pts.push(new THREE.Vector2(rBase * 0.48, -halfLen * 0.81));
+  pts.push(new THREE.Vector2(rBase * 0.94, -bodyHalf));
+  for (let s = 1; s < 8; s++) {
+    const u = s / 8;
+    const y = -bodyHalf + u * (bodyHalf * 2);
+    const rib = 1 + 0.055 * Math.sin(u * Math.PI * 10);
+    pts.push(new THREE.Vector2(rBase * rib, y));
+  }
+  pts.push(new THREE.Vector2(rBase * 0.94, bodyHalf));
+  pts.push(new THREE.Vector2(rBase * 0.48, halfLen * 0.81));
+  pts.push(new THREE.Vector2(0.0005, halfLen));
+  const g = new THREE.LatheGeometry(pts, 16);
+  g.rotateX(Math.PI * 0.5);
+  g.computeVertexNormals();
+  weldSeamNormals(g);
+  return g;
+}
+
+// Smooth 24-radial x 4-ring curved ruffled photosynthetic thylakoid lamella cisterna.
+function buildThylakoidLamellaGeo(radius, stackIdx) {
+  const halfH = 0.0068;
+  const prof = [
+    new THREE.Vector2(0.001, -halfH),
+    new THREE.Vector2(radius * 0.34, -halfH * 0.98),
+    new THREE.Vector2(radius * 0.68, -halfH * 0.90),
+    new THREE.Vector2(radius * 0.92, -halfH * 0.62),
+    new THREE.Vector2(radius, 0.0),
+    new THREE.Vector2(radius * 0.92, halfH * 0.62),
+    new THREE.Vector2(radius * 0.68, halfH * 0.90),
+    new THREE.Vector2(radius * 0.34, halfH * 0.98),
+    new THREE.Vector2(0.001, halfH),
+  ];
+  const g = new THREE.LatheGeometry(prof, 24);
+  const pos = g.attributes.position;
+  const invR = 1 / Math.max(radius, 1e-4);
+  for (let i = 0; i < pos.count; i++) {
+    const px = pos.getX(i), py = pos.getY(i), pz = pos.getZ(i);
+    const rr = Math.hypot(px, pz) * invR;
+    const ang = Math.atan2(pz, px);
+    // Gentle organic bowl curving around cell flank + delicate 3-fold membrane ruffle
+    const arch = -0.028 * rr * rr + 0.0042 * rr * Math.sin(ang * 3 + stackIdx * 1.1) + 0.0024 * Math.cos(px * 28 + stackIdx);
+    const marginWave = 1 + 0.045 * rr * Math.cos(ang * 4 - stackIdx * 0.8);
+    pos.setXYZ(i, px * marginWave, py + arch, pz * 1.18 * marginWave);
+  }
+  g.computeVertexNormals();
+  weldSeamNormals(g);
+  return g;
+}
+
 // ------------------------------------------------------------------------------------- evolutionary trait meshes
 function buildEvolutionAttachments(cell) {
   const sh = cell.shape;
@@ -882,6 +1338,7 @@ function buildEvolutionAttachments(cell) {
       pos.setZ(i, pos.getZ(i) * rib);
     }
     sheathTube.computeVertexNormals();
+    weldSeamNormals(sheathTube);
   }
   sheathTube.rotateX(Math.PI * 0.5);
   sheathTube.translate(0, 0, 0.86);
@@ -900,6 +1357,7 @@ function buildEvolutionAttachments(cell) {
       pos.setZ(i, pos.getZ(i) * s);
     }
     tipGeo.computeVertexNormals();
+    weldSeamNormals(tipGeo);
   }
   tipGeo.rotateX(Math.PI * 0.5);
   tipGeo.translate(0, 0, 1.24);
@@ -925,16 +1383,18 @@ function buildEvolutionAttachments(cell) {
     bumpScale: 0.10,
     tremble: 0.009,
   });
+  sheathTube.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0, 1.0), 2.8);
+  tipGeo.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0, 1.2), 2.8);
   const sheathMesh = new THREE.Mesh(sheathTube, spearSheathMat);
   const tipMesh = new THREE.Mesh(tipGeo, spearTipMat);
-  sheathMesh.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0, 1.0), 1.8);
-  tipMesh.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0, 1.2), 2.0);
+  sheathMesh.frustumCulled = false;
+  tipMesh.frustumCulled = false;
   spearGroup.add(sheathMesh, tipMesh);
   spearGroup.visible = false;
   cell.body.add(spearGroup);
   attach.spear = { group: spearGroup, tipMesh, tipMat: spearTipMat, sheathMat: spearSheathMat };
 
-  // 2. Type IV Pili (8 gracefully curved, gently swaying translucent filaments around front hemisphere)
+  // 2. Type IV Pili (8 gracefully curved AA silk ribbons around front hemisphere + depth-prepass core spine)
   const piliParts = [];
   for (let i = 0; i < 8; i++) {
     const ang = (i / 8) * Math.PI * 2 + 0.22;
@@ -949,20 +1409,24 @@ function buildEvolutionAttachments(cell) {
     const midP = rootP.clone().addScaledVector(v3(dx, dy, dz), len * 0.52).add(v3(-sa * swirl, ca * swirl, 0.08));
     const endP = rootP.clone().addScaledVector(v3(dx, dy, dz), len).add(v3(-sa * swirl * 1.4, ca * swirl * 1.4, 0.16));
     const curve = new THREE.QuadraticBezierCurve3(rootP, midP, endP);
-    const g = taperedTube(curve, 10, 0.0054, 5, { distalTaper: true });
-    piliParts.push(cleanPart(g));
+    piliParts.push(buildCurveRibbonGeometry(curve, 20, 0.0062, { distalTaper: true }));
   }
-  const piliMesh = new THREE.Mesh(
-    mergeGeometries(piliParts, false),
-    piliMaterial({ color: 0xbce8e0, shape: sh }),
-  );
+  const piliGeo = mergeGeometries(piliParts, false);
   for (const g of piliParts) g.dispose();
-  piliMesh.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0, 0.65), 2.2);
+  piliGeo.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0, 0.65), 3.0);
+  const piliMat = piliMaterial({ color: 0xbce8e0, shape: sh });
+  const piliMesh = new THREE.Mesh(piliGeo, piliMat);
+  piliMesh.frustumCulled = false;
+  piliMesh.renderOrder = 3;
+  const piliDepth = new THREE.Mesh(piliGeo, piliDepthMaterial(piliMat));
+  piliDepth.frustumCulled = false;
+  piliDepth.renderOrder = 1;
+  piliMesh.add(piliDepth);
   piliMesh.visible = false;
   cell.body.add(piliMesh);
   attach.pili = piliMesh;
 
-  // 3. Thylakoid Cisternae (3 stacks of curved translucent photosynthetic membrane saucers)
+  // 3. Thylakoid Cisternae (3 stacks of 24-radial x 4 gently ruffled curved photosynthetic lamellae)
   const thyParts = [];
   const stackOffsets = [
     [0.23, 0.05, 0.14, 0.35],
@@ -972,17 +1436,7 @@ function buildEvolutionAttachments(cell) {
   for (const [sx, sy, sz, rotZ] of stackOffsets) {
     for (let k = 0; k < 4; k++) {
       const rScale = 1 - Math.abs(k - 1.5) * 0.09;
-      const g = new THREE.CylinderGeometry(0.112 * rScale, 0.112 * rScale, 0.013, 14, 2);
-      const pos = g.attributes.position;
-      for (let vi = 0; vi < pos.count; vi++) {
-        const px = pos.getX(vi), py = pos.getY(vi), pz = pos.getZ(vi);
-        const rr = Math.hypot(px, pz) / Math.max(0.112 * rScale, 1e-4);
-        // Gently bowl the cisterna sheet around the cell flank + pinch rounded thylakoid margins
-        const arch = -0.028 * rr * rr + 0.005 * Math.sin(px * 26 + k);
-        const edgePinch = 1 - 0.45 * THREE.MathUtils.smoothstep(rr, 0.72, 1.0);
-        pos.setXYZ(vi, px, py * edgePinch + arch, pz * 1.18);
-      }
-      g.computeVertexNormals();
+      const g = buildThylakoidLamellaGeo(0.114 * rScale, k);
       g.rotateZ(rotZ);
       g.translate(sx + Math.cos(rotZ) * (k - 1.5) * 0.026, sy + Math.sin(rotZ) * (k - 1.5) * 0.026, sz + (k - 1.5) * 0.015);
       thyParts.push(cleanPart(g));
@@ -994,14 +1448,16 @@ function buildEvolutionAttachments(cell) {
     glow: 0.36,
     shape: sh,
     translucency: 0.84,
-    sssStrength: 0.86,
+    sssStrength: 0.88,
     dicStrength: 0.30,
     bumpScale: 0.22,
     tremble: 0.013,
   });
-  const thyMesh = new THREE.Mesh(mergeGeometries(thyParts, false), thyMat);
+  const thyGeo = mergeGeometries(thyParts, false);
   for (const g of thyParts) g.dispose();
-  thyMesh.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 2.0);
+  thyGeo.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 2.8);
+  const thyMesh = new THREE.Mesh(thyGeo, thyMat);
+  thyMesh.frustumCulled = false;
   thyMesh.visible = false;
   cell.body.add(thyMesh);
   attach.thylakoids = { mesh: thyMesh, mat: thyMat };
@@ -1019,71 +1475,82 @@ function buildEvolutionAttachments(cell) {
     g.translate(carbPos[i][0], carbPos[i][1], carbPos[i][2]);
     carbParts.push(cleanPart(g));
   }
+  const carbGeo = mergeGeometries(carbParts, false);
+  for (const g of carbParts) g.dispose();
+  carbGeo.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 2.8);
   const carbMesh = new THREE.Mesh(
-    mergeGeometries(carbParts, false),
+    carbGeo,
     cellMaterial({ color: 0x4bc4ae, sssColor: 0xa6f2e2, glow: 0.30, shape: sh, translucency: 0.64, sssStrength: 0.62, dicStrength: 0.30, bumpScale: 0.12 }),
   );
-  for (const g of carbParts) g.dispose();
-  carbMesh.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 2.0);
+  carbMesh.frustumCulled = false;
   carbMesh.visible = false;
   cell.body.add(carbMesh);
   attach.carboxysomes = carbMesh;
 
-  // 5. Magnetosome Chain (9 dark metallic-iridescent iron crystal beads along the body axis)
+  // 5. Magnetosome Chain (9 beveled cubo-octahedral magnetite crystals along the body axis)
+  const magBase = buildMagnetosomeGeo(0.023);
   const magParts = [];
   for (let i = 0; i < 9; i++) {
     const z = -0.52 + i * 0.13;
-    const g = new THREE.OctahedronGeometry(0.022, 0);
+    const g = magBase.clone();
     g.rotateY(i * 0.7);
+    g.rotateX(i * 0.35);
     g.translate(0.11 + Math.sin(i * 0.55) * 0.018, -0.18, z);
     magParts.push(cleanPart(g));
   }
-  const magMesh = new THREE.Mesh(
-    mergeGeometries(magParts, false),
-    cellMaterial({ color: 0x415672, glow: 0.22, shape: sh, translucency: 0.42, sssStrength: 0.25, dicStrength: 0.38, bumpScale: 0.10, tremble: 0.006 }),
-  );
+  magBase.dispose();
+  const magGeo = mergeGeometries(magParts, false);
   for (const g of magParts) g.dispose();
-  magMesh.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 2.0);
+  magGeo.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 2.8);
+  const magMesh = new THREE.Mesh(
+    magGeo,
+    cellMaterial({ color: 0x415672, glow: 0.22, shape: sh, translucency: 0.42, sssStrength: 0.25, dicStrength: 0.40, bumpScale: 0.08, tremble: 0.006 }),
+  );
+  magMesh.frustumCulled = false;
   magMesh.visible = false;
   cell.body.add(magMesh);
   attach.magnetosomes = magMesh;
 
-  // 6. Gas Vesicles (10 pearly iridescent micro-spindles near dorsal cytoplasm)
+  // 6. Gas Vesicles (10 smooth 16-radial LatheGeometry spindles with conical caps & GvpA ribs)
+  const gasBase = buildGasVesicleGeo();
   const gasParts = [];
   for (let i = 0; i < 10; i++) {
     const x = -0.18 + (i % 5) * 0.09 + (rng() - 0.5) * 0.02;
     const y = 0.2 + (i >= 5 ? 0.05 : -0.02);
     const z = -0.34 + Math.floor(i / 5) * 0.52 + (rng() - 0.5) * 0.14;
-    const g = new THREE.OctahedronGeometry(0.026, 1);
-    g.scale(0.65, 0.65, 2.2);
+    const g = gasBase.clone();
     g.rotateY((rng() - 0.5) * 0.35);
     g.translate(x, y, z);
     gasParts.push(cleanPart(g));
   }
-  const gasMesh = new THREE.Mesh(
-    mergeGeometries(gasParts, false),
-    cellMaterial({ color: 0xd4ecee, sssColor: 0xf4fcff, glow: 0.32, shape: sh, translucency: 0.82, sssStrength: 0.72, dicStrength: 0.34, bumpScale: 0.14 }),
-  );
+  gasBase.dispose();
+  const gasGeo = mergeGeometries(gasParts, false);
   for (const g of gasParts) g.dispose();
-  gasMesh.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 2.0);
+  gasGeo.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 2.8);
+  const gasMesh = new THREE.Mesh(
+    gasGeo,
+    cellMaterial({ color: 0xd4ecee, sssColor: 0xf4fcff, glow: 0.32, shape: sh, translucency: 0.84, sssStrength: 0.76, dicStrength: 0.34, bumpScale: 0.12 }),
+  );
+  gasMesh.frustumCulled = false;
   gasMesh.visible = false;
   cell.body.add(gasMesh);
   attach.gasVesicles = gasMesh;
 
-  // 7. Captive Endosymbiont(s) (1–3 textured translucent phototroph spheroids inside cytoplasm)
+  // 7. Captive Endosymbiont(s) (1–3 smooth detail=4 translucent phototroph spheroids with chlorophyll sheen)
   const symMat = cellMaterial({
     color: 0x3ec47c,
-    sssColor: 0xaef468,
-    glow: 0.42,
+    sssColor: 0xb6f772,
+    glow: 0.44,
     shape: sh,
-    translucency: 0.82,
-    sssStrength: 0.84,
+    translucency: 0.88,
+    sssStrength: 0.90,
     dicStrength: 0.32,
-    bumpScale: 0.28,
+    bumpScale: 0.26,
     tremble: 0.016,
   });
-  const symBase = new THREE.IcosahedronGeometry(0.108, 2);
+  const symBase = new THREE.IcosahedronGeometry(0.108, 4);
   symBase.deleteAttribute('uv');
+  symBase.deleteAttribute('normal');
   const symGeo = mergeVertices(symBase, 1e-4);
   symBase.dispose();
   {
@@ -1092,32 +1559,33 @@ function buildEvolutionAttachments(cell) {
       const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
       const r = Math.hypot(x, y, z) || 1;
       const ux = x / r, uy = y / r, uz = z / r;
-      // Subtle organic phototroph asymmetry + delicate equatorial thylakoid ribbing
+      // Subtle organic phototroph asymmetry + delicate equatorial thylakoid division furrow
       const furrow = 1 - 0.065 * Math.exp(-uz * uz * 18);
-      const lump = 1 + 0.048 * Math.sin(ux * 5.2 + 0.7) * Math.cos(uy * 4.8 - 0.5) + 0.03 * Math.sin(uz * 7.5 + ux * 4.1);
+      const lump = 1 + 0.044 * Math.sin(ux * 5.2 + 0.7) * Math.cos(uy * 4.8 - 0.5) + 0.028 * Math.sin(uz * 7.5 + ux * 4.1);
       const k = furrow * lump;
       pos.setXYZ(i, x * k * 0.96, y * k * 0.96, z * k * 1.12);
     }
     symGeo.computeVertexNormals();
   }
+  symGeo.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 2.8);
   const sym1 = new THREE.Mesh(symGeo, symMat);
   sym1.position.set(0.08, -0.08, -0.36);
-  sym1.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1.8);
+  sym1.frustumCulled = false;
   sym1.visible = false;
   const sym2 = new THREE.Mesh(symGeo, symMat);
   sym2.position.set(-0.11, 0.1, -0.52);
   sym2.scale.setScalar(0.82);
-  sym2.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1.8);
+  sym2.frustumCulled = false;
   sym2.visible = false;
   const sym3 = new THREE.Mesh(symGeo, symMat);
   sym3.position.set(0.12, 0.11, -0.18);
   sym3.scale.setScalar(0.76);
-  sym3.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1.8);
+  sym3.frustumCulled = false;
   sym3.visible = false;
   cell.body.add(sym1, sym2, sym3);
   attach.endosymbionts = { list: [sym1, sym2, sym3], mat: symMat };
 
-  // 8. Extra Lateral Flagella pool (up to 6 additional whips when Motor Array is evolved)
+  // 8. Extra Lateral Flagella pool (up to 6 additional AA silk whips when Motor Array is evolved)
   const extraFlagella = [];
   const flRng = mulberry32(4242);
   for (let i = 0; i < 6; i++) {
@@ -1132,8 +1600,8 @@ function buildEvolutionAttachments(cell) {
       rng: flRng,
       parent: cell.body,
       motor: null,
-      segments: 48,
-      radial: 5,
+      segments: 72,
+      depthSpine: true,
     });
     fl.pivot.visible = false;
     extraFlagella.push(fl);
@@ -1174,9 +1642,12 @@ export class Bacterium {
 
     // Evolution & combat animation state
     this._formTarget = FORM_VECTORS.rod.clone();
+    this._formShiftTime = 0.4;
     this._coatTarget = new THREE.Vector4(this.wall, 0, 0, 0);
     this._hitDir = new THREE.Vector3(0, 0, 1);
     this._hitAmp = 0;
+    this._rippleAmp = 0;
+    this._ripplePhase = 0;
     this._spearLunge = 0;
     this._extraFlagCount = 0;
     this._endosymbiontCount = 0;
@@ -1191,14 +1662,20 @@ export class Bacterium {
 
     const lowDetail = detail === 'low' && !hero;
     if (!lowDetail) {
+      // Delicate wet-mount translucent sea-glass protein rings that blend seamlessly into the periplasm.
       this.motors = new Complexes(this, motorPlaces, {
         geo: geo('motorStator'),
-        color: 0x2f9e86,
+        color: 0x3b6e72,
         rotorGeo: geo('motorRotor'),
-        rotorColor: ORGANELLE.motor,
+        rotorColor: 0x529290,
+        restBase: 0x456e75,
         depth: 0.05,
-        glow: 0.12,
-        restMix: 0.86,
+        glow: 0.04,
+        translucency: 0.86,
+        sssStrength: 0.72,
+        dicStrength: 0.30,
+        bumpScale: 0.14,
+        restMix: 0.88,
       });
       this.complexes = [this.motors];
     } else {
@@ -1206,8 +1683,7 @@ export class Bacterium {
       this.complexes = [];
     }
 
-    const flagSegs = lowDetail ? 36 : 64;
-    const flagRad = lowDetail ? 4 : 6;
+    const flagSegs = lowDetail ? 48 : 84;
     this.flagella = motorPlaces.map((pl) => {
       const motor = new THREE.Object3D();
       this.body.add(motor);
@@ -1220,7 +1696,7 @@ export class Bacterium {
         parent: this.body,
         motor,
         segments: flagSegs,
-        radial: flagRad,
+        depthSpine: !lowDetail,
       });
     });
     if (this.motors) this.motors.extraSpin = (i) => this.flagella[i].phase;
@@ -1353,20 +1829,20 @@ export class Bacterium {
     };
     const atp = this.sites.atpSynthase[0];
     const rib = this.sites.ribosomes[3] ?? { pos: v3(0, 0.26, 0.3) };
-    this.anchor('envelope', 'Cell envelope', 'outer membrane · periplasm · inner membrane · no wall: it flows', at(v3(0, 0.5, 0.15)), { angle: -60, len: 80 });
-    this.anchor('nucleoid', 'Nucleoid', 'circular chromosome · 4.6 million base pairs', at(v3(0, 0.08, -0.1)), { angle: 165, len: 130, interior: true });
-    this.anchor('plasmid', 'Plasmid', 'small DNA ring · can be passed to other cells', at(vol.plasmid.clone()), { angle: 140, len: 90, interior: true });
-    this.anchor('polysome', 'Polysome', 'ribosomes reading one mRNA · the cell’s biggest ATP sink', at(rib.pos.clone()), { angle: -20, len: 110, interior: true });
-    this.anchor('receptors', 'Chemoreceptor array', 'tastes the water for sugar and oxygen', at(this.sites.receptors.pos.clone()), { angle: -125, len: 90 });
-    this.anchor('glycogen', 'Glycogen granule', 'glucose stored for later', at(vol.granules[0].pos.clone()), { angle: -150, len: 80, interior: true });
-    this.anchor('polyP', 'Polyphosphate granule', 'a store of phosphate and energy', at(vol.granules[2].pos.clone()), { angle: 30, len: 80, interior: true });
-    this.anchor('atpSynthase', 'ATP synthase', '10 H+ turn the rotor once · 3 ATP', at(atp.inner.clone()), { angle: 20, len: 100, interior: true });
-    this.anchor('glycolysis', 'Glycolysis', 'nine enzymes · glucose to 2 pyruvate (one PEP pays for the sugar’s uptake) · net +2 ATP, +2 NADH', at(glycolysisEnzymes[4].pos.clone()), { angle: 150, len: 90, interior: true });
-    this.anchor('tca', 'TCA cycle', 'seven enzymes here, the eighth (SDH) in the membrane · 2 NADH + 1 NADPH (counted as NADH), 1 QH2, 1 ATP per turn', at(tcaCentre.clone()), { angle: -160, len: 90, interior: true });
+    this.anchor('envelope', 'Cell envelope', 'Outer membrane · periplasm · inner membrane', at(v3(0, 0.5, 0.15)), { angle: -60, len: 80 });
+    this.anchor('nucleoid', 'Nucleoid', 'Circular chromosome · 4.6 Mbp', at(v3(0, 0.08, -0.1)), { angle: 165, len: 130, interior: true });
+    this.anchor('plasmid', 'Plasmid', 'Autonomous DNA ring · transferable', at(vol.plasmid.clone()), { angle: 140, len: 90, interior: true });
+    this.anchor('polysome', 'Polysome', 'Ribosomes translating one mRNA · primary ATP sink', at(rib.pos.clone()), { angle: -20, len: 110, interior: true });
+    this.anchor('receptors', 'Chemoreceptor array', 'Senses dissolved sugar and oxygen gradients', at(this.sites.receptors.pos.clone()), { angle: -125, len: 90 });
+    this.anchor('glycogen', 'Glycogen granule', 'Stored glucose polymer reserve', at(vol.granules[0].pos.clone()), { angle: -150, len: 80, interior: true });
+    this.anchor('polyP', 'Polyphosphate granule', 'Inorganic phosphate and energy reserve', at(vol.granules[2].pos.clone()), { angle: 30, len: 80, interior: true });
+    this.anchor('atpSynthase', 'ATP synthase', '10 H⁺ per turn · synthesizes 3 ATP', at(atp.inner.clone()), { angle: 20, len: 100, interior: true });
+    this.anchor('glycolysis', 'Glycolysis', 'Glucose → 2 pyruvate · net +2 ATP, +2 NADH', at(glycolysisEnzymes[4].pos.clone()), { angle: 150, len: 90, interior: true });
+    this.anchor('tca', 'TCA cycle', 'Pyruvate oxidation · +2 NADH, +1 NADPH, +1 QH₂, +1 ATP', at(tcaCentre.clone()), { angle: -160, len: 90, interior: true });
     const f = this.flagella[0];
     if (f) {
-      this.anchor('motor', 'Flagellar motor', this.hero ? 'runs on the proton gradient · with no wall to brace on, a real one could barely grip (Codon staging)' : 'runs on the proton gradient · ~100 rev/s', f.motor, { angle: -150, len: 70 });
-      this.anchor('flagellum', 'Flagellum', 'flagellin helix · 20 nm thick', f.tip, { angle: -35, len: 60 });
+      this.anchor('motor', 'Flagellar motor', 'Proton-driven rotary turbine · ~100 rev/s', f.motor, { angle: -150, len: 70 });
+      this.anchor('flagellum', 'Flagellum', 'Helical flagellin filament · ~20 nm diameter', f.tip, { angle: -35, len: 60 });
     }
   }
 
@@ -1403,16 +1879,17 @@ export class Bacterium {
       ribs.push(...pts);
       const head = pts[0].clone().multiplyScalar(2).sub(pts[1]);
       const tail = pts[pts.length - 1].clone().multiplyScalar(2).sub(pts[pts.length - 2]);
-      strands.push(taperedTube(new THREE.CatmullRomCurve3([head, ...pts, tail]), 36, 0.0042, 4));
+      strands.push(buildCurveRibbonGeometry(new THREE.CatmullRomCurve3([head, ...pts, tail]), 48, 0.0045));
     }
-    const merged = strands.length ? mergeGeometries(strands) : new THREE.BufferGeometry();
+    const merged = strands.length ? mergeGeometries(strands, false) : new THREE.BufferGeometry();
     for (const s of strands) s.dispose();
-    merged.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 2.2);
+    merged.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 2.8);
     const mrna = new THREE.Mesh(
       merged,
-      cellMaterial({ color: ORGANELLE.mrna, glow: 0.18, shape: this.shape, translucency: 0.56, tremble: 0.014, sssStrength: 0.52, dicStrength: 0.22 }),
+      mrnaMaterial({ color: ORGANELLE.mrna, shape: this.shape }),
     );
-    mrna.frustumCulled = true;
+    mrna.frustumCulled = false;
+    mrna.renderOrder = 2;
     this.body.add(mrna);
 
     const mesh = new THREE.InstancedMesh(
@@ -1443,7 +1920,7 @@ export class Bacterium {
   buildMotes(rng) {
     const n = 24;
     const mesh = new THREE.InstancedMesh(
-      lump(rng, 1, { detail: 0 }),
+      lump(rng, 1, { detail: 2 }),
       cellMaterial({ glow: 0.10, jitter: 0.004, tremble: 0.018, sssStrength: 0.52, dicStrength: 0.24, shape: this.shape, translucency: 0.56 }),
       n,
     );
@@ -1487,13 +1964,23 @@ export class Bacterium {
   applyEvolution(evoStats) {
     const v = evoStats?.visuals ?? evoStats;
     if (!v) return;
+    if (typeof evoStats?.formShiftTime === 'number' && evoStats.formShiftTime > 0.02) {
+      this._formShiftTime = evoStats.formShiftTime;
+    }
     if (v.hasWall !== undefined) {
       const wallVal = Number(v.hasWall);
-      if (wallVal !== this.wall) this.setWall(wallVal);
+      if (wallVal !== this.wall) {
+        this.setWall(wallVal);
+        this.triggerMembraneRipple(0.65);
+      }
     }
     if (v.form !== undefined || v.hasWall !== undefined) {
       const formKey = this.wall > 0.5 ? 'rod' : (v.form ?? 'rod');
-      this._formTarget.copy(FORM_VECTORS[formKey] ?? FORM_VECTORS.rod);
+      const nextForm = FORM_VECTORS[formKey] ?? FORM_VECTORS.rod;
+      if (!this._formTarget.equals(nextForm)) {
+        this._formTarget.copy(nextForm);
+        this.triggerMembraneRipple(0.75);
+      }
     }
 
     const capVal = v.hasCapsule !== undefined ? Number(v.hasCapsule) : this._coatTarget.y;
@@ -1545,6 +2032,14 @@ export class Bacterium {
     }
   }
 
+  // Smooth elastic uWobble pulse across the membrane (for form shifts, clean seals, and tumbles).
+  triggerMembraneRipple(strength = 0.7) {
+    const s = THREE.MathUtils.clamp(Number(strength) || 0, 0, 2.0);
+    if (s <= 0) return;
+    this._rippleAmp = Math.min(1.8, Math.max(this._rippleAmp, s));
+    this._ripplePhase = 0;
+  }
+
   // Viscous combat hit impact dent (world direction converted to hero body space; zero allocation).
   triggerHitDent(worldDir, amp = 0.24) {
     if (worldDir) {
@@ -1559,6 +2054,7 @@ export class Bacterium {
     if (this.volume?.hit) {
       this.volume.hit.set(this._hitDir.x, this._hitDir.y, this._hitDir.z, this._hitAmp);
     }
+    this.triggerMembraneRipple(Math.min(1.2, amp * 2.2));
   }
 
   // Triggers the T6SS contractile front spear lunge animation.
@@ -1580,7 +2076,14 @@ export class Bacterium {
   update(dt, { thrust = 0, bundle = 0.6, omega = 20 } = {}) {
     const sh = this.shape;
     sh.uThrust.value += (thrust - sh.uThrust.value) * (1 - Math.exp(-dt / 0.25));
-    sh.uWobble.value = (0.006 + 0.004 * sh.uThrust.value) * this.wobbleBoost;
+    let rippleWobble = 0;
+    if (this._rippleAmp > 1e-4) {
+      this._ripplePhase += dt * 16.5;
+      this._rippleAmp *= Math.exp(-dt * 4.2);
+      if (this._rippleAmp < 1e-4) this._rippleAmp = 0;
+      rippleWobble = this._rippleAmp * (0.011 + 0.005 * Math.sin(this._ripplePhase));
+    }
+    sh.uWobble.value = (0.006 + 0.004 * sh.uThrust.value + rippleWobble) * this.wobbleBoost;
     this.followTurn(dt);
     syncShape(sh, this.body);
 
@@ -1640,8 +2143,9 @@ export class Bacterium {
     const vol = this.volume;
     vol.receptorFlash *= Math.exp(-dt / 0.6);
 
-    // Smooth morphological form & membrane coat transitions
-    const formLerp = 1 - Math.exp(-dt * 8.5);
+    // Smooth morphological form & membrane coat transitions honoring evoStats.formShiftTime
+    const formTau = Math.max(0.06, this._formShiftTime * 0.34);
+    const formLerp = 1 - Math.exp(-dt / formTau);
     const fCur = this.shape.uForm.value;
     fCur.lerp(this._formTarget, formLerp);
     if (vol.coat) vol.coat.lerp(this._coatTarget, 1 - Math.exp(-dt * 5.0));

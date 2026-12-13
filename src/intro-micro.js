@@ -53,10 +53,10 @@ const T = {
   round: [10.8, 11.8, 13, 15.5], // it rounds up (in, held, out)
   bloom: [10.4, 12.6], // its insides bloom into the hero's colours
   settle: [12, 17], // eased to the start pose
-  gaze: 12, // from here the gaze test may hand over
+  gaze: 11.8, // from here intentional swim input or gaze may smoothly hand over
   glide: 17,
-  glideLen: 2,
-  hud: 0.6, // into the glide
+  glideLen: 1.6,
+  hud: 0.45, // into the glide
   cuts: [4, 8.6], // reduced motion's cuts (and the glide)
 };
 
@@ -223,9 +223,13 @@ const pollenFragment = /* glsl */ `
     float ex = reticulate(normalize(dir + vec3(0.015, 0.0, 0.0))) - e;
     float ey = reticulate(normalize(dir + vec3(0.0, 0.015, 0.0))) - e;
     vec3 nb = normalize(n + vec3(ex, ey, 0.0) * 0.35);
+    // Subtle deeper amber-ochre shading inside the three sculpted tricolporate colpi furrows.
+    float phi = atan(dir.z, dir.x);
+    float colpus = pow(max(0.0, cos(3.0 * phi)), 6.0) * pow(max(0.0, 1.0 - dir.y * dir.y), 1.25);
     float sd = dot(nb, uSunDir);
     float lit = smoothstep(-0.2, 0.45, sd);
-    vec3 alb = mix(uLumen * (0.8 + 0.2 * (1.0 - lumen)), uMurus, ridge);
+    vec3 alb = mix(uLumen * (0.8 + 0.2 * (1.0 - lumen)), uMurus, ridge * (1.0 - 0.65 * colpus));
+    alb *= mix(vec3(1.0), vec3(0.76, 0.68, 0.56), colpus * 0.55);
     // day side warm in the sun, night side in the water's cool light (held soft: a pale grain in
     // pale water, not a lamp)
     vec3 col = alb * uSun * (0.15 + 0.85 * lit) * 0.72 + alb * envDome(nb) * (0.5 - 0.2 * lit);
@@ -270,40 +274,53 @@ function towerGeometry(length, r0, r1) {
 }
 
 // ------------------------------------------------------------------------------------------ audio
-// The micro half's sound, synthesised (no assets). The walled rods' thin, high glass harmonics drop
-// out one by one as they fade; the rod at the front's edge keeps its harmonic until its wall splits,
-// then breaks into a warmer, slightly detuned wobble (the hero's timbre); the glide resolves into a
-// held chord, and a soft click-ripple marks the interface arriving. attachAudio(ctx, destination,
-// { caption }) before start(); without it the intro is silent (captions still run if given).
-const ROD_NOTES = [0, 3, 7, 10, 12, 15, 19, 22, 24];
+// The micro half's sound, synthesised (no assets). Routed into IntroAudio's reverb send for
+// luminous sub-aquatic depth, with harmonics capped <= 4200 Hz and a G3-D4-A4-E5 handoff chord
+// resolving cleanly into GameAudio's A tonal center.
+const ROD_NOTES = [0, 3, 5, 7, 10, 12, 15, 17, 19];
 
 class MicroAudio {
-  constructor(ctx, destination) {
+  constructor(ctx, destination, { verb = null } = {}) {
     this.ctx = ctx;
+    const nyq = (ctx.sampleRate || 48000) * 0.44;
+    this.maxHarmonicHz = Math.min(4200, nyq);
     this.out = ctx.createGain();
     this.out.gain.value = 0;
-    this.out.connect(destination);
+    this.busLP = ctx.createBiquadFilter();
+    this.busLP.type = 'lowpass';
+    this.busLP.frequency.value = Math.min(4400, nyq);
+    this.busLP.Q.value = 0.55;
+    this.out.connect(this.busLP);
+    this.dry = ctx.createGain();
+    this.dry.gain.value = verb ? 0.68 : 1.0;
+    this.busLP.connect(this.dry).connect(destination);
+    this.wet = null;
+    if (verb) {
+      this.wet = ctx.createGain();
+      this.wet.gain.value = 0.64;
+      this.busLP.connect(this.wet).connect(verb);
+    }
     this.voices = new Map(); // rod -> voice
     this.all = [];
     this.hero = null;
     this.frame = 0;
   }
 
-  // A held glass tone: a sine and two quiet partials, with a slow shimmer. The shimmer multiplies
-  // (partials -> tremolo -> envelope), so a voice at rest is silent.
+  // A held glass tone: warm fundamental and gentle upper partials strictly capped <= 4200 Hz.
   tone(freq, level, detune = 0) {
     const ctx = this.ctx;
     const g = ctx.createGain(); // the envelope (0 .. level)
     g.gain.value = 0;
     g.connect(this.out);
-    const trem = ctx.createGain(); // 1 +- 0.25
+    const trem = ctx.createGain(); // 1 +- 0.22
     trem.gain.value = 1;
     trem.connect(g);
     const oscs = [];
-    for (const [mult, amp] of [[1, 1], [2.76, 0.18], [5.4, 0.05]]) {
-      if (freq * mult > 12000) continue;
+    for (const [mult, amp] of [[1, 1], [2.0, 0.14], [2.756, 0.08]]) {
+      const f = freq * mult;
+      if (f > this.maxHarmonicHz) continue;
       const o = ctx.createOscillator();
-      o.frequency.value = freq * mult;
+      o.frequency.value = f;
       o.detune.value = detune;
       const a = ctx.createGain();
       a.gain.value = amp;
@@ -312,9 +329,9 @@ class MicroAudio {
       oscs.push(o);
     }
     const lfo = ctx.createOscillator();
-    lfo.frequency.value = 0.3 + Math.random() * 0.5;
+    lfo.frequency.value = 0.28 + Math.random() * 0.42;
     const depth = ctx.createGain();
-    depth.gain.value = 0.25;
+    depth.gain.value = 0.22;
     lfo.connect(depth).connect(trem.gain);
     lfo.start();
     const v = { g, oscs, lfo, level, target: 0 };
@@ -330,15 +347,15 @@ class MicroAudio {
   }
 
   start() {
-    this.out.gain.setTargetAtTime(0.5, this.ctx.currentTime, 0.8);
-    this.hero = this.tone(1318.5, 0.03);
+    this.out.gain.setTargetAtTime(0.54, this.ctx.currentTime, 0.8);
+    this.hero = this.tone(880, 0.028);
   }
 
   voiceFor(rod) {
     let v = this.voices.get(rod);
     if (!v) {
       const k = ROD_NOTES[this.voices.size % ROD_NOTES.length];
-      v = this.tone(1760 * Math.pow(2, k / 12), 0.022);
+      v = this.tone(880 * Math.pow(2, k / 12), 0.022);
       this.voices.set(rod, v);
     }
     return v;
@@ -359,17 +376,17 @@ class MicroAudio {
     for (const v of this.voices.values()) if (v.seen !== f) this.set(v, 0, 0.3);
     if (this.hero) this.set(this.hero, this.hero.level * heroWall * presence, 0.1);
     if (heroWall < 0.5 && !this.soft) {
-      // the wall splits: a warmer, slightly detuned pair with a wobble
+      // the wall splits: a warmer, slightly detuned pair tuned to A4 (440 Hz) with a living wobble
       const now = this.ctx.currentTime;
-      this.soft = [this.tone(523.25, 0.035, 0), this.tone(523.25, 0.03, 14)];
+      this.soft = [this.tone(440, 0.032, -3), this.tone(440, 0.028, 11)];
       for (const s of this.soft) {
         s.target = s.level;
-        s.g.gain.setTargetAtTime(s.level, now, 0.4);
+        s.g.gain.setTargetAtTime(s.level, now, 0.45);
       }
       const vib = this.ctx.createOscillator();
-      vib.frequency.value = 4.6;
+      vib.frequency.value = 4.4;
       const vd = this.ctx.createGain();
-      vd.gain.value = 9;
+      vd.gain.value = 8;
       vib.connect(vd);
       for (const s of this.soft) for (const o of s.oscs) vd.connect(o.detune);
       vib.start();
@@ -379,32 +396,36 @@ class MicroAudio {
 
   chord() {
     const now = this.ctx.currentTime;
-    // G, D, A, B: the motif's last note under its first, held
-    for (const [f, a] of [[196, 0.03], [293.66, 0.025], [440, 0.022], [493.88, 0.018]]) {
+    // G3 - D4 - A4 - E5: luminous stacked fifths resolving straight into GameAudio's A tonal bed.
+    for (const [f, a] of [[196.0, 0.032], [293.66, 0.026], [440.0, 0.024], [659.25, 0.018]]) {
       const t = this.tone(f, a);
       t.target = a;
-      t.g.gain.setTargetAtTime(a, now, 0.6);
+      t.g.gain.setTargetAtTime(a, now, 0.65);
     }
   }
 
   ripple() {
     const ctx = this.ctx;
-    const now = ctx.currentTime;
-    const len = Math.floor(ctx.sampleRate * 0.02);
-    const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+    const now = ctx.currentTime + 0.01;
+    const sr = ctx.sampleRate || 48000;
+    const len = Math.max(16, Math.floor(sr * 0.024));
+    const buf = ctx.createBuffer(1, len, sr);
     const d = buf.getChannelData(0);
-    for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.exp(-i / (len * 0.15));
-    for (let k = 0; k < 6; k++) {
+    for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.exp(-i / (len * 0.22));
+    for (let k = 0; k < 5; k++) {
       const s = ctx.createBufferSource();
       s.buffer = buf;
       const f = ctx.createBiquadFilter();
       f.type = 'bandpass';
-      f.frequency.value = 2600 + k * 380;
-      f.Q.value = 6;
+      f.frequency.value = Math.min(1280 + k * 240, this.maxHarmonicHz);
+      f.Q.value = 5.2;
       const g = ctx.createGain();
-      g.gain.value = 0.12 * Math.pow(0.7, k);
+      g.gain.value = 0.08 * Math.pow(0.72, k);
       s.connect(f).connect(g).connect(this.out);
-      s.start(now + k * 0.045);
+      s.onended = () => {
+        try { s.disconnect(); f.disconnect(); g.disconnect(); } catch { /* ignore */ }
+      };
+      s.start(now + k * 0.052);
     }
   }
 
@@ -415,11 +436,16 @@ class MicroAudio {
     const all = this.all;
     setTimeout(() => {
       for (const v of all) {
-        for (const o of v.oscs) o.stop();
-        v.lfo.stop();
+        for (const o of v.oscs) {
+          try { o.stop(); } catch { /* stopped */ }
+        }
+        try { v.lfo.stop(); } catch { /* stopped */ }
       }
-      this.out.disconnect();
-    }, fade * 1000 + 200);
+      try { this.out.disconnect(); } catch { /* ignore */ }
+      try { this.busLP.disconnect(); } catch { /* ignore */ }
+      try { this.dry.disconnect(); } catch { /* ignore */ }
+      try { this.wet?.disconnect(); } catch { /* ignore */ }
+    }, fade * 1000 + 220);
   }
 }
 
@@ -452,13 +478,15 @@ export class MicroIntro {
     this.frameHeight = 2 * 260 * TAN;
     this.focus = 260;
     this.glideAt = null;
+    this.glideLen = T.glideLen;
+    this.hudDelay = T.hud;
     this.audio = null;
     this.caption = null; // (text, seconds) => void: captions for the sounds (attachAudio sets it)
     this.onCut = null; // reduced motion: called one frame before each cut (the director crossfades)
     this.cutRequest = false; // ...and true for that one update()
     this.adaptQuality = true; // lower CellPass's quality through the squeeze if frames run long
     this.autoGaze = true; // run the 0.8 s rest test here (the director may run its own)
-    this.look_ = { yaw: 0, pitch: 0, dragging: false, looked: false, rest: 0, x: 0, y: 0 };
+    this.look_ = { yaw: 0, pitch: 0, hoverYaw: 0, hoverPitch: 0, dragging: false, looked: false, rest: 0, x: 0, y: 0, keys: new Set() };
     this.rng = mulberry32(2027);
     this.camPath = ['D', 'e', 'a'].map((_, k) => pchip(CAM.map((c) => c[0]), CAM.map((c) => (k === 0 ? Math.log(c[1]) : c[k + 1]))));
     this._v = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
@@ -551,10 +579,9 @@ export class MicroIntro {
     return w / this.lapseTable[600];
   }
 
-  // Sound: an AudioContext (resumed by the director's gesture) and where to send it. caption(text,
-  // seconds) is called as each sound starts (the director shows it when captions are on).
-  attachAudio(ctx, destination = ctx?.destination, { caption } = {}) {
-    if (ctx) this.audio = new MicroAudio(ctx, destination);
+  // Sound: an AudioContext (resumed by the director's gesture), master destination, and optional reverb send.
+  attachAudio(ctx, destination = ctx?.destination, { caption, verb = null } = {}) {
+    if (ctx) this.audio = new MicroAudio(ctx, destination, { verb });
     if (caption) this.caption = caption;
   }
 
@@ -712,8 +739,46 @@ export class MicroIntro {
 
   _buildPollenAndCrowd() {
     const { water, group } = this;
-    // The pollen grain: a planet we pass on the way down, low on the left (lean 32x24 sphere).
-    this.pollen = new THREE.Mesh(new THREE.SphereGeometry(9, 32, 24), propMaterial(pollenFragment, water.dome, {
+    // Sculpted tricolporate pollen planet: three longitudinal colpi furrows, subtle equatorial pores,
+    // and echinate exine ridges displacing the silhouette organically during descent.
+    const wSeg = 48, hSeg = 32;
+    const pollenGeo = new THREE.SphereGeometry(9, wSeg, hSeg);
+    const pAttr = pollenGeo.attributes.position;
+    for (let i = 0; i < pAttr.count; i++) {
+      const x = pAttr.getX(i), y = pAttr.getY(i), z = pAttr.getZ(i);
+      const r0 = Math.hypot(x, y, z) || 9;
+      const dx = x / r0, dy = y / r0, dz = z / r0;
+      const phi = Math.atan2(dz, dx);
+      const eq = Math.max(0, 1 - dy * dy);
+      // Tricolporate colpi (3 furrows 120 deg apart) + gentle equatorial pore depression.
+      const lobe = Math.pow(Math.max(0, Math.cos(3 * phi)), 6) * Math.pow(eq, 1.3);
+      const pore = Math.pow(Math.max(0, Math.cos(3 * phi)), 12) * Math.exp(-dy * dy * 18);
+      // Subtle organic lobing + echinate reticulate exine ridges suppressed inside furrows.
+      const wx = dx * 13.5 + 0.65 * Math.sin(dy * 15.5 + 0.4);
+      const wy = dy * 13.5 + 0.65 * Math.sin(dz * 15.5 + 1.9);
+      const wz = dz * 13.5 + 0.65 * Math.sin(dx * 15.5 + 3.1);
+      const ret = Math.abs(Math.sin(wx) * Math.cos(wy) + Math.sin(wy) * Math.cos(wz) + Math.sin(wz) * Math.cos(wx));
+      const spine = Math.pow(Math.max(0, 1 - ret * 1.15), 2.2) * (1 - lobe);
+      const organic = 0.016 * Math.sin(3 * dx + 0.7) * Math.cos(3 * dz - 0.5) - 0.022 * Math.cos(3 * phi) * eq;
+      const scale = 1 + organic - 0.068 * lobe - 0.026 * pore + 0.042 * spine;
+      pAttr.setXYZ(i, x * scale, y * scale, z * scale);
+    }
+    pollenGeo.computeVertexNormals();
+    // Weld longitudinal seam normals (ix = 0 and ix = wSeg) so the sculpted exine shades seamlessly.
+    const nAttr = pollenGeo.attributes.normal;
+    const stride = wSeg + 1;
+    for (let iy = 0; iy <= hSeg; iy++) {
+      const i0 = iy * stride, i1 = i0 + wSeg;
+      const nx = nAttr.getX(i0) + nAttr.getX(i1);
+      const ny = nAttr.getY(i0) + nAttr.getY(i1);
+      const nz = nAttr.getZ(i0) + nAttr.getZ(i1);
+      const nl = Math.hypot(nx, ny, nz) || 1;
+      nAttr.setXYZ(i0, nx / nl, ny / nl, nz / nl);
+      nAttr.setXYZ(i1, nx / nl, ny / nl, nz / nl);
+    }
+    nAttr.needsUpdate = true;
+
+    this.pollen = new THREE.Mesh(pollenGeo, propMaterial(pollenFragment, water.dome, {
       uLumen: { value: sceneColor(0xe8d3aa) },
       uMurus: { value: sceneColor(0xf8f1df) },
       uFade: { value: 0 },
@@ -825,27 +890,59 @@ export class MicroIntro {
     this._boundInput = true;
     const el = this.renderer.domElement;
     const lk = this.look_;
+    const SWIM_HANDOFF_KEYS = new Set([
+      'KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space', 'KeyE', 'KeyQ', 'KeyC', 'ShiftLeft', 'ShiftRight',
+    ]);
     this.onDown = (e) => {
       lk.dragging = true;
       lk.x = e.clientX;
       lk.y = e.clientY;
     };
     this.onMove = (e) => {
-      if (!lk.dragging) return;
-      const k = 0.12 * D2R;
-      lk.yaw = THREE.MathUtils.clamp(lk.yaw - (e.clientX - lk.x) * k, -10 * D2R, 10 * D2R);
-      lk.pitch = THREE.MathUtils.clamp(lk.pitch - (e.clientY - lk.y) * k, -10 * D2R, 10 * D2R);
-      lk.x = e.clientX;
-      lk.y = e.clientY;
-      lk.looked = true;
+      if (lk.dragging) {
+        const k = 0.12 * D2R;
+        lk.yaw = THREE.MathUtils.clamp(lk.yaw - (e.clientX - lk.x) * k, -10 * D2R, 10 * D2R);
+        lk.pitch = THREE.MathUtils.clamp(lk.pitch - (e.clientY - lk.y) * k, -10 * D2R, 10 * D2R);
+        lk.x = e.clientX;
+        lk.y = e.clientY;
+        lk.looked = true;
+      } else {
+        // Subtle passive pointer look-around (+/- 3.2 deg) so the lens feels alive under the hand.
+        const nx = (e.clientX / Math.max(innerWidth, 1)) * 2 - 1;
+        const ny = (e.clientY / Math.max(innerHeight, 1)) * 2 - 1;
+        lk.hoverYaw = THREE.MathUtils.clamp(-nx * 3.2 * D2R, -3.5 * D2R, 3.5 * D2R);
+        lk.hoverPitch = THREE.MathUtils.clamp(-ny * 2.4 * D2R, -3.0 * D2R, 3.0 * D2R);
+      }
     };
     this.onUp = () => {
+      lk.dragging = false;
+    };
+    this.onKeyDown = (e) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.code === 'ArrowLeft' || e.code === 'ArrowRight' || e.code === 'ArrowUp' || e.code === 'ArrowDown') {
+        lk.keys.add(e.code);
+        lk.looked = true;
+      }
+      // Once the soft hero finishes squeezing out (~11.8 s), any intentional swim key
+      // smoothly triggers the 1.6 s Hermite glide directly into gameplay.
+      if (!e.repeat && SWIM_HANDOFF_KEYS.has(e.code) && this.canHandOver) {
+        this.handOver();
+      }
+    };
+    this.onKeyUp = (e) => {
+      lk.keys.delete(e.code);
+    };
+    this.onBlur = () => {
+      lk.keys.clear();
       lk.dragging = false;
     };
     el.addEventListener('pointerdown', this.onDown);
     addEventListener('pointermove', this.onMove);
     addEventListener('pointerup', this.onUp);
     addEventListener('pointercancel', this.onUp);
+    addEventListener('keydown', this.onKeyDown);
+    addEventListener('keyup', this.onKeyUp);
+    addEventListener('blur', this.onBlur);
   }
 
   // ---------------------------------------------------------------- the frame
@@ -862,8 +959,8 @@ export class MicroIntro {
     return Math.hypot(dx, dy) <= 0.15;
   }
 
-  // Start shot 7 now: the rest of the ease to the start pose folds into the 2 s glide. Only once
-  // the gaze test may hand over (from 12 s); an earlier exit is skip()'s job.
+  // Start shot 7 now: the rest of the ease to the start pose folds into the 1.6 s glide. Only once
+  // the squeeze has finished (from 11.8 s); an earlier exit is skip()'s job.
   handOver() {
     if (!this.canHandOver) return;
     this.beginGlide(this.t);
@@ -939,43 +1036,35 @@ export class MicroIntro {
     this.rmFrame = want;
   }
 
-  // Palette, sun, rays, the crossing's flash.
+  // Palette, sun, rays, and seamless wet-mount dawn -> morning glacial-teal continuity with lens.js.
   updateLight(t, gu) {
     const s = Math.max(this.morningAt(t), this.glideAt !== null ? smooth(0, 1, gu) : 0);
     this.morning = s;
     const drop = lerpDrop(DAWN, LOOK.drop, s, this._drop);
-    // At the top of the descent, looking down, the depth shows the leaf far below through the bead's
-    // lower skin: a darker celadon under a brighter, hazier surface, so the eye reads the depth.
-    // Just under the skin the depth still holds the skin's own light: the Garden's last frame is a
-    // pale mint glow, so the descent comes out of the flash at that tone and deepens into the celadon
-    // as it sinks (no dark frame waiting behind the flash).
-    // Even there the depth below is a shade deeper than the light just under the skin (the abyss at
-    // the bottom of the frame against the deep at its top), so the first frame out of the flash has
-    // a way down in it instead of a flat milky fill.
-    const leaf = (1 - s) * (1 - smooth(4, 7.5, t));
+    // Just under the meniscus, a gentle sunlit-leaf sea-glass tint opens depth without brightfield
+    // pastel washout, blending cleanly into lens.js's wet-mount DAWN -> MORNING teal palette so
+    // Shot 6 and Frame 1 of gameplay match seamlessly.
+    const leaf = (1 - s) * (1 - smooth(2.6, 5.8, t));
     if (leaf > 0) {
-      const skin = 1 - smooth(0.3, 2.6, t);
-      drop.deep = lerpHex(drop.deep, lerpHex(0x8cb2a6, 0xd4ede3, skin), (0.75 + 0.2 * skin) * leaf);
-      drop.abyss = lerpHex(drop.abyss, lerpHex(0x6f948a, 0xa9cdc1, skin), (0.8 + 0.15 * skin) * leaf);
-      // The haze band just below level takes the gradient's own tone, so as the view levels out the
-      // pale water above fades into the celadon below with no lilac shelf (and no line under it).
-      drop.haze = lerpHex(drop.haze, lerpHex(drop.horizon, drop.deep, 0.2), leaf);
-      drop.meniscus = lerpHex(drop.meniscus, 0xeaf0f4, 0.5 * leaf);
+      const skin = 1 - smooth(0.25, 2.2, t);
+      drop.deep = lerpHex(drop.deep, lerpHex(0x234c54, 0x3b6e72, skin), (0.42 + 0.24 * skin) * leaf);
+      drop.abyss = lerpHex(drop.abyss, lerpHex(0x132f38, 0x204750, skin), (0.45 + 0.22 * skin) * leaf);
+      drop.haze = lerpHex(drop.haze, lerpHex(drop.horizon, drop.deep, 0.28), 0.7 * leaf);
+      drop.meniscus = lerpHex(drop.meniscus, 0xa8cfc8, 0.35 * leaf);
     }
     applyDrop(drop, { water: this.water, cellPass: this.cellPass, lens: this.look?.lens });
-    this.water.shaftGain = smooth(0.35, 0.8, s);
-    // the crossing's flash: down from its peak over 0.35 s; reduced motion's dips (only when the
-    // director gives no crossfade)
-    let flash = this.flash0 > 0 ? this.flash0 * (1 - smooth(0, 0.35, t)) : 0;
+    this.water.shaftGain = smooth(0.25, 0.78, s);
+    // Standalone flash decay (when run without Intro's VeilPass) capped gently at 0.62.
+    let flash = this.flash0 > 0 ? Math.min(this.flash0, 0.62) * (1 - smooth(0, 0.35, t)) : 0;
     if (this.reducedMotion && !this.onCut) {
       for (const at of [T.cuts[0], T.cuts[1], this.glideAt ?? T.glide]) {
         const d = Math.abs(t - at);
-        if (d < 0.5) flash = Math.max(flash, 0.35 * (1 - d / 0.5));
+        if (d < 0.5) flash = Math.max(flash, 0.32 * (1 - d / 0.5));
       }
     }
     this.water.flash = 0;
-    if (this.look?.lens?.uniforms.uFlash) this.look.lens.uniforms.uFlash.value = Math.min(flash, 0.9);
-    else this.water.flash = Math.min(flash, 0.9);
+    if (this.look?.lens?.uniforms.uFlash) this.look.lens.uniforms.uFlash.value = Math.min(flash, 0.62);
+    else this.water.flash = Math.min(flash, 0.62);
   }
 
   // The hero: a walled rod swimming on a tether, slowing, then the escape and the bloom, then
@@ -1049,7 +1138,7 @@ export class MicroIntro {
       omega = 2 + 6 * swim + 4 * stiff;
       thrust = 0.25 * swim;
     }
-    // ...and paler while they trail through the escape, so they never outdraw the cell
+    // ...and softer sea-glass tone while trailing through the escape, so they never outdraw the cell
     this.flagellaTone(smooth(8.4, 9.2, t) * (1 - smooth(12.2, 13.8, t)) * (this.glideAt === null ? 1 : 1 - smooth(0, 0.5, gu)));
     const hd = (this._heroDrive ??= {});
     hd.thrust = thrust;
@@ -1058,12 +1147,12 @@ export class MicroIntro {
     hero.update(wdt, hd);
   }
 
-  // The hero's filaments eased toward the pale water (0 their own colour).
+  // The hero's filaments eased toward the wet-mount sea-glass teal water (0 their own colour).
   flagellaTone(k) {
     const fl = this.hero.flagella;
     this.flagColors ??= fl.map((f) => f.material.uniforms.uColor.value.clone());
-    this._pale ??= new THREE.Color(0xdcecea);
-    for (let i = 0; i < fl.length; i++) fl[i].material.uniforms.uColor.value.copy(this.flagColors[i]).lerp(this._pale, 0.6 * k);
+    this._pale ??= new THREE.Color(0x7bb4b0);
+    for (let i = 0; i < fl.length; i++) fl[i].material.uniforms.uColor.value.copy(this.flagColors[i]).lerp(this._pale, 0.52 * k);
   }
 
   // Run and tumble on a seeded clock (so ?t= jumps are repeatable). pace 0 stops it.
@@ -1159,7 +1248,7 @@ export class MicroIntro {
       }
       // hypodense through the time-lapse (pale, swollen ghosts by 12 s), then thinning to nothing
       const fade = 0.62 * smooth(8.4 + 0.8 * lag, 11.6 + 0.4 * lag, t) + 0.38 * smooth(12, 15 + lag, t);
-      b.ghost = Math.max(fade, this.glideAt === null ? 0 : smooth(this.glideAt, this.glideAt + 1.8, t));
+      b.ghost = Math.max(fade, this.glideAt === null ? 0 : smooth(this.glideAt, this.glideAt + 1.5, t));
       // the motors and filaments go with the wall's life: a swelling cell has stopped swimming
       const bare = b.ghost < 0.3 && sw < 0.3;
       for (const f of b.flagella) f.filament.visible = bare;
@@ -1274,12 +1363,21 @@ export class MicroIntro {
     camera.position.copy(pos);
     camera.up.set(0, 1, 0);
     camera.lookAt(target);
-    // look-around: up to 10° off, springing back (0.6 s), gone by the end of the glide
+    // Look-around: subtle pointer drift, drag look, and keyboard Arrow keys (+/- 10 deg),
+    // ArrowUp tilts camera view UP and ArrowDown tilts view DOWN (matching player.js),
+    // springing smoothly back to center and settling cleanly to 0 across the glide.
     const lk = this.look_;
-    if (!lk.dragging) {
-      const k = Math.exp(-real / 0.6);
-      lk.yaw *= k;
-      lk.pitch *= k;
+    const kx = (lk.keys.has('ArrowLeft') ? 1 : 0) - (lk.keys.has('ArrowRight') ? 1 : 0);
+    const ky = (lk.keys.has('ArrowUp') ? 1 : 0) - (lk.keys.has('ArrowDown') ? 1 : 0);
+    if (kx || ky) {
+      lk.yaw = THREE.MathUtils.clamp(lk.yaw + kx * 18 * D2R * real, -10 * D2R, 10 * D2R);
+      lk.pitch = THREE.MathUtils.clamp(lk.pitch + ky * 15 * D2R * real, -10 * D2R, 10 * D2R);
+    } else if (!lk.dragging) {
+      const k = Math.exp(-real / 0.55);
+      const aimYaw = this.glideAt === null ? lk.hoverYaw : 0;
+      const aimPitch = this.glideAt === null ? lk.hoverPitch : 0;
+      lk.yaw = aimYaw + (lk.yaw - aimYaw) * k;
+      lk.pitch = aimPitch + (lk.pitch - aimPitch) * k;
     }
     const fade = this.glideAt === null ? 1 : 1 - smooth(0, 0.7, gu);
     if (lk.yaw || lk.pitch) {
@@ -1358,7 +1456,8 @@ export class MicroIntro {
   updateGaze(real) {
     if (!this.autoGaze || !this.canHandOver) return;
     const lk = this.look_;
-    if (lk.looked && !lk.dragging && this.gazeOnHero()) lk.rest += real;
+    const looking = lk.dragging || lk.keys.size > 0;
+    if (lk.looked && !looking && this.gazeOnHero()) lk.rest += real;
     else lk.rest = 0;
     if (lk.rest >= 0.8) this.handOver();
   }
@@ -1463,7 +1562,7 @@ export class MicroIntro {
     if (Math.abs((cellPass.resolutionScale ?? 1) - saved.resolutionScale) > 0.01) {
       cellPass.resolutionScale = saved.resolutionScale;
       const sz = this.renderer.getDrawingBufferSize(this._size ??= new THREE.Vector2());
-      cellPass.setSize(sz.x, sz.y);
+      this.cellPass.setSize(sz.x, sz.y);
     }
     water.setFront({ strength: 0 });
     water.flash = 0;
@@ -1566,6 +1665,9 @@ export class MicroIntro {
       removeEventListener('pointermove', this.onMove);
       removeEventListener('pointerup', this.onUp);
       removeEventListener('pointercancel', this.onUp);
+      removeEventListener('keydown', this.onKeyDown);
+      removeEventListener('keyup', this.onKeyUp);
+      removeEventListener('blur', this.onBlur);
     }
   }
 

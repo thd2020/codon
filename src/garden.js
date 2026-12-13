@@ -39,7 +39,7 @@ const DAWN = {
   glow: 0xffd0ac,
   ground: 0x8e8f84,
   sun: 0xfff0dc,
-  child: 0x4b425c,
+  child: 0x564d6a,
   haze: 0xd6d2e6,
 };
 // The sun's azimuth, about 12 degrees up (the morning sunDir of the story).
@@ -271,10 +271,10 @@ const YARD = /* glsl */ `
       float dd = length(q);
       float r = mix(A.w, Bc.w, s);
       float sd = dd - r;
-      if (i < 6) body = sminF(body, sd, 80.0);
-      else arm = sminF(arm, sd, 26.0);
+      if (i < 6) body = sminF(body, sd, 36.0);
+      else arm = sminF(arm, sd, 18.0);
       if (sd < best) { best = sd; tf = t; }
-      float w = exp(-clamp(sd, -120.0, 400.0) / 22.0);
+      float w = exp(-clamp(sd, -120.0, 400.0) / 16.0);
       ns += q / max(dd, 1e-3) * min(dd / r, 1.0) * w;
       ws += w;
     }
@@ -282,30 +282,30 @@ const YARD = /* glsl */ `
     vec3 qh, qb;
     float sh = sphSil(ro, d, uSitHead, th, qh);
     float sb = sphSil(ro, d, uSitHair, tb, qb);
-    float head = sminF(sh, sb, 40.0);
+    float head = sminF(sh, sb, 28.0);
     if (sh < best) { best = sh; tf = th; }
-    float wh = exp(-clamp(sh, -120.0, 400.0) / 22.0);
+    float wh = exp(-clamp(sh, -120.0, 400.0) / 16.0);
     ns += qh / max(length(qh), 1e-3) * min(length(qh) / uSitHead.w, 1.0) * wh;
     ws += wh;
-    float sd = sminF(sminF(body, head, 26.0), arm, 22.0);
+    float sd = sminF(sminF(body, head, 20.0), arm, 18.0);
     if (best > 1e4) return c;
     // Facing the eye at the middle of a limb, turned away at its edge.
     ns /= max(ws, 1e-6);
     vec3 nb = normalize(ns - d * sqrt(max(0.0, 1.0 - dot(ns, ns))) + 1e-5);
     float soft = 0.003 * tf;
     float m = 1.0 - smoothstep(-soft, soft, sd);
-    // A silhouette: lit a little from the sky above, warmer on the side the dawn glow reaches. Where
-    // the lit window lies behind the figure along this same ray, its light wraps the edge a little
-    // (fine hair, the fuzz of a jumper): only there, and fading into the figure.
-    vec3 sil = uChildCol * (0.74 + 0.3 * max(nb.y, 0.0));
-    sil += uLightGlow * vec3(1.0, 0.7, 0.5) * 0.18 * pow(max(dot(nb, glowL()), 0.0), 2.0) * uExpo;
+    // Natural translucent dawn backlighting: lifted softly by sky bounce & morning haze, with
+    // warm light from the eastern glow and lit doorway wrapping the hair and jumper edge.
+    vec3 sil = uChildCol * (0.86 + 0.34 * max(nb.y, 0.0)) + uLightUp * 0.08 * uExpo;
+    sil += uLightGlow * vec3(1.0, 0.74, 0.54) * 0.24 * pow(max(dot(nb, glowL()), 0.0), 1.8) * uExpo;
     float win = 0.0;
     if (d.z < 0.0) {
       vec3 pw = ro + d * ((Z_HOUSE - ro.z) / d.z);
       win = winIn(pw.xy - uWinRect.xy);
     }
-    sil += uWin * uExpo * 0.12 * win * (1.0 - smoothstep(0.0, 1.2 * soft + 3.0, -sd));
-    c = mix(c, sil, m * uSit);
+    sil += uWin * uExpo * 0.24 * win * (1.0 - smoothstep(0.0, 2.2 * soft + 9.0, -sd));
+    sil = mix(sil, uYardHaze * uExpo * 0.82, 0.22);
+    c = mix(c, sil, m * uSit * 0.94);
     // The brass in the lap: a point that catches the sky.
     vec3 og = ro - uSitGlint.xyz;
     float bg = dot(og, d);
@@ -348,32 +348,56 @@ const CHILD = /* glsl */ `
     if (uChild <= 0.0 || d.y < 0.05) return c;
     float m = max(ellSoft(ro, d, uHeadC, uHeadR), ellSoft(ro, d, uBodyC, uBodyR));
     m = max(m, capSoft(ro, d, uArmA, uArmB, 26.0));
-    // Backlit: the edge of the silhouette on the glow side is warm.
-    vec3 sil = uChildCol * (1.0 + 0.5 * pow(max(dot(normalize(d.xz + 1e-5), normalize(uGlowDir.xz)), 0.0), 4.0));
-    return mix(c, sil, m * uChild);
+    // Soft backlit silhouette in morning atmosphere: warm toward the dawn glow, never harsh ink.
+    vec3 sil = uChildCol * (1.05 + 0.48 * pow(max(dot(normalize(d.xz + 1e-5), normalize(uGlowDir.xz)), 0.0), 3.5));
+    sil = mix(sil, uHorizon * uExpo * 0.58, 0.16);
+    return mix(c, sil, m * uChild * 0.90);
   }
 `;
 
 // The lady's mantle blade, in the leaf's own flat coordinates (mm, x and z before the cup and the
 // pleats lift it). Shared by the leaf and by the beads, which see the blade magnified below them.
 const BLADE = /* glsl */ `
-  uniform float uR0, uLobes, uSinus, uTooth, uTeeth, uBend, uBendPhase;
+  uniform float uR0, uLobes, uSinus, uTooth, uTeeth, uBend, uBendPhase, uCup, uPleat;
   uniform vec3 uLeafA, uLeafB, uVein, uLeafEdge, uLeafDeep;
   // The angle round the blade from the sinus (0..TAU), bent a little with the distance out, so the
   // lobes and the veins in their valleys curve as they run to the margin, each lobe differently.
   float psiOf(float phi, float rn) {
     float psi = mod(phi - uSinus, TAU);
-    return psi + uBend * pow(clamp(rn, 0.0, 1.2), 1.5) * (0.8 * sin(1.5 * psi) + 0.35 * sin(4.0 * psi + 1.0 + uBendPhase) * sin(0.5 * psi));
+    return psi + uBend * pow(clamp(rn, 1e-4, 1.2), 1.5) * (0.8 * sin(1.5 * psi) + 0.35 * sin(4.0 * psi + 1.0 + uBendPhase) * sin(0.5 * psi));
   }
   float lobeU2(float phi, float rn) { return psiOf(phi, rn) * uLobes / TAU; }
   float lobeU(float phi) { return lobeU2(phi, 0.95); }
+  // Continuous C-infinity blade height (matching JS leafHeight) for smooth pixel-exact normals.
+  float leafH(vec2 p) {
+    float rho = length(p);
+    float phi = atan(p.y, p.x);
+    float rn = rho / uR0;
+    float psi = psiOf(phi, rn);
+    float u = psi * uLobes / TAU;
+    float v = 2.0 * fract(u + 0.5) - 1.0;
+    float amp = 0.72 + 0.3 * sin(2.0 * psi + 0.7 + uBendPhase) + 0.14 * sin(5.0 * psi + 2.0 + uBendPhase);
+    float ca = 0.5 + 0.5 * cos(PI * v);
+    float pleat = ca * (1.35 - 0.35 * ca) * amp * (1.0 - 0.35 * rn);
+    return uCup * pow(max(rn, 1e-4), 1.6)
+      + uPleat * rn * pleat * smoothstep(0.0, 0.35, rn)
+      + 1.3 * rn * rn * sin(2.0 * phi + 0.9)
+      + 0.6 * rn * rn * rn * sin(5.0 * phi + 2.1 + uBendPhase)
+      + 0.35 * rn * rn * sin(7.0 * phi + 0.4);
+  }
+  vec3 bladeNormal(vec2 p) {
+    const float e = 0.05;
+    float hx = (leafH(p + vec2(e, 0.0)) - leafH(p - vec2(e, 0.0))) / (2.0 * e);
+    float hz = (leafH(p + vec2(0.0, e)) - leafH(p - vec2(0.0, e))) / (2.0 * e);
+    return normalize(vec3(-hx, 1.0, -hz));
+  }
   // Radius of the margin at angle phi: shallow rounded lobes, each with soft crenate botanical teeth.
   float marginR(float phi) {
     float f = fract(lobeU(phi));
-    float lobe = pow(sin(PI * f), 0.55);
+    float lobe = pow(max(sin(PI * f), 1e-4), 0.55);
     float R = uR0 * (0.885 + 0.115 * lobe);
     float g = fract(f * uTeeth);
-    float tooth = pow(max(sin(PI * g), 0.0), 0.55);
+    float tooth = pow(max(sin(PI * g), 1e-4), 0.55);
     return R + uTooth * tooth * (0.5 + 0.5 * lobe);
   }
   // Signed distance (mm, negative inside) to the margin, with the narrow basal sinus.
@@ -387,8 +411,8 @@ const BLADE = /* glsl */ `
   }
   // The blade's colour. pw: the size of a pixel on the blade (mm), which decides how fine a detail
   // can still be drawn. bump: the slope of the surface in the blade's flat coordinates. Nothing here
-  // is a drawn line: veins are grooves with a faint paler floor, the areoles little domes, the cells
-  // soft cushions, the hair feet small mounds. Each fades in only once it is a few pixels wide.
+  // is a drawn line: veins are grooves with a faint paler floor, the areoles soft cushions, the cells
+  // delicate domes, the hair feet small mounds. Each fades in only once it is a few pixels wide.
   vec3 bladeColor(vec2 p, float pw, out vec2 bump) {
     float rho = length(p), phi = atan(p.y, p.x), rn = rho / uR0;
     float u = lobeU2(phi, rn), fu = fract(u);
@@ -416,7 +440,7 @@ const BLADE = /* glsl */ `
     vec2 gAcross = vec2(-sin(phv), cos(phv)), gAlong = vec2(cos(phv), sin(phv));
     float sg1 = wV * 2.2;
     float sgn1 = aV < abs(a1) ? sign(a1 - (a1 > 0.0 ? fk : -fk)) : sign(a1);
-    vec2 groove = -gAcross * sgn1 * (0.16 * aV / (sg1 * sg1)) * exp(-aV * aV / (2.0 * sg1 * sg1)) * smoothstep(0.25, 0.9, rho);
+    vec2 groove = -gAcross * sgn1 * (0.14 * aV / (sg1 * sg1)) * exp(-aV * aV / (2.0 * sg1 * sg1)) * smoothstep(0.25, 0.9, rho);
     // The petiole's knot at the centre, where the primaries meet: a soft, paler boss.
     float knot = exp(-rho * rho / 0.5);
     // Secondary veins from the primary out to the teeth, curving, irregular.
@@ -430,24 +454,25 @@ const BLADE = /* glsl */ `
     float v2 = exp(-a2 * a2 / (2.0 * sg2 * sg2)) * (hw2 / max(hw2, 0.6 * pw)) * smoothstep(0.1, 0.4, hw2 / pw) * on2;
     float sg2b = hw2 * 2.4;
     vec2 gs = normalize(gAlong - 1.2 * sign(across) * gAcross);
-    groove -= gs * (0.06 * a2 / (sg2b * sg2b)) * exp(-a2 * a2 / (2.0 * sg2b * sg2b)) * on2;
-    // Areoles: little domes between the smallest veins, their slopes falling to nothing at their
-    // borders, so the blade reads quilted without any line between them.
-    vec2 q = p + 0.5 * vec2(vn2(p * 0.42), vn2(p * 0.42 + 9.1)) - 0.25;
-    vec4 a = vorC(q / 1.1);
-    float dome = smoothstep(0.012, 0.05, 1.1 / (pw * 60.0));
-    // (gentler once each areole is large on screen: close up the blade is soft, not cobbled)
-    dome *= 1.0 - 0.5 * smoothstep(40.0, 160.0, 1.1 / pw);
-    bump = a.zw * 0.28 * dome * smoothstep(0.0, 0.22, a.y) + groove * smoothstep(0.15, 0.6, sg1 / pw);
-    // The areoles' crowns catch a little more light than their edges: shading, not outline.
-    col *= 1.0 + 0.05 * dome * (smoothstep(0.0, 0.3, a.y) - 0.5);
+    groove -= gs * (0.055 * a2 / (sg2b * sg2b)) * exp(-a2 * a2 / (2.0 * sg2b * sg2b)) * on2;
+    // Fine organically warped reticulate areoles (~0.56 mm) with soft plush cushion slopes (zero polygonal facets).
+    vec2 q = p + 0.52 * (vec2(vn2(p * 0.65), vn2(p * 0.65 + 9.1)) - 0.5) + 0.16 * (vec2(vn2(p * 1.65 + 3.7), vn2(p * 1.65 + 14.3)) - 0.5);
+    vec4 a = vorC(q / 0.56);
+    float dome = smoothstep(0.014, 0.055, 0.56 / (pw * 48.0));
+    dome *= 1.0 - 0.50 * smoothstep(24.0, 105.0, 0.56 / pw);
+    float edgeSoft = smoothstep(0.0, 0.55, a.y);
+    bump = a.zw * 0.072 * dome * edgeSoft + groove * smoothstep(0.15, 0.6, sg1 / pw);
+    // Gentle velvet crown modulation + whisper-soft tertiary reticulate veinlets between cushions.
+    col *= 1.0 + 0.030 * dome * (smoothstep(0.0, 0.45, a.y) - 0.5);
+    float veinlet = (1.0 - smoothstep(0.0, 0.18, a.y)) * dome * smoothstep(0.15, 0.65, 0.04 / pw);
+    col = mix(col, uVein, veinlet * 0.048);
     // Close up: the epidermal cells as soft cushions, and the feet of the silver hairs as small
     // mounds, each faintly paler on its crown. Guard Voronoi behind cellK so distant views skip 9 taps.
     float cellK = smoothstep(2.0, 6.0, 0.045 / pw);
     if (cellK > 0.001) {
       vec4 e = vorC(p / 0.045);
-      col *= 1.0 + 0.045 * cellK * (0.5 - smoothstep(0.1, 0.55, e.x));
-      bump += e.zw * 0.2 * cellK * smoothstep(0.0, 0.25, e.y);
+      col *= 1.0 + 0.042 * cellK * (0.5 - smoothstep(0.1, 0.55, e.x));
+      bump += e.zw * 0.14 * cellK * smoothstep(0.0, 0.32, e.y);
     }
     vec2 hc = floor(p / 0.17);
     vec2 hp = (hc + 0.2 + 0.6 * h22(hc)) * 0.17;
@@ -455,8 +480,8 @@ const BLADE = /* glsl */ `
     float hd2 = dot(hdv, hdv);
     float footK = smoothstep(1.5, 4.0, 0.03 / pw) * step(h22(hc + 7.0).x, 0.88);
     float mound = exp(-hd2 / (2.0 * 0.026 * 0.026));
-    bump += hdv / 0.026 * 0.55 * mound * footK;
-    col = mix(col, uVein * 1.05, mound * 0.35 * footK);
+    bump += hdv / 0.026 * 0.42 * mound * footK;
+    col = mix(col, uVein * 1.05, mound * 0.30 * footK);
     // (close up, where a vein is many pixels wide, it reads as a clear pale band)
     float veinK = 0.16 + 0.08 * h12(vec2(lobe, 9.0)) + 0.22 * smoothstep(4.0, 16.0, wV / pw);
     float vein = max(v1 * veinK, v2 * (0.14 + 0.12 * smoothstep(4.0, 16.0, hw2 / pw)));
@@ -466,9 +491,8 @@ const BLADE = /* glsl */ `
 `;
 
 // ---------------------------------------------------------------------------------- the leaf
-// A polar grid bent into the blade: a shallow funnel, fan pleats with the veins in the valleys, and
-// a slow wave. The margin, teeth and sinus are cut per pixel (leafSd) so they stay crisp at any zoom.
-// The angle round the blade from the sinus, bent with the distance out (the same as psiOf in BLADE).
+// A polar grid bent into the blade: a shallow funnel, smooth C-infinity fan pleats with veins in
+// the valleys, and a slow wave. The margin, teeth and sinus are cut per pixel (leafSd).
 function psiOf(phi, rn, L = LEAF) {
   let psi = (phi - L.sinus) % TAU;
   if (psi < 0) psi += TAU;
@@ -479,15 +503,13 @@ export function leafHeight(x, z, L = LEAF) {
   const rho = Math.hypot(x, z);
   const phi = Math.atan2(z, x);
   const rn = rho / L.R0;
-  const u = (psiOf(phi, rn, L) * L.lobes) / TAU;
-  // Each panel between two veins is a shallow arch (a parabola across it): rounded ridges, the
-  // veins in soft creases, smooth shading from one side of a panel to the other.
-  const v = 2 * (u + 0.5 - Math.floor(u + 0.5)) - 1;
-  // The pleats are deeper on some lobes than others and ease off toward the margin, so the blade
-  // reads as a leaf, not a pleated fan.
   const psi = psiOf(phi, rn, L);
+  const u = (psi * L.lobes) / TAU;
+  // Smooth C-infinity arch across each lobe panel (matching GLSL leafH: zero V-groove kink).
+  const v = 2 * (u + 0.5 - Math.floor(u + 0.5)) - 1;
   const amp = 0.72 + 0.3 * Math.sin(2 * psi + 0.7 + L.phase) + 0.14 * Math.sin(5 * psi + 2 + L.phase);
-  const pleat = (1 - v * v) * amp * (1 - 0.35 * rn);
+  const ca = 0.5 + 0.5 * Math.cos(Math.PI * v);
+  const pleat = ca * (1.35 - 0.35 * ca) * amp * (1 - 0.35 * rn);
   return L.cup * Math.pow(rn, 1.6) + L.pleat * rn * pleat * smooth(0.0, 0.35, rn) + 1.3 * rn * rn * Math.sin(2 * phi + 0.9) + 0.6 * rn * rn * rn * Math.sin(5 * phi + 2.1 + L.phase) + 0.35 * rn * rn * Math.sin(7 * phi + 0.4);
 }
 
@@ -501,12 +523,13 @@ function marginR(phi, L = LEAF) {
   return R + L.tooth * tooth * (0.5 + 0.5 * lobe);
 }
 
-function leafGeometry(L = LEAF, NR = 72, NS = 168) {
+function leafGeometry(L = LEAF, NR = 96, NS = 192) {
   const Rmax = L.R0 * 1.0 + L.tooth + 0.8;
   const pos = [0, leafHeight(0, 0, L), 0];
   const flat = [0, 0];
+  // Higher radial clustering near the central cup (pow 1.42) keeps the 10x loupe & morning foreground silky.
   for (let i = 1; i <= NR; i++) {
-    const rho = Rmax * Math.pow(i / NR, 1.1);
+    const rho = Rmax * Math.pow(i / NR, 1.42);
     for (let j = 0; j < NS; j++) {
       const phi = L.sinus + (TAU * j) / NS;
       const x = rho * Math.cos(phi), z = rho * Math.sin(phi);
@@ -574,13 +597,15 @@ const leafFragment = /* glsl */ `
     alb = mix(alb, uLeafDeep, smoothstep(0.35, 1.0, abs(2.0 * fract(uu + 0.5) - 1.0)) * 0.35 * smoothstep(0.08, 0.4, rn));
     alb = mix(alb, uVein, exp(-pow(length(p) * sin(dv) / 0.5, 2.0)) * 0.12 * smoothstep(0.05, 0.2, rn));
     vec2 bump = vec2(0.0);
+    vec3 N = normalize(vN);
 #else
     vec2 bump;
     vec3 alb = bladeColor(p, pw, bump);
+    // Analytical C-infinity geometric normal directly from leafH(p) so zero mesh facets ever show.
+    vec3 N = bladeNormal(p);
 #endif
     // A paler, slightly golden band along the margin.
     alb = mix(alb, uLeafEdge, smoothstep(-2.2, 0.0, sd) * 0.36);
-    vec3 N = normalize(vN);
     if (!gl_FrontFacing) N = -N;
     N = normalize(N + vec3(bump.x, 0.0, bump.y));
     vec3 V = normalize(cameraPosition - vWorld);
@@ -607,7 +632,7 @@ const leafFragment = /* glsl */ `
     col += alb * vec3(1.0, 0.95, 0.6) * uLightGlow * 0.74 * max(dot(-N, glowL()), 0.0);
     // The silver hairs: crisp silvery-velvet rim sheen contrasting against the deeper velvet-green blade.
     float nv = clamp(dot(N, V), 0.0, 1.0);
-    col += uSheen * min(skyColor(reflect(-V, N)), vec3(1.45)) * (0.05 + 0.92 * uGraze * pow(1.0 - nv, 2.25)) * uExpo;
+    col += uSheen * min(skyColor(reflect(-V, N)), vec3(1.45)) * (0.05 + 0.92 * uGraze * pow(clamp(1.0 - nv, 1e-4, 1.0), 2.25)) * uExpo;
     float nh = max(dot(N, normalize(glowL() + V)), 0.0);
     col += vec3(0.96, 0.95, 0.92) * uLightGlow * (pow(nh, 8.0) * 0.42 + pow(nh, 40.0) * 0.34) * key * uExpo;
     // Seen low across the leaf (The First Morning), the dense silky hairs of the margin catch the sky
@@ -796,8 +821,10 @@ const beadFragment = /* glsl */ `
     vec3 c = envColor(P2 - uB, T2);
 #ifndef FAR_BEAD
     if (vBead.y < 1.5 && T2.y < -0.02) {
-      vec3 Q = P2 + T2 * ((vBead.x - P2.y) / T2.y);
-      float lp = clamp(length(fwidth(Q.xz)), 0.0015, 2.0);
+      float dQ = (vBead.x - P2.y) / T2.y;
+      vec3 Q = P2 + T2 * dQ;
+      // Analytic ball-lens blade footprint avoids FXC X4121 derivatives in non-uniform control flow after discard.
+      float lp = clamp(pw * (0.28 + 0.45 * abs(dQ) / max(BR, 0.1)) / max(abs(T2.y), 0.18), 0.0015, 2.0);
       float m = 1.0 - smoothstep(-lp, lp, leafSd(Q.xz));
       vec2 bump;
       vec3 bc = bladeColor(Q.xz, lp, bump);
@@ -879,6 +906,7 @@ const beadFragment = /* glsl */ `
     vec3 N1 = normalize(P - vC);
 #endif
     float cosi = clamp(dot(-rd, N1), 0.0, 1.0);
+    float rim = clamp(1.0 - cosi, 1e-4, 1.0);
 
     vec3 T1 = refract(rd, N1, 1.0 / 1.333);
     float tear = 1.0 - step(0.5, vBead.y);
@@ -943,42 +971,36 @@ const beadFragment = /* glsl */ `
     }
 #endif
     thru *= (1.0 + lum) * mix(vec3(1.0), uWaterTint, clamp(L / (2.0 * BR), 0.0, 1.0));
-    // Toward its edge a bead held up on hairs turns to quicksilver: rays that reach its underside
-    // at a slant are turned back by the film of air the hairs hold under it, and show the sky.
+    // Crystal-clear liquid internal refraction depth near the meniscus (zero chalky grey collar).
     float rr = dc / BR;
-    // Crisper dark total-internal-reflection band inside the rim giving jewel-like dew volume
-    // (softened where the yard is refracted in The First Morning so the inverted world reads clearly).
-    thru *= 1.0 - 0.42 * (1.0 - 0.72 * uYard) * smoothstep(0.52, 0.80, rr) * (1.0 - smoothstep(0.85, 0.94, rr));
-    // ...and at the very edge, a bead held up on hairs turns to quicksilver: rays that reach its
-    // underside at a slant are turned back by the film of air the hairs hold under it.
+    float tirRing = smoothstep(0.76, 0.90, rr) * (1.0 - smoothstep(0.92, 0.985, rr));
+    thru *= mix(vec3(1.0), vec3(0.68, 0.92, 0.87), 0.18 * (1.0 - 0.75 * uYard) * tirRing);
+    // Razor-thin luminous crystal pearl sheen at the extreme hydrophobic air-cushion margin.
     vec2 gxz = normalize(uGlowDir.xz);
-    float away = dot(normalize(N1.xz + 1e-5), -gxz) * 0.5 + 0.5;
-    float qs = smoothstep(0.86, 0.95, rr) * (1.0 - smoothstep(0.975, 1.0, rr)) * (vBead.y < 1.5 ? 1.0 : 0.6) * pow(away, 1.6);
-    vec3 silver = skyColor(normalize(vec3(-N1.x * 0.6, 1.0, -N1.z * 0.6))) * 1.3 + uSun * 0.15;
-    thru = mix(thru, silver, qs * 0.7);
-    // The glow, gathered by the bead as by a lens, lands inside it on the side away from the glow:
-    // a warmer, richly focused golden caustic core (the second highlight every dewdrop has).
-    float cres = smoothstep(0.46, 0.77, rr) * (1.0 - smoothstep(0.80, 0.92, rr)) * pow(away, 5.5);
-    thru += uLightGlow * vec3(1.24, 1.02, 0.78) * cres * 1.95 * (vBead.y < 1.5 ? 1.0 : 0.7) * uExpo;
-    // Reflection: Fresnel, a little stronger than clean water's 2% so the skin reads as a mirror of
-    // sky; stronger still when we are pressed against it, and brighter at a ting.
-    float F0 = mix(0.03, mix(0.12, 0.24, uSkin), uMirror * tear) * (1.0 + 0.2 * vBead.z);
-    float F = F0 + (1.0 - F0) * pow(1.0 - cosi, 5.0);
+    float away = max(dot(normalize(N1.xz + 1e-5), -gxz) * 0.5 + 0.5, 1e-4);
+    float qs = smoothstep(0.91, 0.975, rr) * (1.0 - smoothstep(0.988, 1.0, rr)) * (vBead.y < 1.5 ? 1.0 : 0.6) * pow(away, 1.8);
+    vec3 silver = mix(skyColor(normalize(vec3(-N1.x * 0.6, 1.0, -N1.z * 0.6))), vec3(0.94, 0.995, 0.98), 0.62) * 1.12 + uSun * 0.18;
+    thru = mix(thru, silver, qs * 0.34);
+    // Focused liquid-gold dawn caustic crescent gathered inside the bead opposite the glow.
+    float cres = smoothstep(0.50, 0.79, rr) * (1.0 - smoothstep(0.83, 0.94, rr)) * pow(away, 6.2);
+    thru += uLightGlow * vec3(1.22, 1.00, 0.74) * cres * 1.55 * (vBead.y < 1.5 ? 1.0 : 0.7) * uExpo;
+    // Fresnel reflection: lift hub grazing reflection out of dull lavender shadow into crisp crystal sky.
+    float F0 = mix(0.022, mix(0.11, 0.22, uSkin), uMirror * tear) * (1.0 + 0.18 * vBead.z);
+    float F = F0 + (1.0 - F0) * pow(rim, 5.0);
     vec3 Rr = reflect(rd, N1);
     vec3 refl = envColor(P - uB, Rr);
-    // The brightest part of the dawn, the sky just above the glow: a crisp highlight that makes
-    // every bead the brightest thing round it, with a soft bloom of the glow about it.
+    float hubCrystal = (1.0 - uYard) * (1.0 - uMirror);
+    refl = mix(refl, max(refl, uHorizon * 0.92 * uExpo) * vec3(0.95, 1.02, 1.01), hubCrystal * 0.62);
     float hs = max(dot(Rr, uGlowDir), 0.0);
     vec3 W = normalize(uGlowDir + vec3(0.0, 0.42, 0.0));
     float hw = max(dot(Rr, W), 0.0);
-    // (The sun's glints fade at the very silhouette, where a grazing ray would catch them pixel by
-    // pixel along the rim as a row of sparkles.)
     float graze = smoothstep(0.03, 0.18, cosi);
     refl += uSun * (pow(hs, 70.0) * 9.0 + pow(hs, 700.0) * 30.0) * graze;
-    col = mix(thru, refl, F);
+    float fEff = mix(min(F, 0.54), F, max(uMirror, uYard));
+    col = mix(thru, refl, fEff);
     col += uSun * (smoothstep(0.9965, 0.9985, hw) * 2.6 + pow(hw, 260.0) * 0.5) * uExpo * graze;
-    // At a ting the rim brightens: the sky bends round the edge.
-    col += skyColor(vec3(0.0, 1.0, 0.0)) * pow(1.0 - cosi, 3.0) * (0.06 + 0.4 * min(vBead.z, 1.0));
+    // Delicate crystal-aqua meniscus glint (and brighter rim at a ting).
+    col += vec3(0.86, 0.98, 0.97) * pow(rim, 4.0) * (0.04 + 0.34 * min(vBead.z, 1.0)) * uExpo;
     // A falling drop (rim boost above 1) catches the glow in one hard point: at a distance it is
     // that bright point, dropping out of the dark. Its body is lit pearl, not the dark it falls
     // through: it holds the brightest of the sky behind the eye.
@@ -1107,94 +1129,122 @@ const skinFragment = /* glsl */ `
     vec3 alb = uSkin;
     float poreMicro = 0.5;
     if (uKind < 0.5) {
-      // Fine procedural skin pores & curved dermal-ridge micro-normal bump
-      vec2 pCoord = vL.xz * 7.6 + vec2(vL.y * 4.2, -vL.y * 3.6);
+      // Fine dermal micro-grain & subtle curved dermal-ridge micro-normal bump
+      vec2 pCoord = vL.xz * 9.2 + vec2(vL.y * 4.8, -vL.y * 4.1);
       float p0 = vn2(pCoord);
       float px = vn2(pCoord + vec2(0.32, 0.0)) - p0;
       float py = vn2(pCoord + vec2(0.0, 0.32)) - p0;
-      float ridgePhase = dot(vL.xz, vec2(14.5, 9.2)) + vn2(vL.xz * 2.4 + vL.y * 0.6) * 3.8;
+      float ridgePhase = dot(vL.xz, vec2(16.0, 10.4)) + vn2(vL.xz * 2.6 + vL.y * 0.6) * 3.5;
       float ridgeSlope = cos(ridgePhase);
-      N = normalize(N + T * (0.048 * px + 0.026 * ridgeSlope) + B * (0.048 * py + 0.018 * sin(ridgePhase)));
+      N = normalize(N + T * (0.036 * px + 0.018 * ridgeSlope) + B * (0.036 * py + 0.014 * sin(ridgePhase)));
       poreMicro = p0;
 
-      alb *= 0.95 + 0.07 * vn2(vL.xz * 0.9 + vL.y * 0.5) - 0.025 * (1.0 - p0);
+      alb *= 0.96 + 0.055 * vn2(vL.xz * 0.85 + vL.y * 0.45) - 0.022 * (1.0 - p0);
       // Deeper knuckle creases & joint AO folds across the back of each joint
       float knuckleAO = 0.0;
       for (int i = 0; i < 4; i++) {
         vec3 d = vL - uJoints[i].xyz;
         float along = dot(d, uJointAx[i]);
-        float near = exp(-dot(d, d) / (uJoints[i].w * uJoints[i].w * 2.2));
-        float folds = 0.5 + 0.5 * cos(along * 5.4);
-        knuckleAO = max(knuckleAO, near * folds * exp(-along * along / 3.2));
+        float near = exp(-dot(d, d) / (uJoints[i].w * uJoints[i].w * 2.0));
+        float folds = 0.5 + 0.5 * cos(along * 5.6);
+        knuckleAO = max(knuckleAO, near * folds * exp(-along * along / 2.8));
       }
-      // Inter-finger & underside crevice AO where the middle finger curls beneath the index & brass rim
-      float cleftAO = smoothstep(5.5, -8.5, vL.y) * smoothstep(0.45, -0.35, N.y) * 0.24;
-      alb *= 1.0 - 0.18 * knuckleAO - cleftAO;
+      // Inter-finger & underside crevice AO where the middle finger curls beneath index & brass rim
+      float cleftAO = smoothstep(6.5, -8.5, vL.y) * smoothstep(0.60, -0.30, N.y) * 0.36;
+      // Soft contact AO along the index-middle finger cleft and right beneath the brass rim touch
+      float rimTouch = smoothstep(21.5, 16.2, length(vL.xz)) * smoothstep(6.2, 2.2, vL.y) * 0.16;
+      // Subtle contact shadow right at the edges of the conformal bandage around the index DIP knuckle
+      vec3 dBand = vL - uJoints[1].xyz;
+      float bandAlong = abs(dot(dBand, uJointAx[1]) + 0.95);
+      float bandEdgeAO = exp(-dot(dBand, dBand) / 68.0) * smoothstep(2.9, 3.85, bandAlong) * (1.0 - smoothstep(4.0, 5.2, bandAlong)) * 0.18;
+      alb *= 1.0 - 0.20 * knuckleAO - cleftAO - rimTouch - bandEdgeAO;
 
-      // A smudge of violet ink, as from a fountain pen.
-      vec3 dI = vL - uInk.xyz;
-      dI.z *= 0.35; // smeared along the finger
-      float ragged = vn2(vL.xz * 1.1 + 3.0) * 0.6 + vn2(vL.xz * 3.3) * 0.4;
-      float ink = (1.0 - smoothstep(uInk.w * 0.25, uInk.w, length(dI) + (ragged - 0.5) * uInk.w * 0.9)) * (0.45 + 0.55 * ragged);
-      alb = mix(alb, uInkCol, ink * 0.5);
-      // Warmer, rosier hemoglobin flush at the knuckles and fingertips.
+      // Optional fountain-pen smudge (disabled when uInk.w <= 0.01 so dawn skin stays pure warm).
+      if (uInk.w > 0.01) {
+        vec3 dI = vL - uInk.xyz;
+        dI.z *= 0.35;
+        float ragged = vn2(vL.xz * 1.1 + 3.0) * 0.6 + vn2(vL.xz * 3.3) * 0.4;
+        float ink = (1.0 - smoothstep(uInk.w * 0.25, uInk.w, length(dI) + (ragged - 0.5) * uInk.w * 0.9)) * (0.45 + 0.55 * ragged);
+        alb = mix(alb, uInkCol, ink * 0.44);
+      }
+      // Warm, subtle hemoglobin flush at the knuckles and fingertips.
       float flush = 0.0;
-      for (int i = 0; i < 4; i++) flush = max(flush, exp(-dot(vL - uJoints[i].xyz, vL - uJoints[i].xyz) / 32.0));
-      alb *= mix(vec3(1.0), vec3(1.04, 0.87, 0.82), flush * 0.68);
+      for (int i = 0; i < 4; i++) flush = max(flush, exp(-dot(vL - uJoints[i].xyz, vL - uJoints[i].xyz) / 34.0));
+      alb *= mix(vec3(1.0), vec3(1.03, 0.89, 0.85), flush * 0.54);
     } else if (uKind > 1.5) {
-      // Matte woven-cotton bandage: warp & weft threads + linen bump + recessed breathing holes
-      float warp = sin(vUv.x * 260.0);
-      float weft = sin(vUv.y * 92.0);
+      // Conformal woven-cotton adhesive bandage with integrated dorsal cushion pad (no floating sphere).
+      // vUv.x = 0.5 lies centered on the dorsal knuckle; vUv.y runs 0..1 across strip width.
+      vec2 pd = vec2((vUv.x - 0.5) / 0.135, (vUv.y - 0.5) / 0.29);
+      float padDist = length(max(abs(pd) - vec2(0.55, 0.45), 0.0));
+      float inPad = 1.0 - smoothstep(0.10, 0.36, padDist);
+      float padSeam = smoothstep(0.06, 0.22, padDist) * (1.0 - smoothstep(0.24, 0.46, padDist));
+      float edgeLip = smoothstep(0.0, 0.11, vUv.y) * smoothstep(0.0, 0.11, 1.0 - vUv.y);
+
+      float warp = sin(vUv.x * 320.0);
+      float weft = sin(vUv.y * 116.0);
       float weave = warp * weft;
-      float cloth = vn2(vUv * 72.0);
-      N = normalize(N + T * (0.11 * cos(vUv.x * 260.0) * weft) + B * (0.10 * warp * cos(vUv.y * 92.0) + 0.05 * (cloth - 0.5)));
-      vec2 hc = fract(vUv * vec2(22.0, 6.0)) - 0.5;
+      float cloth = vn2(vUv * vec2(96.0, 42.0));
+      float weaveAmp = mix(1.0, 0.68, inPad);
+      N = normalize(N + T * (0.085 * weaveAmp * cos(vUv.x * 320.0) * weft) + B * (0.080 * weaveAmp * warp * cos(vUv.y * 116.0) + 0.04 * (cloth - 0.5)));
+
+      // Fine breathable micro-perforations on the adhesive wings only (clear of pad & beveled lip).
+      vec2 hc = fract(vUv * vec2(26.0, 7.0)) - 0.5;
       float hDist = length(hc);
-      float holes = smoothstep(0.30, 0.16, hDist);
-      float holeRim = smoothstep(0.36, 0.24, hDist) * (1.0 - holes);
-      alb *= 1.0 - 0.17 * holes - 0.05 * holeRim - 0.045 * cloth + 0.03 * weave;
+      float holeMask = (1.0 - inPad) * smoothstep(0.09, 0.18, vUv.y) * smoothstep(0.09, 0.18, 1.0 - vUv.y);
+      float holes = smoothstep(0.27, 0.14, hDist) * holeMask;
+      float holeRim = smoothstep(0.34, 0.22, hDist) * (1.0 - smoothstep(0.27, 0.14, hDist)) * holeMask;
+
+      alb = mix(alb, alb * vec3(1.12, 1.10, 1.07), inPad * 0.62);
+      alb *= (0.87 + 0.13 * edgeLip) * (1.0 - 0.075 * padSeam - 0.15 * holes - 0.04 * holeRim - 0.04 * cloth + 0.025 * weave);
     } else {
-      // Subtle longitudinal keratin micro-ridges on fingernails
-      float kRidge = cos(vObj.x * 58.0);
-      N = normalize(N + T * (0.028 * kRidge));
+      // Subtle longitudinal keratin micro-ridges along curved anatomical nail plate (vUv.x across, vUv.y proximal->distal)
+      float nx = vUv.x * 2.0 - 1.0;
+      float kRidge = cos(nx * 28.0);
+      N = normalize(N + T * (0.018 * kRidge));
     }
 
     float nv = clamp(dot(N, V), 0.0, 1.0);
+    float skinRim = clamp(1.0 - nv, 1e-4, 1.0);
     vec3 L = glowL();
     float nl = dot(N, L);
     vec3 E = skyLight(N);
     vec3 col = alb * E;
     if (uKind < 1.5) {
-      // Hemoglobin subsurface scatter: shaded side glows warm rosy-amber instead of going grey
+      // Calibrated dawn macro skin subsurface scatter: warm red-amber glow without blowing out peach highlights.
       float wrapShadow = 1.0 - clamp(nl * 0.5 + 0.5, 0.0, 1.0);
-      col += alb * vec3(0.18, 0.055, 0.030) * wrapShadow * uExpo;
-      // Light through the finger from the glow: on the far side, where the chord through the finger
-      // along the light is short, it comes out red-orange (red travels furthest in skin).
-      float chord = 2.0 * uThick * max(-nl, 0.0) + 0.35;
-      vec3 trans = exp(-chord / vec3(3.4, 1.15, 0.58));
+      col += alb * vec3(0.14, 0.044, 0.024) * wrapShadow * uExpo;
+      float chord = 2.0 * uThick * max(-nl, 0.0) + 0.42;
+      vec3 trans = exp(-chord / vec3(2.9, 0.98, 0.48));
       float far = smoothstep(0.08, -0.25, nl);
-      col += uGlowSkin * trans * far * (0.42 + 0.58 * pow(1.0 - nv, 1.5)) * 3.5 * uExpo;
-      // At the silhouette the finger is thin: warm crimson-orange rim glow, soft lit edge toward glow
-      float edgeT = pow(1.0 - nv, 2.2);
-      col += uGlowSkin * vec3(1.0, 0.38, 0.18) * edgeT * (0.34 + 0.66 * smoothstep(0.35, -0.3, nl)) * 1.35 * uExpo;
-      col += uLightGlow * vec3(1.0, 0.9, 0.8) * pow(1.0 - nv, 3.0) * smoothstep(-0.1, 0.4, nl) * 0.42 * uExpo;
+      col += uGlowSkin * trans * far * (0.38 + 0.62 * pow(skinRim, 1.6)) * 1.55 * uExpo;
+      // Thin silhouette rim SSS (gentle warm crimson-amber, calibrated for dawn macro exposure)
+      float edgeT = pow(skinRim, 2.3);
+      col += uGlowSkin * vec3(1.0, 0.36, 0.17) * edgeT * (0.30 + 0.70 * smoothstep(0.35, -0.3, nl)) * 0.52 * uExpo;
+      col += uLightGlow * vec3(1.0, 0.92, 0.84) * pow(skinRim, 3.2) * smoothstep(-0.1, 0.45, nl) * 0.18 * uExpo;
       // Delicate pore-broken skin micro-satin sheen (zero plastic gloss)
       if (uKind < 0.5) {
-        float skinSpec = pow(max(dot(N, normalize(L + V)), 0.0), 18.0) * (0.55 + 0.45 * poreMicro);
-        col += uLightGlow * skinSpec * 0.055 * uExpo;
+        float skinSpec = pow(max(dot(N, normalize(L + V)), 0.0), 20.0) * (0.55 + 0.45 * poreMicro);
+        col += uLightGlow * skinSpec * 0.042 * uExpo;
       }
     } else {
-      // Ultra-matte cotton bandage rim (no cylinder glare)
-      col += uLightGlow * pow(1.0 - nv, 3.5) * 0.025 * uExpo;
+      // Ultra-matte woven cotton bandage rim (no cylinder glare)
+      col += uLightGlow * pow(skinRim, 3.8) * 0.02 * uExpo;
     }
     if (uKind > 0.5 && uKind < 1.5) {
-      // Subtler translucent keratin nail: pale crescent lunula at base, short free edge, soft satin sheen
-      float lunula = 1.0 - smoothstep(-0.78, -0.34, vObj.z - 0.34 * vObj.x * vObj.x);
-      col = mix(col, E * vec3(0.92, 0.88, 0.85), lunula * 0.28);
-      col = mix(col, E * vec3(0.94, 0.91, 0.87), smoothstep(0.62, 0.92, vObj.z) * 0.28);
-      col = mix(col, col * vec3(1.0, 0.85, 0.82), smoothstep(-0.65, -0.92, vObj.z) * 0.48);
-      float gl = pow(max(dot(reflect(-V, N), glowL()), 0.0), 22.0);
-      col += min(skyColor(reflect(-V, N)), vec3(1.3)) * 0.035 + uLightGlow * gl * 0.34;
+      // Natural translucent short child's fingernail tucked gently under cuticle & lateral nail folds
+      float nx = vUv.x * 2.0 - 1.0;
+      float nz = vUv.y * 2.0 - 1.0;
+      float lunula = 1.0 - smoothstep(-0.78, -0.44, nz - 0.38 * nx * nx);
+      float freeEdge = smoothstep(0.76, 0.96, nz);
+      float cuticleAO = smoothstep(-0.62, -1.0, nz);
+      float sideAO = smoothstep(0.68, 1.0, abs(nx));
+      // Warm rosy nail-bed translucency across the center, delicate pale lunula & thin free rim
+      col *= mix(vec3(1.02, 0.92, 0.90), vec3(1.0), freeEdge * 0.8 + lunula * 0.5);
+      col = mix(col, E * vec3(0.84, 0.76, 0.72), lunula * 0.15);
+      col = mix(col, E * vec3(0.86, 0.81, 0.77), freeEdge * 0.18);
+      col *= 1.0 - 0.22 * cuticleAO - 0.16 * sideAO;
+      float gl = pow(max(dot(reflect(-V, N), glowL()), 0.0), 32.0);
+      col += min(skyColor(reflect(-V, N)), vec3(1.15)) * (0.022 + 0.035 * pow(skinRim, 3.0)) + uLightGlow * gl * 0.18;
     }
     gl_FragColor = vec4(col, 1.0);
   }
@@ -1237,7 +1287,7 @@ const glassFragment = /* glsl */ `
     col *= 1.0 - uVignette * smoothstep(0.6, 1.0, r);
     vec3 N = normalize(vN);
     vec3 V = normalize(cameraPosition - vWorld);
-    float nv = abs(dot(N, V));
+    float rim = clamp(1.0 - abs(dot(N, V)), 1e-4, 1.0);
     // Subtle optical lens bloom & warm internal brass-seat ring reflection
     float rimEdge = smoothstep(0.84, 0.99, r);
     col += uGlow * (0.016 * (1.0 - 0.45 * r) + 0.055 * rimEdge * vec3(1.05, 0.88, 0.62)) * uExpo;
@@ -1245,7 +1295,7 @@ const glassFragment = /* glsl */ `
     float dustField = vn2(vUv * 44.0 + vec2(1.7, 3.1)) * vn2(vUv * 79.0 - vec2(2.3, 4.7));
     float dust = smoothstep(0.76, 0.92, dustField) * (0.35 + 0.65 * smoothstep(0.2, 0.92, r));
     col += (uSun * 0.14 + uHorizon * 0.10) * dust * uExpo;
-    col += skyColor(reflect(-V, N)) * (0.028 + 0.42 * pow(1.0 - nv, 5.0)) * uExpo;
+    col += skyColor(reflect(-V, N)) * (0.028 + 0.42 * pow(rim, 5.0)) * uExpo;
     gl_FragColor = vec4(col, 1.0);
   }
 `;
@@ -1262,13 +1312,13 @@ const hairConeVertex = /* glsl */ `
     vec4 wp = m * vec4(position, 1.0);
     vWorld = wp.xyz;
     vN = normalize(transpose(inverse(mat3(m))) * normal);
-    vH = position.y;
+    vH = uv.y;
     gl_Position = projectionMatrix * viewMatrix * wp;
   }
 `;
 const hairConeFragment = /* glsl */ `
   ${SKY}
-  uniform vec3 uHair;
+  uniform vec3 uHair, uHairBase;
   varying vec3 vWorld, vN;
   varying float vH;
   void main() {
@@ -1276,13 +1326,16 @@ const hairConeFragment = /* glsl */ `
     vec3 V = normalize(cameraPosition - vWorld);
     if (dot(N, V) < 0.0) N = -N;
     float nv = clamp(dot(N, V), 0.0, 1.0);
-    float edge = pow(1.0 - nv, 2.0);
-    vec3 col = uHair * skyLight(N) * 0.5;
-    col += min(skyColor(reflect(-V, N)), vec3(1.3)) * (0.2 + 0.8 * edge) * uExpo * 0.8;
-    col += uLightGlow * vec3(1.0, 0.9, 0.75) * pow(max(dot(N, glowL()), 0.0), 3.0) * 0.45 * uExpo;
-    // A glass fibre: the middle lets the blade through, the edges carry the sky; finest at the tip.
-    float a = (0.16 + 0.55 * edge) * (1.0 - 0.4 * vH) * smoothstep(0.0, 0.12, vH);
-    gl_FragColor = vec4(col, a);
+    float edge = pow(clamp(1.0 - nv, 1e-4, 1.0), 1.85);
+    vec3 shaftAlb = mix(uHairBase, uHair, smoothstep(0.0, 0.28, vH));
+    vec3 col = shaftAlb * skyLight(N) * 0.54;
+    col += min(skyColor(reflect(-V, N)), vec3(1.25)) * (0.16 + 0.72 * edge) * uExpo * 0.72;
+    col += uLightGlow * vec3(1.0, 0.92, 0.78) * pow(max(dot(N, glowL()), 1e-4), 2.8) * 0.42 * uExpo;
+    // Silky translucent glass trichome: epidermal root grounds cleanly, delicate silver edges soften at tip.
+    float tipFade = 1.0 - smoothstep(0.62, 1.0, vH) * 0.68;
+    float baseSoft = smoothstep(0.0, 0.08, vH);
+    float a = (0.14 + 0.50 * edge) * tipFade * (0.45 + 0.55 * baseSoft);
+    gl_FragColor = vec4(col, clamp(a, 0.0, 0.78));
   }
 `;
 
@@ -1626,18 +1679,18 @@ const dofMaxFragment = /* glsl */ `
   uniform float uK, uFirst;
   varying vec2 vUv;
   float near(vec2 uv) {
-    // The first pass reads the half-resolution circles (both half texels of a quarter one); the
-    // second reads the first pass.
-    if (uFirst > 0.5) return max(max(texture2D(tSrc, uv - uTexel * 0.5).a, texture2D(tSrc, uv + uTexel * 0.5).a), 0.0);
-    return texture2D(tSrc, uv).r;
+    // Explicit Lod0 avoids FXC X4121 gradient errors & loop unrolling inside varying bounds.
+    if (uFirst > 0.5) return max(max(textureLod(tSrc, uv - uTexel * 0.5, 0.0).a, textureLod(tSrc, uv + uTexel * 0.5, 0.0).a), 0.0);
+    return textureLod(tSrc, uv, 0.0).r;
   }
   void main() {
     // A neighbour's circle counts only if it reaches this far (a step is two half-res pixels).
     float m = near(vUv);
-    for (int i = 1; i <= 40; i++) {
-      if (float(i) > uK) break;
-      float v = max(near(vUv + uStep * float(i)), near(vUv - uStep * float(i)));
-      if (v >= 2.0 * float(i)) m = max(m, v);
+    int maxK = int(clamp(uK, 0.0, 40.0));
+    for (int i = 1; i <= maxK; i++) {
+      float fi = float(i);
+      float v = max(near(vUv + uStep * fi), near(vUv - uStep * fi));
+      if (v >= 2.0 * fi) m = max(m, v);
     }
     gl_FragColor = vec4(m, 0.0, 0.0, 1.0);
   }
@@ -1647,21 +1700,19 @@ const dofGatherFragment = /* glsl */ `
   uniform vec2 uTexel; // half resolution
   uniform float uMaxR;
   varying vec2 vUv;
-  // Wide circles read a smaller copy (quarter, eighth resolution), so 48 samples spread far apart
-  // still see a small bright thing as a disc, not as a scatter of dots.
-  // The copies blend into each other with the circle, so neighbouring pixels whose circles differ a
-  // little never switch copy (and show a band) between them.
+  // Wide circles read a smaller copy (quarter, eighth resolution) via textureLod(..., 0.0)
+  // so FXC never warns on varying-branch texture fetches inside the 48-tap spiral gather.
   vec4 at(vec2 uv, float R) {
-    if (R < 5.0) return texture2D(tPrep, uv);
-    if (R < 9.0) return mix(texture2D(tPrep, uv), texture2D(tPrep4, uv), (R - 5.0) / 4.0);
-    if (R < 13.0) return texture2D(tPrep4, uv);
-    if (R < 19.0) return mix(texture2D(tPrep4, uv), texture2D(tPrep8, uv), (R - 13.0) / 6.0);
-    return texture2D(tPrep8, uv);
+    if (R < 5.0) return textureLod(tPrep, uv, 0.0);
+    if (R < 9.0) return mix(textureLod(tPrep, uv, 0.0), textureLod(tPrep4, uv, 0.0), (R - 5.0) / 4.0);
+    if (R < 13.0) return textureLod(tPrep4, uv, 0.0);
+    if (R < 19.0) return mix(textureLod(tPrep4, uv, 0.0), textureLod(tPrep8, uv, 0.0), (R - 13.0) / 6.0);
+    return textureLod(tPrep8, uv, 0.0);
   }
   void main() {
-    vec4 c0 = texture2D(tPrep, vUv);
+    vec4 c0 = textureLod(tPrep, vUv, 0.0);
     float cc = abs(c0.a);
-    float R = min(max(cc, texture2D(tNearMax, vUv).r), uMaxR);
+    float R = min(max(cc, textureLod(tNearMax, vUv, 0.0).r), uMaxR);
     // Two layers: what lies at or behind this pixel's depth (averaged where its circle reaches),
     // and what lies in front of it, laid over by its coverage: each sample stands for R^2/48 of the
     // disc, and a nearer thing spreads its light over its own circle, sc^2. So a blurred blade in
@@ -1706,15 +1757,15 @@ const dofGatherFragment = /* glsl */ `
 const dofPostFragment = /* glsl */ `
   uniform sampler2D tSrc; uniform vec2 uDir; varying vec2 vUv;
   void main() {
-    vec4 c = texture2D(tSrc, vUv);
+    vec4 c = textureLod(tSrc, vUv, 0.0);
     float s = min(c.a * 0.125, 3.0); // tap spacing, sigma / 2
     if (s < 0.15) { gl_FragColor = c; return; }
     vec3 acc = c.rgb;
     float W = 1.0;
     for (int i = 1; i <= 4; i++) {
       float g = exp(-0.125 * float(i * i));
-      vec4 a = texture2D(tSrc, vUv + uDir * s * float(i));
-      vec4 b = texture2D(tSrc, vUv - uDir * s * float(i));
+      vec4 a = textureLod(tSrc, vUv + uDir * s * float(i), 0.0);
+      vec4 b = textureLod(tSrc, vUv - uDir * s * float(i), 0.0);
       float wa = g * smoothstep(0.6, 1.6, a.a) * smoothstep(0.15, 0.4, a.a / c.a);
       float wb = g * smoothstep(0.6, 1.6, b.a) * smoothstep(0.15, 0.4, b.a / c.a);
       acc += a.rgb * wa + b.rgb * wb;
@@ -2179,6 +2230,8 @@ export class Garden {
       uTeeth: { value: LEAF.teeth },
       uBend: { value: LEAF.bend },
       uBendPhase: { value: LEAF.phase },
+      uCup: { value: LEAF.cup },
+      uPleat: { value: LEAF.pleat },
       uLeafA: { value: c(0x56876a) },
       uLeafB: { value: c(0x7aa47a) },
       uVein: { value: c(0xc5dec0) },
@@ -2280,7 +2333,7 @@ export class Garden {
         uMirror: { value: 0 },
         uDust: { value: 1 },
         uBladeLight: { value: new THREE.Color(1.08, 1.06, 1.08) },
-        uWaterTint: { value: new THREE.Color(0.97, 0.99, 1.0) },
+        uWaterTint: { value: new THREE.Color(0.95, 0.995, 0.99) },
       },
       vertexShader: beadVertex,
       fragmentShader: beadFragment,
@@ -2318,35 +2371,97 @@ export class Garden {
     this.scene.add(this.mergeMesh);
   }
 
-  // About forty hairs under and round the tear bead (shown only in The First Morning): tapered glass
-  // cones from the blade, leaning a little outward, 0.03 mm across at the foot. Those under the bead
-  // reach up to its skin and hold it (its bottom is 1.4 mm above the blade), a silvery cushion; a few
-  // round it stand free.
+  // Gracefully arched botanical trichome hairs under and round the tear bead (First Morning):
+  // 10 radial x 7 height segments with basal epidermal flare and gentle meniscus-contact arch.
   buildHairCones() {
     const rnd = rng(23);
     const n = 44;
-    const geo = new THREE.CylinderGeometry(0.3, 1, 1, 7, 1, true).translate(0, 0.5, 0);
-    const mat = new THREE.ShaderMaterial({ uniforms: { ...this.u, uHair: { value: sceneColor(0xf4f4f8) } }, vertexShader: hairConeVertex, fragmentShader: hairConeFragment, side: THREE.DoubleSide, transparent: true, depthWrite: false });
+    const radialSegs = 10;
+    const heightSegs = 7;
+    const pos = [];
+    const uvs = [];
+    const idx = [];
+    const baseRad = 0.0125; // unit-height radius ratio (~0.017 mm shaft on a 1.4 mm hair)
+    for (let iy = 0; iy <= heightSegs; iy++) {
+      const t = iy / heightSegs;
+      const cy = t;
+      // Graceful outward botanical arch with subtle meniscus-contact sweep toward the tip.
+      const cx = 0.13 * t * t + 0.08 * t * t * t;
+      const tx = 0.26 * t + 0.24 * t * t;
+      const ty = 1.0;
+      const tLen = Math.hypot(tx, ty);
+      const nx = ty / tLen;
+      const ny = -tx / tLen;
+      // Basal epidermal flare merging into the leaf, tapering cleanly to a fine glass tip.
+      const flare = 0.85 * Math.exp(-t * 13.0);
+      const shaft = 1.0 - 0.78 * Math.pow(t, 0.82);
+      const r = baseRad * Math.max(0.14, shaft + flare);
+      for (let ix = 0; ix <= radialSegs; ix++) {
+        const u = ix / radialSegs;
+        const phi = u * TAU;
+        const cp = Math.cos(phi);
+        const sp = Math.sin(phi);
+        // Right-handed frame (Z, N_xy, T): (+dphi) x (+dt) faces outward.
+        pos.push(cx + sp * r * nx, cy + sp * r * ny, cp * r);
+        uvs.push(u, t);
+      }
+    }
+    const stride = radialSegs + 1;
+    for (let iy = 0; iy < heightSegs; iy++) {
+      const r0 = iy * stride;
+      const r1 = (iy + 1) * stride;
+      for (let ix = 0; ix < radialSegs; ix++) {
+        const a = r0 + ix, b = r0 + ix + 1, c = r1 + ix + 1, d = r1 + ix;
+        idx.push(a, b, d, b, c, d);
+      }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    geo.setIndex(idx);
+    geo.computeVertexNormals();
+    // Weld radial seam normals (ix = 0 and ix = radialSegs) so every trichome shades smoothly.
+    const nAttr = geo.attributes.normal;
+    for (let iy = 0; iy <= heightSegs; iy++) {
+      const i0 = iy * stride;
+      const i1 = i0 + radialSegs;
+      const nx = nAttr.getX(i0) + nAttr.getX(i1);
+      const ny = nAttr.getY(i0) + nAttr.getY(i1);
+      const nz = nAttr.getZ(i0) + nAttr.getZ(i1);
+      const nl = Math.hypot(nx, ny, nz) || 1;
+      nAttr.setXYZ(i0, nx / nl, ny / nl, nz / nl);
+      nAttr.setXYZ(i1, nx / nl, ny / nl, nz / nl);
+    }
+    nAttr.needsUpdate = true;
+
+    const mat = new THREE.ShaderMaterial({
+      uniforms: { ...this.u, uHair: { value: sceneColor(0xf2f5f8) }, uHairBase: { value: sceneColor(0x88ae8e) } },
+      vertexShader: hairConeVertex,
+      fragmentShader: hairConeFragment,
+      side: THREE.DoubleSide,
+      transparent: true,
+      depthWrite: false,
+    });
     const mesh = new THREE.InstancedMesh(geo, mat, n);
-    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(), p = new THREE.Vector3();
-    const up = new THREE.Vector3(0, 1, 0), dir = new THREE.Vector3();
+    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), qLean = new THREE.Quaternion(), sc = new THREE.Vector3(), p = new THREE.Vector3();
+    const yAxis = new THREE.Vector3(0, 1, 0), zAxis = new THREE.Vector3(0, 0, 1);
     const R = 2.0, cy = 3.4; // the bead before the tear (the merged one rests at the same height)
     for (let i = 0; i < n; i++) {
       // A sunflower spiral over a disc a little wider than the bead's footprint, jittered.
       const r = 2.15 * Math.sqrt((i + 0.5) / n) * (0.93 + 0.14 * rnd());
       const a = i * 2.39996 + (rnd() - 0.5) * 0.5;
       const x = r * Math.cos(a), z = r * Math.sin(a);
-      const foot = leafHeight(x, z) - 0.02;
+      const foot = leafHeight(x, z) - 0.025;
       p.set(x, foot, z);
-      const lean = 0.1 + 0.22 * (r / 2.15) + 0.08 * rnd();
-      dir.set(Math.cos(a) * Math.sin(lean), Math.cos(lean), Math.sin(a) * Math.sin(lean)).normalize();
-      q.setFromUnitVectors(up, dir);
-      // Up to the bead's underside where it lies over the hair (the tip leans out a little further).
-      const rt = Math.min(r + 1.3 * Math.sin(lean), R * 0.97);
-      const under = r < R * 0.9 ? cy - Math.sqrt(R * R - rt * rt) : foot + 1.25 + 0.25 * rnd();
-      const len = Math.max((under - foot) / Math.cos(lean), 0.6);
-      const rad = 0.013 + 0.005 * rnd();
-      sc.set(rad, len, rad);
+      const lean = 0.06 + 0.16 * (r / 2.15) + 0.06 * rnd();
+      const yaw = -a + (rnd() - 0.5) * 0.28;
+      q.setFromAxisAngle(yAxis, yaw).multiply(qLean.setFromAxisAngle(zAxis, -lean));
+      // Up to the bead's underside where it lies over the hair, with gentle outward sweep.
+      const rt = Math.min(r + 1.15 * Math.sin(lean + 0.16), R * 0.96);
+      const under = r < R * 0.9 ? cy - Math.sqrt(R * R - rt * rt) : foot + 1.2 + 0.25 * rnd();
+      const len = Math.max((under - foot) / Math.cos(lean), 0.58);
+      const thicknessScale = 0.85 + 0.30 * rnd();
+      sc.set(len * thicknessScale, len, len * thicknessScale);
       m.compose(p, q, sc);
       mesh.setMatrixAt(i, m);
     }
@@ -2777,83 +2892,264 @@ export class Garden {
       uThick: { value: thick },
     });
     const skinMat = (kind, color) => new THREE.ShaderMaterial({ uniforms: skinU(kind, color), vertexShader: skinVertex, fragmentShader: skinFragment });
-    const skin = skinMat(0, 0xe9c9b1);
-    const nail = skinMat(1, 0xf0d9cf);
-    const plaster = skinMat(2, 0xcfa577);
-    const gauze = skinMat(2, 0xe8dcc6);
+    // Calibrated naturalistic dawn macro skin, warm rosy keratin nail, and woven cotton bandage albedos.
+    const skin = skinMat(0, 0xd2a48a);
+    const nail = skinMat(1, 0xd4a89a);
+    const plaster = skinMat(2, 0xc09670);
     const fingers = new THREE.Group();
     group.add(fingers);
-    const seg = (a, b, r0, r1, mat) => {
-      const A = new THREE.Vector3(...a), Bv = new THREE.Vector3(...b);
-      const len = A.distanceTo(Bv);
-      const geo = new THREE.CapsuleGeometry(1, 1, 10, 24);
-      // Taper the capsule from r0 at A to r1 at B, its core length len; a finger is a little
-      // flatter than round (wider than deep).
-      const p = geo.attributes.position;
-      for (let i = 0; i < p.count; i++) {
-        const y = p.getY(i);
-        const t = clamp(y + 0.5, 0, 1);
-        const r = r0 + (r1 - r0) * t;
-        const yy = y > 0.5 ? len / 2 + (y - 0.5) * r1 : y < -0.5 ? -len / 2 + (y + 0.5) * r0 : y * len;
-        p.setXYZ(i, p.getX(i) * r * 1.06, yy, p.getZ(i) * r * 0.92);
+
+    const weldSeam = (geo, rings, nr) => {
+      const nAttr = geo.attributes.normal;
+      const stride = nr + 1;
+      for (let i = 0; i <= rings; i++) {
+        const i0 = i * stride;
+        const i1 = i0 + nr;
+        const nx = nAttr.getX(i0) + nAttr.getX(i1);
+        const ny = nAttr.getY(i0) + nAttr.getY(i1);
+        const nz = nAttr.getZ(i0) + nAttr.getZ(i1);
+        const nl = Math.hypot(nx, ny, nz) || 1;
+        nAttr.setXYZ(i0, nx / nl, ny / nl, nz / nl);
+        nAttr.setXYZ(i1, nx / nl, ny / nl, nz / nl);
       }
+      nAttr.needsUpdate = true;
+    };
+
+    // Continuous organically tapered spline-lofted anatomical finger (smooth knuckle swells,
+    // phalanx taper, ventral fingertip pad, recessed nail bed & cuticle/paronychial folds).
+    const buildAnatomicalFinger = (pts, radii, mat) => {
+      const vecs = pts.map((pt) => new THREE.Vector3(...pt));
+      const curve = new THREE.CatmullRomCurve3(vecs, false, 'centripetal', 0.45);
+      // Locate exact curve parameters for PIP (pts[1]) and DIP (pts[2]) joints.
+      const findParam = (target) => {
+        let bestS = 0.5, bestD = Infinity;
+        for (let k = 0; k <= 120; k++) {
+          const s = k / 120;
+          const d = curve.getPoint(s).distanceToSquared(target);
+          if (d < bestD) { bestD = d; bestS = s; }
+        }
+        return bestS;
+      };
+      const sPip = findParam(vecs[1]);
+      const sDip = findParam(vecs[2]);
+      const sCuticle = sDip + (1 - sDip) * 0.62;
+      const tipEnd = curve.getPoint(1);
+      const tipTan = curve.getTangent(1).normalize();
+      const tipLen = radii[3] * 0.94;
+
+      const sampleFrame = (s) => {
+        const cs = clamp(s, 0, 1);
+        const p = curve.getPoint(cs);
+        const T = curve.getTangent(cs).normalize();
+        const U = new THREE.Vector3(0, 1, 0).addScaledVector(T, -T.y).normalize();
+        // Right-handed frame (S, U, T): S = U x T, so (+dphi) x (+ds) faces outward.
+        const S = new THREE.Vector3().crossVectors(U, T).normalize();
+        return { p, T, U, S };
+      };
+
+      const baseRadiusAt = (s) => {
+        if (s <= sPip) {
+          const u = clamp(s / Math.max(sPip, 1e-4), 0, 1);
+          return radii[0] + (radii[1] - radii[0]) * (u * u * (3 - 2 * u));
+        }
+        if (s <= sDip) {
+          const u = clamp((s - sPip) / Math.max(sDip - sPip, 1e-4), 0, 1);
+          return radii[1] + (radii[2] - radii[1]) * (u * u * (3 - 2 * u));
+        }
+        const u = clamp((s - sDip) / Math.max(1 - sDip, 1e-4), 0, 1);
+        return radii[2] + (radii[3] - radii[2]) * (u * u * (3 - 2 * u));
+      };
+
+      // Evaluates the exact anatomical surface point at axial parameter s (0..1 shaft, >1 tip dome)
+      // and ring angle phi (phi = PI/2 is dorsal top, -PI/2 is ventral pad), plus radial offset (mm).
+      const surfacePoint = (s, phi, extraOffset = 0, includeNailRecess = true) => {
+        const cosP = Math.cos(phi);
+        const sinP = Math.sin(phi);
+        const angTop = Math.atan2(cosP, sinP); // 0 at exact dorsal crown
+        const dorsal = Math.max(0, sinP);
+        const ventral = Math.max(0, -sinP);
+
+        let p, U, S, rScale = 1, capS = s;
+        if (s <= 1) {
+          const fr = sampleFrame(s);
+          p = fr.p; U = fr.U; S = fr.S;
+        } else {
+          const fr = sampleFrame(1);
+          const capU = clamp(s - 1, 0, 0.995);
+          const ang = capU * (Math.PI * 0.5);
+          // Slight ventral fullness on fingertip dome so the pad rounds naturally onto the brass bezel.
+          p = tipEnd.clone().addScaledVector(tipTan, tipLen * Math.sin(ang));
+          U = fr.U; S = fr.S;
+          rScale = Math.pow(Math.max(Math.cos(ang), 0), 0.86);
+          capS = 1 + capU * 0.14;
+        }
+
+        let r = baseRadiusAt(Math.min(s, 1));
+        // Subtle bony knuckle swells at PIP & DIP and organic phalanx waist tapering between joints.
+        const pipSw = Math.exp(-Math.pow((s - sPip) / 0.082, 2));
+        const dipSw = Math.exp(-Math.pow((s - sDip) / 0.072, 2));
+        const midWaist = Math.exp(-Math.pow((s - (sPip + sDip) * 0.5) / 0.075, 2));
+        r += (0.32 * pipSw + 0.24 * dipSw) * (0.72 + 0.28 * dorsal) - 0.18 * midWaist;
+        // Fleshy ventral fingertip pulp pad beneath the distal phalanx.
+        const padZone = smooth(sDip + 0.03, 0.90, Math.min(s, 1)) * (1 - smooth(1.0, 1.85, s));
+        r += 0.40 * padZone * Math.pow(ventral, 1.35);
+        // Slightly flatter dorsal bridge than ventral cushion.
+        r -= 0.14 * dorsal * dorsal * (1 - 0.5 * pipSw);
+
+        if (includeNailRecess && dorsal > 0.15) {
+          // Shallow recessed nail bed bordered by soft proximal cuticle & lateral paronychial folds.
+          const inBed = smooth(sCuticle + 0.006, sCuticle + 0.030, capS) * (1 - smooth(0.42, 0.58, Math.abs(angTop))) * (1 - smooth(1.03, 1.09, capS));
+          const cuticleLip = Math.exp(-Math.pow((capS - (sCuticle - 0.004)) / 0.014, 2)) * (1 - smooth(0.40, 0.62, Math.abs(angTop)));
+          const sideFold = smooth(sCuticle + 0.004, sCuticle + 0.028, capS) * (1 - smooth(1.03, 1.09, capS)) * Math.exp(-Math.pow((Math.abs(angTop) - 0.52) / 0.10, 2));
+          r += -0.32 * inBed + 0.14 * cuticleLip + 0.11 * sideFold;
+        }
+
+        const rx = (r * 1.07 + extraOffset) * rScale;
+        const ry = (r * 0.89 + extraOffset) * rScale;
+        return p.clone().addScaledVector(S, cosP * rx).addScaledVector(U, sinP * ry);
+      };
+
+      const NL = 52, NT = 8, NR = 36;
+      const rings = NL + NT;
+      const pos = [], uvs = [], idxArr = [];
+      for (let i = 0; i <= rings; i++) {
+        const s = i <= NL ? i / NL : 1 + (i - NL) / NT;
+        const v = i / rings;
+        for (let j = 0; j <= NR; j++) {
+          const u = j / NR;
+          const phi = -Math.PI * 0.5 + u * TAU;
+          const pt = surfacePoint(s, phi, 0, true);
+          pos.push(pt.x, pt.y, pt.z);
+          uvs.push(u, v);
+        }
+      }
+      const stride = NR + 1;
+      for (let i = 0; i < rings; i++) {
+        const r0 = i * stride, r1 = (i + 1) * stride;
+        for (let j = 0; j < NR; j++) {
+          const a = r0 + j, b = r0 + j + 1, c = r1 + j + 1, d = r1 + j;
+          idxArr.push(a, b, d, b, c, d);
+        }
+      }
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+      geo.setIndex(idxArr);
       geo.computeVertexNormals();
-      const m = new THREE.Mesh(geo, mat);
-      m.position.copy(A).add(Bv).multiplyScalar(0.5);
-      // Keep the finger's flat side facing up (toward the eye).
-      const ax = Bv.clone().sub(A).normalize();
-      const up = new THREE.Vector3(0, 1, 0).addScaledVector(ax, -ax.y).normalize();
-      const side = new THREE.Vector3().crossVectors(ax, up).normalize();
-      m.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(side, ax, new THREE.Vector3().crossVectors(side, ax)));
-      fingers.add(m);
-      return m;
+      weldSeam(geo, rings, NR);
+      const mesh = new THREE.Mesh(geo, mat);
+      fingers.add(mesh);
+      return { mesh, curve, sPip, sDip, sCuticle, surfacePoint };
     };
-    const chain = (pts, radii, mat) => {
-      const out = [];
-      for (let i = 0; i < pts.length - 1; i++) out.push(seg(pts[i], pts[i + 1], radii[i], radii[i + 1], mat));
-      return out;
+
+    // ONE conformal beveled woven-cotton adhesive bandage hugging the index finger contour
+    // with integrated subtle dorsal pad cushion relief (zero floating cylinder or sphere!).
+    const buildConformalBandage = (finger, s0, s1, mat) => {
+      const NR = 40, NV = 20;
+      const pos = [], uvs = [], idxArr = [];
+      for (let iv = 0; iv <= NV; iv++) {
+        const v = iv / NV;
+        const s = s0 + (s1 - s0) * v;
+        const bevel = smooth(0, 0.12, v) * smooth(0, 0.12, 1 - v);
+        for (let j = 0; j <= NR; j++) {
+          const u = j / NR;
+          // Seam at u=0/1 sits at ventral underside (-PI/2); u=0.5 lies centered on dorsal knuckle (+PI/2).
+          const phi = -Math.PI * 0.5 + u * TAU;
+          // Soft integrated dorsal pad cushion relief inside the same continuous fabric strip.
+          const pdx = (u - 0.5) / 0.135;
+          const pdy = (v - 0.5) / 0.29;
+          const qx = Math.max(Math.abs(pdx) - 0.55, 0);
+          const qy = Math.max(Math.abs(pdy) - 0.45, 0);
+          const padDist = Math.hypot(qx, qy);
+          const inPad = 1 - smooth(0.08, 0.40, padDist);
+          const offset = 0.025 + 0.23 * bevel + 0.30 * inPad * bevel;
+          const pt = finger.surfacePoint(s, phi, offset, false);
+          pos.push(pt.x, pt.y, pt.z);
+          uvs.push(u, v);
+        }
+      }
+      const stride = NR + 1;
+      for (let iv = 0; iv < NV; iv++) {
+        const r0 = iv * stride, r1 = (iv + 1) * stride;
+        for (let j = 0; j < NR; j++) {
+          const a = r0 + j, b = r0 + j + 1, c = r1 + j + 1, d = r1 + j;
+          idxArr.push(a, b, d, b, c, d);
+        }
+      }
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+      geo.setIndex(idxArr);
+      geo.computeVertexNormals();
+      weldSeam(geo, NV, NR);
+      const mesh = new THREE.Mesh(geo, mat);
+      fingers.add(mesh);
+      return mesh;
     };
-    // Index: knuckle (out of frame), arching up over the middle joint, down onto the face.
+
+    // Gently curved anatomical nail plate conforming to the dorsal curvature and tucked cleanly
+    // beneath the proximal cuticle & lateral paronychial skin folds (short, rounded child's nail).
+    const buildCurvedNail = (finger, sStart, sEnd, halfArc, mat) => {
+      const NU = 18, NV = 14;
+      const pos = [], uvs = [], idxArr = [];
+      for (let iv = 0; iv <= NV; iv++) {
+        const v = iv / NV; // 0 proximal cuticle base -> 1 distal free edge
+        // Organic rounded short-oval nail outline (narrower at cuticle & free edge corners).
+        const arcW = halfArc * (0.72 + 0.30 * Math.pow(Math.sin(v * Math.PI), 0.55));
+        for (let iu = 0; iu <= NU; iu++) {
+          const u = iu / NU;
+          const nx = u * 2 - 1; // -1..1 across nail width
+          const sProx = sStart + 0.016 * nx * nx;
+          const sDist = sEnd - 0.026 * nx * nx;
+          const s = sProx + (sDist - sProx) * v;
+          const phi = Math.PI * 0.5 + nx * arcW;
+          // Tuck proximal base & lateral edges cleanly beneath the surrounding cuticle/nail folds.
+          const proxTuck = smooth(0, 0.24, v);
+          const sideTuck = 1 - smooth(0.62, 1.0, Math.abs(nx));
+          const tipBevel = 1 - 0.42 * smooth(0.80, 1.0, v);
+          const arch = 0.06 * (1 - nx * nx);
+          const offset = -0.10 + (0.24 * sideTuck + arch) * proxTuck * tipBevel;
+          const pt = finger.surfacePoint(s, phi, offset, true);
+          pos.push(pt.x, pt.y, pt.z);
+          uvs.push(u, v);
+        }
+      }
+      const stride = NU + 1;
+      for (let iv = 0; iv < NV; iv++) {
+        const r0 = iv * stride, r1 = (iv + 1) * stride;
+        for (let iu = 0; iu < NU; iu++) {
+          const a = r0 + iu, b = r0 + iu + 1, c = r1 + iu + 1, d = r1 + iu;
+          idxArr.push(a, b, d, b, c, d);
+        }
+      }
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+      geo.setIndex(idxArr);
+      geo.computeVertexNormals();
+      const mesh = new THREE.Mesh(geo, mat);
+      fingers.add(mesh);
+      return mesh;
+    };
+
+    // Index: knuckle (out of frame), arching up over the middle joint, down onto the brass face.
     const idx = [[-46, 3, -60], [-31, 13.5, -39], [-19.5, 11.5, -24.5], [-11.0, 7.0, -14.2]];
-    chain(idx, [6.4, 6.0, 5.5, 5.0], skin);
+    const idxFinger = buildAnatomicalFinger(idx, [6.3, 5.85, 5.35, 4.75], skin);
     // Middle: lower, from further round, curling in under the rim below the index.
     const mdl = [[-27, -11, -66], [-19, -6.5, -44], [-14, -8, -31], [-9.5, -6.5, -22.5]];
-    chain(mdl, [6.6, 6.2, 5.7, 5.1], skin);
+    const mdlFinger = buildAnatomicalFinger(mdl, [6.5, 6.05, 5.55, 4.9], skin);
     // Joints for the creases: index PIP and DIP, middle PIP and DIP.
     [[idx, 1], [idx, 2], [mdl, 1], [mdl, 2]].forEach(([c, i], k) => {
-      joints[k].set(c[i][0], c[i][1], c[i][2], 5.8);
+      joints[k].set(c[i][0], c[i][1], c[i][2], 5.6);
       jointAx[k].set(c[i + 1][0] - c[i - 1][0], c[i + 1][1] - c[i - 1][1], c[i + 1][2] - c[i - 1][2]).normalize();
     });
-    // Plaster round the index's last knuckle, its gauze pad on the back of the joint.
-    const A2 = new THREE.Vector3(...idx[1]), B2 = new THREE.Vector3(...idx[3]);
-    const ax2 = B2.clone().sub(A2).normalize();
-    const up2 = new THREE.Vector3(0, 1, 0).addScaledVector(ax2, -ax2.y).normalize();
-    const band = new THREE.Mesh(new THREE.CylinderGeometry(5.95, 6.0, 7.5, 48, 1, true), plaster);
-    band.position.set(...idx[2]).addScaledVector(ax2, -0.6);
-    band.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), ax2);
-    band.scale.set(1.06, 1, 0.92);
-    band.quaternion.multiply(new THREE.Quaternion());
-    fingers.add(band);
-    const pad = new THREE.Mesh(new THREE.SphereGeometry(1, 24, 12), gauze);
-    pad.scale.set(3.0, 0.5, 2.6);
-    pad.position.copy(band.position).addScaledVector(up2, 5.55);
-    pad.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), up2);
-    fingers.add(pad);
-    // Short, bitten nails on the fingertips, lying on the top of each last joint.
-    const nailOn = (a, b, r, size) => {
-      const A = new THREE.Vector3(...a), Bv = new THREE.Vector3(...b);
-      const ax = Bv.clone().sub(A).normalize();
-      const up = new THREE.Vector3(0, 1, 0).addScaledVector(ax, -ax.y).normalize();
-      const n = new THREE.Mesh(new THREE.SphereGeometry(1, 24, 12), nail);
-      n.scale.set(size * 0.7, 0.3, size * 0.82);
-      n.position.copy(Bv).addScaledVector(ax, -size * 0.25).addScaledVector(up, r * 0.92 - 0.12);
-      n.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(new THREE.Vector3().crossVectors(up, ax), up, ax));
-      fingers.add(n);
-    };
-    nailOn(idx[2], idx[3], 4.6, 3.6);
-    nailOn(mdl[2], mdl[3], 4.75, 3.7);
-    // The ink, a fountain pen's smudge on the side of the middle finger, where it shows.
-    skin.uniforms.uInk.value.set(-15.5, -1.6, -34, 2.6);
+    // Conformal woven adhesive strip wrapping cleanly around the index finger's last knuckle.
+    buildConformalBandage(idxFinger, idxFinger.sDip - 0.082, idxFinger.sDip + 0.048, plaster);
+    // Short, naturally curved child's fingernails tucked beneath soft cuticle folds.
+    buildCurvedNail(idxFinger, idxFinger.sCuticle - 0.004, 1.15, 0.45, nail);
+    buildCurvedNail(mdlFinger, mdlFinger.sCuticle - 0.004, 1.13, 0.45, nail);
+    // Keep finger skin pure warm translucent dawn flesh (no bruise-like ink smudge under near DoF).
+    skin.uniforms.uInk.value.set(0, 0, 0, 0);
     this.fingers = fingers;
     for (const o of group.children) o.renderOrder = 2;
   }
