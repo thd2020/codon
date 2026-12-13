@@ -17,9 +17,14 @@ export const envUniforms = {
   uQuality: { value: 1.0 }, // 0.0 (potato/low) .. 1.0 (full)
   uShearDir: { value: new THREE.Vector3(0.68, 0.56, 0.47).normalize() }, // Nomarski DIC optical shear axis
   uAmbientDepth: { value: 0.35 }, // wet-mount optical depth contrast weight
+  uBreath: { value: 0.5 },        // 0..1 master ~8 s asymmetric breath/tide wave
+  uPulse: { value: 0.0 },         // 0..1 living metabolic heartbeat (42..72 BPM)
+  uTension: { value: 0.0 },       // 0..1 smoothed threat/UV/anoxia stress envelope
+  uWonder: { value: 0.5 },        // 0..1 contemplative wonder (sunlit, bioluminescence, discovery)
+  uBloomImpulse: { value: 0.0 },  // 0..1 transient optical halation pulse on climax events
 };
 
-// Shared mutable simulation snapshot updated once per frame by DayNightSystem.
+// Shared mutable simulation snapshot updated once per frame by DayNightSystem & LivingPulse.
 export const envState = {
   hour: 10.0,           // 0..24 continuous local time
   phase: 'Morning',     // 'Midnight' | 'Pre-Dawn' | 'Dawn' | 'Morning' | 'Midday' | 'Afternoon' | 'Golden Hour' | 'Dusk' | 'Night'
@@ -32,4 +37,5 @@ export const envState = {
   night: 0.0,           // 0..1
   liveClock: true,      // true = 1:1 real local wall-clock time
   timeScale: 1,         // 1 = 1:1 real time
+  pulse: null,          // live LivingPulse state snapshot (populated by LivingPulse)
 };

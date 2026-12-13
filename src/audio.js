@@ -6,16 +6,30 @@
 // (unsteady, then steady once they look), a felt thock and a fingernail on brass, a focus whisper,
 // the ting of alignment, a held drone on A. As the frame shrinks the garden is time-stretched: the
 // birds slow and darken into long moans, the breath stretches into a tide (one swell every 8 s), a
-// fine Brownian hiss rises, and the drone dissolves into shimmer. Under the meniscus the walled
-// rods ring thin glass harmonics that drop out one by one; the soft one's breaks into a warm,
-// detuned wobble; the handoff resolves on a held chord, and the tide stays.
+// silky hydrophone Brownian scintillation rises, and the drone dissolves into shimmer. Under the
+// meniscus the walled rods ring delicate glass harmonics that drop out one by one; the soft one's
+// breaks into a warm, detuned wobble; the handoff resolves on a unified open G3-D4-A4-E5 chord
+// that hands seamlessly into GameAudio's A tonal bed, and the tide stays.
 //
 // Browsers start an AudioContext suspended until a click or key press, so nothing is built until
 // resume() is called from that gesture. Until then every method does nothing (headless renders
 // stay silent). Captions are the director's (intro.js), so they show whether or not sound plays.
-//
-// Everything that repeats after the opening runs inside the audio graph itself (the tide's swell is
-// an oscillator on its gain), so the drop's ambience carries on with no one calling tick().
+
+import {
+  clampFreq,
+  safeTime,
+  safeTarget,
+  scheduleEnv,
+  bindAutoDisconnect,
+  disconnectNodes,
+  makePanner,
+  createAquaticImpulse,
+  createPinkNoiseBuffer,
+  createSoftGrainBuffer,
+  createTimbreWaves,
+  playCelloSwell,
+  playModalGlass,
+} from './audio-synth.js';
 
 const A5 = 880;
 const G5 = 783.99;
@@ -26,8 +40,9 @@ const smooth = (e0, e1, x) => {
 };
 
 export class IntroAudio {
-  constructor() {
+  constructor({ muted = false } = {}) {
     this.ctx = null;
+    this.muted = Boolean(muted);
     this.settled = false;
     this.breathState = 'unsteady';
     this.nextBreath = 0;
@@ -58,6 +73,7 @@ export class IntroAudio {
     this._droneShimmerStopped = false;
     this._breezeStopped = false;
     this._tideStopped = false;
+    this._waves = null;
   }
 
   get on() {
@@ -92,52 +108,73 @@ export class IntroAudio {
     this.ctx.resume?.();
   }
 
-  // ----------------------------------------------------------------------------- the graph
+  // Respect global mute toggle during opening or First Morning replay.
+  setMuted(muted) {
+    this.muted = Boolean(muted);
+    if (this.on && this.master) {
+      safeTarget(this.master.gain, this.muted ? 0 : 0.85, this.now, 0.03);
+    }
+    return this.muted;
+  }
+
+  // ----------------------------------------------------------------------------- The Graph
   build() {
     const c = this.ctx;
     const comp = c.createDynamicsCompressor();
     comp.threshold.value = -18;
+    comp.knee.value = 18;
     comp.ratio.value = 3;
+    comp.attack.value = 0.008;
+    comp.release.value = 0.16;
     comp.connect(c.destination);
     this.master = c.createGain();
-    this.master.gain.value = 0.85;
+    this.master.gain.value = this.muted ? 0 : 0.85;
     this.master.connect(comp);
     this._coreNodes = [comp, this.master];
-    // A small outdoor space: a short, soft, dark reverb.
+
+    // Frequency-damped stereo aquatic/garden reverb (shared with MicroAudio via this.verb).
+    const verbHp = c.createBiquadFilter();
+    verbHp.type = 'highpass';
+    verbHp.frequency.value = clampFreq(c, 95);
     this.verb = c.createConvolver();
-    this.verb.buffer = this.impulse(2.2, 2.6);
+    this.verb.buffer = createAquaticImpulse(c, { seconds: 2.5, decay: 2.4, preDelay: 0.016, seed: 317 });
     const verbOut = c.createGain();
-    verbOut.gain.value = 0.32;
-    this.verb.connect(verbOut).connect(this.master);
-    this._verbNodes = [this.verb, verbOut];
-    this.noiseBuf = this.noiseBuffer(3);
-    this.crackleBuf = this.crackleBuffer(2);
+    verbOut.gain.value = 0.42;
+    this.verb.connect(verbHp).connect(verbOut).connect(this.master);
+    this._verbNodes = [this.verb, verbHp, verbOut];
+
+    this.noiseBuf = createPinkNoiseBuffer(c, 3.0, 521);
+    this.crackleBuf = createSoftGrainBuffer(c, 2.4, 1301);
+    this._waves = createTimbreWaves(c);
 
     // The garden bed (breeze, birds): through the shrink filter.
     this.bedFilter = c.createBiquadFilter();
     this.bedFilter.type = 'lowpass';
-    this.bedFilter.frequency.value = 18000;
-    this.bedFilter.Q.value = 0.5;
+    this.bedFilter.frequency.value = clampFreq(c, 16000);
+    this.bedFilter.Q.value = 0.55;
     this.bed = c.createGain();
     this.bed.gain.value = 0;
     this.bed.connect(this.bedFilter);
     this.bedFilter.connect(this.master);
-    this.bedFilter.connect(this.verb);
+    const bedVerb = c.createGain();
+    bedVerb.gain.value = 0.45;
+    this.bedFilter.connect(bedVerb).connect(this.verb);
+
     const breeze = this.loopNoise();
     const bf = c.createBiquadFilter();
     bf.type = 'lowpass';
-    bf.frequency.value = 650;
+    bf.frequency.value = clampFreq(c, 620);
     const bg = c.createGain();
-    bg.gain.value = 0.05;
+    bg.gain.value = 0.055;
     const lfo = c.createOscillator();
     lfo.frequency.value = 0.09;
     const lfoG = c.createGain();
-    lfoG.gain.value = 0.03;
+    lfoG.gain.value = 0.028;
     lfo.connect(lfoG).connect(bg.gain);
     lfo.start();
     breeze.connect(bf).connect(bg).connect(this.bed);
     this._breezeSources = [breeze, lfo];
-    this._breezeNodes = [breeze, bf, bg, lfo, lfoG, this.bed, this.bedFilter];
+    this._breezeNodes = [breeze, bf, bg, lfo, lfoG, bedVerb, this.bed, this.bedFilter];
 
     // The child's breath, close and binaural.
     this.breathBus = c.createGain();
@@ -163,17 +200,22 @@ export class IntroAudio {
     out.connect(this.breathOut);
     this.breathOut.connect(this.master);
     const bs = c.createGain();
-    bs.gain.value = 0.25;
+    bs.gain.value = 0.28;
     this.breathOut.connect(bs).connect(this.verb);
-    this._breathNodes = breathPanner ? [this.breathBus, breathPanner, this.breathOut, bs] : [this.breathBus, this.breathOut, bs];
+    this._breathNodes = breathPanner
+      ? [this.breathBus, breathPanner, this.breathOut, bs]
+      : [this.breathBus, this.breathOut, bs];
 
-    // The tide: the breath slowed into the drop's swell, one every 8 s (in about 3.2 s, out 4.8 s),
-    // driven by a slow oscillator on its gain so it needs no scheduling: 0.05 .. 0.32.
+    // The tide: the breath slowed into the drop's swell, one every 8 s (in ~3.1 s, out ~4.9 s),
+    // driven by an asymmetric periodic wave on its gain (always strictly positive 0.05..0.32).
     this.tide = c.createGain();
     this.tide.gain.value = 0.185;
     const swell = c.createOscillator();
-    // A sine with a little second harmonic: a quicker rise and a longer fall.
-    swell.setPeriodicWave(c.createPeriodicWave(new Float32Array([0, 0, 0]), new Float32Array([0, 1, 0.22]), { disableNormalization: true }));
+    if (this._waves.tideWave && typeof swell.setPeriodicWave === 'function') {
+      swell.setPeriodicWave(this._waves.tideWave);
+    } else {
+      swell.type = 'sine';
+    }
     swell.frequency.value = 0.125;
     const swellG = c.createGain();
     swellG.gain.value = 0.135 / 1.08;
@@ -181,186 +223,205 @@ export class IntroAudio {
     swell.start();
     const tf = c.createBiquadFilter();
     tf.type = 'lowpass';
-    tf.frequency.value = 420;
-    tf.Q.value = 0.7;
+    tf.frequency.value = clampFreq(c, 400);
+    tf.Q.value = 0.68;
     const tideNoise = this.loopNoise();
     tideNoise.connect(tf).connect(this.tide);
     this.tideLevel = c.createGain();
     this.tideLevel.gain.value = 0;
     this.tide.connect(this.tideLevel).connect(this.master);
-    this.tideLevel.connect(this.verb);
+    const tideVerb = c.createGain();
+    tideVerb.gain.value = 0.32;
+    this.tideLevel.connect(tideVerb).connect(this.verb);
 
-    // Brownian hiss: fine, granular.
+    // Silky Brownian micro-grain scintillation (replaces harsh 1-sample static crackle).
     this.hiss = c.createGain();
     this.hiss.gain.value = 0;
     const hs = c.createBufferSource();
     hs.buffer = this.crackleBuf;
     hs.loop = true;
     const hf = c.createBiquadFilter();
-    hf.type = 'highpass';
-    hf.frequency.value = 3800;
-    hs.connect(hf).connect(this.hiss).connect(this.master);
+    hf.type = 'bandpass';
+    hf.frequency.value = clampFreq(c, 2600);
+    hf.Q.value = 0.85;
+    const hissVerb = c.createGain();
+    hissVerb.gain.value = 0.55;
+    hs.connect(hf).connect(this.hiss);
+    this.hiss.connect(this.master);
+    this.hiss.connect(hissVerb).connect(this.verb);
     hs.start();
     this._tideSources = [swell, tideNoise, hs];
-    this._tideNodes = [swell, swellG, tideNoise, tf, this.tide, this.tideLevel, hs, hf, this.hiss];
+    this._tideNodes = [swell, swellG, tideNoise, tf, this.tide, this.tideLevel, tideVerb, hs, hf, this.hiss, hissVerb];
 
-    // The focus whisper: filtered noise that clears as the image sharpens.
+    // The focus whisper: warm filtered pink noise that clears as the image sharpens.
     this.whisper = c.createGain();
     this.whisper.gain.value = 0;
     this.whisperF = c.createBiquadFilter();
     this.whisperF.type = 'bandpass';
-    this.whisperF.frequency.value = 1200;
+    this.whisperF.frequency.value = clampFreq(c, 1100);
     this.whisperF.Q.value = 1.4;
     const whisperSrc = this.loopNoise();
     whisperSrc.connect(this.whisperF).connect(this.whisper).connect(this.master);
     this._whisperSources = [whisperSrc];
     this._whisperNodes = [whisperSrc, this.whisperF, this.whisper];
 
-    // The held drone on A, and the shimmer it dissolves into.
+    // The held glass drone on A, and the warm shimmer it dissolves into (strictly unipolar AM!).
     this.drone = c.createGain();
     this.drone.gain.value = 0;
     const df = c.createBiquadFilter();
     df.type = 'lowpass';
-    df.frequency.value = 1400;
+    df.frequency.value = clampFreq(c, 1300);
     this._droneSources = [];
     this._droneNodes = [df, this.drone];
-    for (const [f, g] of [[220, 0.5], [440.6, 0.35], [659.3, 0.12], [880, 0.08]]) {
+    for (const [f, g, pan] of [
+      [220, 0.48, -0.18],
+      [440.5, 0.34, 0.2],
+      [659.25, 0.13, -0.12],
+      [880, 0.07, 0.14],
+    ]) {
       const o = c.createOscillator();
-      o.frequency.value = f;
+      if (this._waves.glassWave && typeof o.setPeriodicWave === 'function') o.setPeriodicWave(this._waves.glassWave);
+      o.frequency.value = clampFreq(c, f);
       const og = c.createGain();
       og.gain.value = g;
       const v = c.createOscillator();
       v.frequency.value = 0.21 + f / 4000;
       const vg = c.createGain();
-      vg.gain.value = g * 0.25;
+      vg.gain.value = g * 0.22;
       v.connect(vg).connect(og.gain);
-      o.connect(og).connect(df);
+      const p = makePanner(c, pan);
+      if (p) {
+        o.connect(og).connect(p).connect(df);
+        this._droneNodes.push(p);
+      } else {
+        o.connect(og).connect(df);
+      }
       o.start();
       v.start();
       this._droneSources.push(o, v);
       this._droneNodes.push(o, og, v, vg);
     }
     df.connect(this.drone).connect(this.master);
-    this.drone.connect(this.verb);
+    const droneVerb = c.createGain();
+    droneVerb.gain.value = 0.65;
+    this.drone.connect(droneVerb).connect(this.verb);
+    this._droneNodes.push(droneVerb);
+
+    // Warm shimmer: strictly positive unipolar LFO modulation (fixes bipolar phase-inversion bug)
+    // and capped <= 3520 Hz through a soft lowpass so upper partials shimmer without harshness.
     this.shimmer = c.createGain();
     this.shimmer.gain.value = 0;
+    const shimLp = c.createBiquadFilter();
+    shimLp.type = 'lowpass';
+    shimLp.frequency.value = clampFreq(c, 3200);
+    shimLp.Q.value = 0.6;
     this._shimmerSources = [];
-    this._shimmerNodes = [this.shimmer];
-    [1760, 2217.5, 2637, 3520, 4434.9, 5274].forEach((f, i) => {
+    this._shimmerNodes = [this.shimmer, shimLp];
+    const srMax = (c.sampleRate || 44100) * 0.43;
+    [1318.5, 1760, 2217.5, 2637, 3520].forEach((f, i) => {
+      if (f > srMax) return;
       const o = c.createOscillator();
-      o.frequency.value = f * (1 + (i % 2 ? 0.002 : -0.0015));
+      o.type = 'sine';
+      o.frequency.value = f * (1 + (i % 2 ? 0.0018 : -0.0015));
+      const baseAmp = 0.022 / (1 + i * 0.38);
       const g = c.createGain();
-      g.gain.value = 0;
+      g.gain.value = baseAmp; // strictly positive center!
       const lf = c.createOscillator();
-      lf.frequency.value = 0.37 + i * 0.29;
+      lf.frequency.value = 0.27 + i * 0.21;
       const lg = c.createGain();
-      lg.gain.value = 0.05 / (1 + i * 0.4);
+      lg.gain.value = baseAmp * 0.72; // stays in [0.28..1.72] * baseAmp (zero phase inversion!)
       lf.connect(lg).connect(g.gain);
-      o.connect(g).connect(this.shimmer);
+      const p = makePanner(c, (i % 2 === 0 ? -1 : 1) * (0.2 + i * 0.1));
+      if (p) {
+        o.connect(g).connect(p).connect(shimLp);
+        this._shimmerNodes.push(p);
+      } else {
+        o.connect(g).connect(shimLp);
+      }
       o.start();
       lf.start();
       this._shimmerSources.push(o, lf);
       this._shimmerNodes.push(o, g, lf, lg);
     });
-    this.shimmer.connect(this.master);
-    this.shimmer.connect(this.verb);
+    shimLp.connect(this.shimmer).connect(this.master);
+    const shimVerb = c.createGain();
+    shimVerb.gain.value = 0.8;
+    this.shimmer.connect(shimVerb).connect(this.verb);
+    this._shimmerNodes.push(shimVerb);
   }
 
   impulse(seconds, decay) {
-    const c = this.ctx;
-    const n = Math.floor(c.sampleRate * seconds);
-    const b = c.createBuffer(2, n, c.sampleRate);
-    for (let ch = 0; ch < 2; ch++) {
-      const d = b.getChannelData(ch);
-      let lp = 0;
-      for (let i = 0; i < n; i++) {
-        lp += (Math.random() * 2 - 1 - lp) * 0.35; // darker tail
-        d[i] = lp * Math.pow(1 - i / n, decay);
-      }
-    }
-    return b;
+    return createAquaticImpulse(this.ctx, { seconds, decay });
   }
 
   noiseBuffer(seconds) {
-    const c = this.ctx;
-    const n = Math.floor(c.sampleRate * seconds);
-    const b = c.createBuffer(1, n, c.sampleRate);
-    const d = b.getChannelData(0);
-    for (let i = 0; i < n; i++) d[i] = Math.random() * 2 - 1;
-    return b;
+    return createPinkNoiseBuffer(this.ctx, seconds);
   }
 
-  // Sparse random grains: the Brownian hiss.
   crackleBuffer(seconds) {
-    const c = this.ctx;
-    const n = Math.floor(c.sampleRate * seconds);
-    const b = c.createBuffer(1, n, c.sampleRate);
-    const d = b.getChannelData(0);
-    for (let i = 0; i < n; i++) d[i] = Math.random() < 0.06 ? (Math.random() * 2 - 1) * Math.random() : 0;
-    return b;
+    return createSoftGrainBuffer(this.ctx, seconds);
   }
 
   loopNoise() {
     const s = this.ctx.createBufferSource();
     s.buffer = this.noiseBuf;
     s.loop = true;
-    s.loopStart = Math.random();
-    s.start(0, Math.random() * 2);
+    const maxStart = Math.max(0.05, this.noiseBuf.duration * 0.5);
+    s.loopStart = Math.random() * maxStart;
+    s.start(0, Math.random() * maxStart);
     return s;
   }
 
   noiseBurst(at, dur) {
     const s = this.ctx.createBufferSource();
     s.buffer = this.noiseBuf;
-    s.start(at, Math.random() * 2, dur + 0.05);
+    s.loop = true; // noiseBuf is seamlessly crossfaded, so gusts > 2.5 s never truncate
+    const offset = Math.random() * Math.max(0.05, this.noiseBuf.duration * 0.8);
+    s.start(at, offset, dur + 0.08);
     return s;
   }
 
+  // Click-free envelope helper: enforces soft minimum attack & exact zero tail.
   env(param, at, points) {
     param.cancelScheduledValues(at);
-    param.setValueAtTime(points[0][1], at);
-    for (const [t, v] of points.slice(1)) param.linearRampToValueAtTime(v, at + t);
+    const p0 = points[0];
+    if (p0[1] > 0.001) {
+      // Guard against 0-ms DC step click
+      param.setValueAtTime(0.0001, at);
+      param.linearRampToValueAtTime(p0[1], at + 0.004);
+    } else {
+      param.setValueAtTime(Math.max(0, p0[1]), at);
+    }
+    for (let i = 1; i < points.length; i++) {
+      const [t, v] = points[i];
+      param.linearRampToValueAtTime(Math.max(0, v), at + Math.max(t, 0.005));
+    }
   }
 
+  // Click-free smooth ramp using setTargetAtTime (never jumps to stale param.value mid-ramp).
   ramp(param, value, seconds) {
-    if (!this.on) return;
+    if (!this.on || !param) return;
     const t = this.now;
-    param.cancelScheduledValues(t);
-    param.setValueAtTime(param.value, t);
-    param.linearRampToValueAtTime(value, t + seconds);
+    safeTarget(param, value, t, Math.max(0.02, seconds / 3.2));
   }
 
-  // ----------------------------------------------------------------------------- the voices
-  // A rubbed glass: a nearly pure tone that swells in, beats softly, with a faint inharmonic partial
+  // ----------------------------------------------------------------------------- The Voices
+  // A rubbed glass: warm stereo beating pair with physically faster-decaying upper partials
   // and a breath of friction at the start.
   glass(freq, delay = 0, { level = 0.16, dur = 5.5 } = {}) {
     if (!this.on) return;
-    const c = this.ctx;
-    const at = this.now + delay;
-    const out = c.createGain();
-    out.gain.value = 0;
-    this.env(out.gain, at, [[0, 0], [0.45, level], [1.2, level * 0.85], [dur, 0]]);
-    out.connect(this.master);
-    const send = c.createGain();
-    send.gain.value = 0.7;
-    out.connect(send).connect(this.verb);
-    for (const [k, g] of [[1, 1], [1.0028, 0.6], [2.76, 0.05], [5.4, 0.012]]) {
-      const o = c.createOscillator();
-      o.frequency.value = freq * k;
-      const og = c.createGain();
-      og.gain.value = g;
-      o.connect(og).connect(out);
-      o.start(at);
-      o.stop(at + dur + 0.1);
-    }
-    const n = this.noiseBurst(at, 0.6);
-    const nf = c.createBiquadFilter();
-    nf.type = 'bandpass';
-    nf.frequency.value = freq * 2;
-    nf.Q.value = 9;
-    const ng = c.createGain();
-    this.env(ng.gain, at, [[0, 0], [0.12, level * 0.25], [0.6, 0]]);
-    n.connect(nf).connect(ng).connect(out);
+    playModalGlass(this.ctx, this.master, this.verb, {
+      freq,
+      delay,
+      dur,
+      level: level * 1.15,
+      pan: 0,
+      brightness: 0.55,
+      attack: 0.42,
+      wet: 0.78,
+      waves: this._waves,
+      noiseBuf: this.noiseBuf,
+    });
   }
 
   glassA(delay = 0, opts = {}) {
@@ -375,16 +436,15 @@ export class IntroAudio {
   breath(kind, delay = 0, { dur = 1.6, level = 0.12, shaky = 0 } = {}) {
     if (!this.on) return;
     const c = this.ctx;
-    const at = this.now + delay;
-    const src = this.noiseBurst(at, dur + 0.2);
+    const at = safeTime(c, delay);
+    const src = this.noiseBurst(at, dur + 0.15);
     const g = c.createGain();
     g.gain.value = 0;
     const pts = [[0, 0]];
     if (kind === 'sniff') {
-      pts.push([0.04, level * 1.4], [0.12, level * 0.5], [0.16, level * 1.1], [0.32, 0]);
+      pts.push([0.04, level * 1.3], [0.12, level * 0.48], [0.16, level * 1.05], [0.34, 0]);
     } else {
       const a = kind === 'in' ? 0.55 : 0.25;
-      // Unsteady breathing catches: the inhale stutters.
       const steps = shaky > 0 ? 3 : 1;
       for (let i = 1; i <= steps; i++) {
         const t = (dur * a * i) / steps;
@@ -394,45 +454,56 @@ export class IntroAudio {
       pts.push([dur, 0]);
     }
     this.env(g.gain, at, pts);
+
+    const nodes = [src, g];
     if (kind === 'u') {
-      // Two formants of a whispered "oo".
-      for (const [f, q, k] of [[330, 4, 1], [860, 5, 0.6], [2400, 3, 0.12]]) {
+      // Three warm formants of a whispered "oo".
+      for (const [f, q, k] of [
+        [330, 4.2, 1.0],
+        [860, 5.0, 0.58],
+        [2350, 3.0, 0.1],
+      ]) {
         const bp = c.createBiquadFilter();
         bp.type = 'bandpass';
-        bp.frequency.value = f;
+        bp.frequency.value = clampFreq(c, f);
         bp.Q.value = q;
         const kg = c.createGain();
         kg.gain.value = k * 2.2;
         src.connect(bp).connect(kg).connect(g);
+        nodes.push(bp, kg);
       }
     } else {
       const bp = c.createBiquadFilter();
       bp.type = 'bandpass';
-      bp.frequency.value = kind === 'in' ? 1700 : kind === 'sniff' ? 2600 : 1000;
-      bp.Q.value = kind === 'sniff' ? 1.6 : 0.7;
+      bp.frequency.value = clampFreq(c, kind === 'in' ? 1650 : kind === 'sniff' ? 2450 : 960);
+      bp.Q.value = kind === 'sniff' ? 1.6 : 0.72;
       src.connect(bp).connect(g);
+      nodes.push(bp);
     }
     g.connect(this.breathBus);
+    bindAutoDisconnect(src, nodes);
   }
 
-  // A blackbird (or a smaller garden bird): fluty warbled notes, then a twitter. Stretched as the
-  // frame shrinks: slower, lower, into long moans.
-  // dest: the bus it sings into (the garden bed by default; the very first bird, before the bed is
-  // up, goes straight to the bed's filter so it is heard over the silence).
+  // A blackbird (or smaller garden bird): fluty syrinx notes with gentle vibrato & soft 2nd partial.
+  // Stretched as the frame shrinks: slows and darkens into haunting woodwind moans.
   bird(delay = 0, { kind = 'blackbird', level = 0.05, pan = -0.5, dest = null } = {}) {
     if (!this.on) return;
     const bus = dest ?? this.bed;
     const c = this.ctx;
     const k = this.stretch;
     const pitch = 1 / Math.pow(k, 0.85);
-    const at = this.now + delay;
-    const p = c.createStereoPanner ? c.createStereoPanner() : null;
+    const at = safeTime(c, delay);
+    const p = makePanner(c, pan);
     const out = c.createGain();
     out.gain.value = level;
+    const baseNodes = [out];
     if (p) {
-      p.pan.value = pan;
       out.connect(p).connect(bus);
-    } else out.connect(bus);
+      baseNodes.push(p);
+    } else {
+      out.connect(bus);
+    }
+
     const r = Math.random;
     const notes =
       kind === 'blackbird'
@@ -442,64 +513,110 @@ export class IntroAudio {
             [0.4, 0.28, 1500, 1800],
             [0.74, 0.1, 2450, 2650],
             [0.87, 0.07, 3200, 2800],
-            [0.97, 0.05, 4300, 3700],
-            [1.04, 0.05, 4100, 3500],
+            [0.97, 0.05, 3900, 3400],
+            [1.04, 0.05, 3700, 3200],
           ]
-        : Array.from({ length: 5 + Math.floor(r() * 4) }, (_, i) => [i * 0.11, 0.07, 3600 + r() * 1800, 3000 + r() * 1500]);
+        : Array.from({ length: 5 + Math.floor(r() * 4) }, (_, i) => [
+            i * 0.11,
+            0.07,
+            3200 + r() * 1400,
+            2700 + r() * 1200,
+          ]);
+
+    let lastOsc = null;
+    let lastStop = 0;
+    const allNodes = baseNodes.slice();
+
     for (const [t0, d, f0, f1] of notes) {
       const t = at + t0 * k;
-      const dur = d * k;
+      const dur = Math.max(0.035, d * k);
       const o = c.createOscillator();
-      o.type = 'sine';
-      o.frequency.setValueAtTime(f0 * pitch, t);
-      o.frequency.linearRampToValueAtTime(((f0 + f1) / 2) * pitch * (1 + 0.04 * Math.sin(t0 * 31)), t + dur * 0.5);
-      o.frequency.linearRampToValueAtTime(f1 * pitch, t + dur);
+      if (this._waves?.glassWave && typeof o.setPeriodicWave === 'function') {
+        o.setPeriodicWave(this._waves.glassWave);
+      } else {
+        o.type = 'sine';
+      }
+      const startF = clampFreq(c, f0 * pitch);
+      const midF = clampFreq(c, ((f0 + f1) / 2) * pitch * (1 + 0.035 * Math.sin(t0 * 31)));
+      const endF = clampFreq(c, f1 * pitch);
+      o.frequency.setValueAtTime(startF, t);
+      o.frequency.linearRampToValueAtTime(midF, t + dur * 0.5);
+      o.frequency.linearRampToValueAtTime(endF, t + dur);
+
+      // Gentle organic syrinx vibrato
+      const vib = c.createOscillator();
+      vib.frequency.value = Math.max(3.5, 16 / Math.sqrt(k));
+      const vibG = c.createGain();
+      vibG.gain.value = 14;
+      if (o.detune) vib.connect(vibG).connect(o.detune);
+
       const g = c.createGain();
-      g.gain.value = 0;
-      this.env(g.gain, t, [[0, 0], [Math.min(0.015 * k, dur * 0.3), 1], [dur * 0.75, 0.7], [dur, 0]]);
+      const stopAt = scheduleEnv(g.gain, t, {
+        attack: Math.min(0.016 * k, dur * 0.32),
+        peak: 1.0,
+        dur,
+      });
       o.connect(g).connect(out);
       o.start(t);
-      o.stop(t + dur + 0.05);
+      vib.start(t);
+      o.stop(stopAt);
+      vib.stop(stopAt);
+      allNodes.push(o, vib, vibG, g);
+
+      if (stopAt >= lastStop) {
+        lastStop = stopAt;
+        lastOsc = o;
+      }
     }
+    bindAutoDisconnect(lastOsc, allNodes);
   }
 
   ting() {
     if (!this.on) return;
-    const c = this.ctx;
-    const at = this.now;
-    for (const [k, g, d] of [[1, 0.09, 1.6], [2.76, 0.035, 0.5], [5.4, 0.012, 0.18]]) {
-      const o = c.createOscillator();
-      o.frequency.value = 1760 * k;
-      const og = c.createGain();
-      this.env(og.gain, at, [[0, 0], [0.004, g], [d, 0]]);
-      o.connect(og).connect(this.master);
-      og.connect(this.verb);
-      o.start(at);
-      o.stop(at + d + 0.05);
-    }
+    playModalGlass(this.ctx, this.master, this.verb, {
+      freq: 1760,
+      dur: 1.8,
+      level: 0.085,
+      brightness: 0.62,
+      attack: 0.01,
+      wet: 0.8,
+      waves: this._waves,
+      noiseBuf: this.noiseBuf,
+    });
   }
 
-  // A fingernail on brass: a short tick and a small metallic ring.
+  // A fingernail on brass: click-free soft percussive tick + warm metallic resonance.
   click(delay = 0) {
     if (!this.on) return;
     const c = this.ctx;
-    const at = this.now + delay;
-    const n = this.noiseBurst(at, 0.02);
+    const at = safeTime(c, delay);
+    const n = this.noiseBurst(at, 0.03);
     const bp = c.createBiquadFilter();
     bp.type = 'bandpass';
-    bp.frequency.value = 3200;
-    bp.Q.value = 2;
+    bp.frequency.value = clampFreq(c, 3100);
+    bp.Q.value = 2.2;
     const ng = c.createGain();
-    this.env(ng.gain, at, [[0, 0.22], [0.012, 0]]);
+    const nStop = scheduleEnv(ng.gain, at, { attack: 0.006, peak: 0.19, dur: 0.022 });
     n.connect(bp).connect(ng).connect(this.master);
-    for (const [f, g] of [[2380, 0.03], [3920, 0.02], [6100, 0.01]]) {
+    bindAutoDisconnect(n, [n, bp, ng]);
+    void nStop;
+
+    const partials = [
+      [2380, 0.026, 0.24],
+      [3860, 0.016, 0.14],
+    ];
+    for (const [f, g, d] of partials) {
+      if (f > (c.sampleRate || 44100) * 0.43) continue;
       const o = c.createOscillator();
+      o.type = 'sine';
       o.frequency.value = f;
       const og = c.createGain();
-      this.env(og.gain, at, [[0, g], [0.22, 0]]);
+      const stopAt = scheduleEnv(og.gain, at, { attack: 0.006, peak: g, dur: d });
       o.connect(og).connect(this.master);
+      og.connect(this.verb);
+      bindAutoDisconnect(o, [o, og]);
       o.start(at);
-      o.stop(at + 0.25);
+      o.stop(stopAt);
     }
   }
 
@@ -507,81 +624,94 @@ export class IntroAudio {
   thock() {
     if (!this.on) return;
     const c = this.ctx;
-    const at = this.now;
+    const at = safeTime(c, 0);
     const o = c.createOscillator();
-    o.frequency.setValueAtTime(150, at);
-    o.frequency.exponentialRampToValueAtTime(70, at + 0.09);
+    o.type = 'sine';
+    o.frequency.setValueAtTime(clampFreq(c, 145), at);
+    o.frequency.exponentialRampToValueAtTime(clampFreq(c, 68), at + 0.09);
     const g = c.createGain();
-    this.env(g.gain, at, [[0, 0], [0.006, 0.09], [0.12, 0]]);
+    const stopAt = scheduleEnv(g.gain, at, { attack: 0.008, peak: 0.088, dur: 0.12 });
     o.connect(g).connect(this.master);
+    bindAutoDisconnect(o, [o, g]);
     o.start(at);
-    o.stop(at + 0.15);
+    o.stop(stopAt);
   }
 
-  // The tear's contact, for The first morning: soft, deep, pitched down, settling onto A (the motif
-  // again around the tear: this A, the breath's U, then glass G). No splash. A1 with soft A2 and A3
-  // partials under a closing low-pass, so the note carries on small speakers too.
+  // The tear's contact, for The First Morning: soft, deep, pitched down onto A1 (55 Hz).
   dumm() {
     if (!this.on) return;
     const c = this.ctx;
-    const at = this.now;
+    const at = safeTime(c, 0);
     const lp = c.createBiquadFilter();
     lp.type = 'lowpass';
-    lp.Q.value = 0.4;
-    lp.frequency.setValueAtTime(560, at);
-    lp.frequency.exponentialRampToValueAtTime(260, at + 1.6);
+    lp.Q.value = 0.45;
+    lp.frequency.setValueAtTime(clampFreq(c, 540), at);
+    lp.frequency.exponentialRampToValueAtTime(clampFreq(c, 240), at + 1.6);
     const g = c.createGain();
-    this.env(g.gain, at, [[0, 0], [0.03, 0.3], [0.5, 0.22], [2.1, 0]]);
+    const stopAt = scheduleEnv(g.gain, at, { attack: 0.032, peak: 0.28, dur: 2.15, hold: 0.22 });
     lp.connect(g).connect(this.master);
     g.connect(this.verb);
-    for (const [k, level] of [[1, 1], [2, 0.42], [4, 0.14]]) {
+
+    const allNodes = [lp, g];
+    let lastOsc = null;
+    for (const [k, level] of [
+      [1, 1],
+      [2, 0.4],
+      [4, 0.12],
+    ]) {
       const o = c.createOscillator();
-      o.frequency.setValueAtTime(74 * k, at);
-      o.frequency.exponentialRampToValueAtTime(55 * k, at + 0.9);
+      o.type = 'sine';
+      o.frequency.setValueAtTime(clampFreq(c, 74 * k), at);
+      o.frequency.exponentialRampToValueAtTime(clampFreq(c, 55 * k), at + 0.9);
       const og = c.createGain();
       og.gain.value = level;
       o.connect(og).connect(lp);
       o.start(at);
-      o.stop(at + 2.2);
+      o.stop(stopAt);
+      allNodes.push(o, og);
+      lastOsc = o;
     }
+    bindAutoDisconnect(lastOsc, allNodes);
   }
 
-  // ---------------------------------------------------------------- The First Morning's voices
-  // A breeze through the garden: a slow swell of soft noise in the bed.
+  // ---------------------------------------------------------------- The First Morning's Voices
+  // A breeze through the garden: a slow swell of soft pink noise in the bed.
   gust(level = 0.06, seconds = 3) {
     if (!this.on) return;
     const c = this.ctx;
-    const at = this.now;
+    const at = safeTime(c, 0);
     const n = this.noiseBurst(at, seconds + 0.2);
     const lp = c.createBiquadFilter();
     lp.type = 'lowpass';
-    lp.frequency.setValueAtTime(500, at);
-    lp.frequency.linearRampToValueAtTime(1100, at + seconds * 0.45);
-    lp.frequency.linearRampToValueAtTime(600, at + seconds);
+    lp.frequency.setValueAtTime(clampFreq(c, 480), at);
+    lp.frequency.linearRampToValueAtTime(clampFreq(c, 1050), at + seconds * 0.45);
+    lp.frequency.linearRampToValueAtTime(clampFreq(c, 560), at + seconds);
     const g = c.createGain();
-    this.env(g.gain, at, [[0, 0], [seconds * 0.45, level], [seconds, 0]]);
+    scheduleEnv(g.gain, at, { attack: seconds * 0.42, peak: level, dur: seconds });
     n.connect(lp).connect(g).connect(this.bed);
+    bindAutoDisconnect(n, [n, lp, g]);
   }
 
-  // The beads trembling on their hairs: a few tiny glassy ticks.
+  // The beads trembling on their hairs: delicate modal glass micro-droplets.
   beadTick() {
     if (!this.on) return;
-    const c = this.ctx;
-    [0, 0.055, 0.13, 0.21].forEach((dt, i) => {
-      const at = this.now + dt;
-      const f = [4186, 5274, 3951, 4699][i];
-      const o = c.createOscillator();
-      o.frequency.value = f;
-      const g = c.createGain();
-      this.env(g.gain, at, [[0, 0], [0.003, 0.016 * (1 - i * 0.18)], [0.09, 0]]);
-      o.connect(g).connect(this.master);
-      g.connect(this.verb);
-      o.start(at);
-      o.stop(at + 0.12);
+    [0, 0.06, 0.14, 0.22].forEach((dt, i) => {
+      const f = [2637, 3136, 2349, 2960][i];
+      playModalGlass(this.ctx, this.master, this.verb, {
+        freq: f,
+        delay: dt,
+        dur: 0.22,
+        level: 0.015 * (1 - i * 0.16),
+        pan: -0.3 + i * 0.2,
+        brightness: 0.45,
+        attack: 0.008,
+        wet: 0.72,
+        waves: this._waves,
+      });
     });
   }
 
-  // The shoulders shake once: two caught breaths in, a long unsteady one out. Breath only.
+  // The shoulders shake once: two caught breaths in, a long unsteady one out.
   sob() {
     if (!this.on) return;
     this.breath('in', 0, { dur: 0.42, level: 0.13, shaky: 1 });
@@ -595,19 +725,16 @@ export class IntroAudio {
     if (this.on && this.nextBird) this.nextBird = Math.min(this.nextBird, this.now + 1.2);
   }
 
-  // A high-speed camera's slow motion (k: 0 normal .. 1 slowest): the garden holds still, dark and
-  // low; the birds that still sing are slowed.
+  // A high-speed camera's slow motion (k: 0 normal .. 1 slowest).
   setSlow(k, seconds = 1) {
     if (!this.on || this.settled || this._breezeStopped) return;
     const t = this.now;
-    this.bedFilter.frequency.cancelScheduledValues(t);
-    this.bedFilter.frequency.setTargetAtTime(18000 * Math.pow(420 / 18000, k), t, seconds / 3);
-    this.bed.gain.cancelScheduledValues(t);
-    this.bed.gain.setTargetAtTime(1 - 0.7 * k, t, seconds / 3);
+    safeTarget(this.bedFilter.frequency, clampFreq(this.ctx, 16000 * Math.pow(420 / 16000, k)), t, seconds / 3);
+    safeTarget(this.bed.gain, 1 - 0.7 * k, t, seconds / 3);
     this.stretch = 1 + 3 * k;
   }
 
-  // ------------------------------------------------------------------------- continuous parts
+  // ------------------------------------------------------------------------- Continuous Parts
   gardenIn(seconds = 3) {
     if (!this.on || this.settled || this._breezeStopped) return;
     this.ramp(this.bed.gain, 1, seconds);
@@ -620,16 +747,13 @@ export class IntroAudio {
     this.droneLevel = level;
   }
 
-  // blur01: 0 sharp .. 1 smeared; activity: how fast focus is changing (0..1).
   focusWhisper(blur01, activity) {
     if (!this.on || this.settled || this._whisperStopped) return;
     const t = this.now;
-    this.whisper.gain.setTargetAtTime(0.05 * clamp(activity, 0, 1) * (0.25 + blur01), t, 0.08);
-    this.whisperF.frequency.setTargetAtTime(700 + 4200 * (1 - blur01), t, 0.08);
+    safeTarget(this.whisper.gain, 0.048 * clamp(activity, 0, 1) * (0.25 + blur01), t, 0.08);
+    safeTarget(this.whisperF.frequency, clampFreq(this.ctx, 680 + 3800 * (1 - blur01)), t, 0.08);
   }
 
-  // The frame's height in metres drives the time-stretch (story §6.4): the bed's cutoff falls
-  // from 18 kHz at 1 cm to 400 Hz at 10 µm, the birds slow, the hiss rises, the drone dissolves.
   setScale(h) {
     if (!this.on || this.settled) return;
     const dec = clamp(-2 - Math.log10(Math.max(h, 1e-9)), 0, 3.3);
@@ -637,19 +761,28 @@ export class IntroAudio {
     this.stretch = Math.pow(2, 0.75 * dec);
     const t = this.now;
     if (!this._breezeStopped) {
-      this.bedFilter.frequency.setTargetAtTime(18000 * Math.pow(400 / 18000, Math.min(dec, 3) / 3), t, 0.1);
+      safeTarget(
+        this.bedFilter.frequency,
+        clampFreq(this.ctx, 16000 * Math.pow(400 / 16000, Math.min(dec, 3) / 3)),
+        t,
+        0.1,
+      );
     }
     if (!this._tideStopped) {
-      this.hiss.gain.setTargetAtTime(0.06 * smooth(0.8, 2.8, dec), t, 0.2);
+      safeTarget(this.hiss.gain, 0.045 * smooth(0.8, 2.8, dec), t, 0.2);
     }
     if (!this._droneShimmerStopped) {
       const d = this.droneLevel ?? 0;
-      this.drone.gain.setTargetAtTime(d * (1 - smooth(0.6, 2.2, dec)), t, 0.2);
-      this.shimmer.gain.setTargetAtTime(0.5 * smooth(0.8, 2.4, dec) * (1 - 0.6 * smooth(3.0, 4.0, dec)), t, 0.3);
+      safeTarget(this.drone.gain, d * (1 - smooth(0.6, 2.2, dec)), t, 0.2);
+      safeTarget(
+        this.shimmer.gain,
+        0.46 * smooth(0.8, 2.4, dec) * (1 - 0.6 * smooth(3.0, 4.0, dec)),
+        t,
+        0.3,
+      );
     }
   }
 
-  // The breath stretched into the drop's slow swell.
   tideIn(seconds = 2.5, level = 0.5) {
     if (!this.on || this._tideStopped) return;
     this.tideOn = true;
@@ -657,31 +790,39 @@ export class IntroAudio {
     if (!this._breezeStopped) this.ramp(this.breathOut.gain, 0, seconds);
   }
 
-  // Thin glass harmonics of the walled rods (shot 6).
+  // Delicate glass harmonics of the walled rods (shot 6), capped cleanly <= 3136 Hz.
   rodsIn(n = 6) {
     if (!this.on || this.rodVoices.length) return;
     const c = this.ctx;
-    const fs = [1318.5, 1567.98, 1975.5, 2349.3, 2637, 3135.96].slice(0, n);
-    for (const f of fs) {
+    const fs = [1174.66, 1318.5, 1567.98, 1760, 2349.3, 2637].slice(0, n);
+    for (let i = 0; i < fs.length; i++) {
+      const f = fs[i];
+      if (f > (c.sampleRate || 44100) * 0.43) continue;
       const o = c.createOscillator();
+      if (this._waves.glassWave && typeof o.setPeriodicWave === 'function') o.setPeriodicWave(this._waves.glassWave);
       o.frequency.value = f;
-      // A slow tremolo on the tone's own gain (0.012 +- 0.004), then the voice's level after it,
-      // so letting the level down silences the tremolo too.
       const trem = c.createGain();
-      trem.gain.value = 0.012;
+      trem.gain.value = 0.011;
       const v = c.createOscillator();
-      v.frequency.value = 0.6 + Math.random();
+      v.frequency.value = 0.45 + Math.random() * 0.65;
       const vg = c.createGain();
-      vg.gain.value = 0.004;
+      vg.gain.value = 0.0035;
       v.connect(vg).connect(trem.gain);
       const g = c.createGain();
       g.gain.value = 0;
-      o.connect(trem).connect(g).connect(this.master);
-      g.connect(this.verb);
+      const pan = makePanner(c, (i % 2 === 0 ? -1 : 1) * (0.18 + i * 0.1));
+      if (pan) {
+        o.connect(trem).connect(g).connect(pan);
+        pan.connect(this.master);
+        pan.connect(this.verb);
+      } else {
+        o.connect(trem).connect(g).connect(this.master);
+        g.connect(this.verb);
+      }
       o.start();
       v.start();
-      g.gain.setTargetAtTime(1, this.now, 0.8);
-      this.rodVoices.push({ o, g, v, trem, vg });
+      safeTarget(g.gain, 1, this.now, 0.8);
+      this.rodVoices.push({ o, g, v, trem, vg, pan });
     }
   }
 
@@ -690,10 +831,10 @@ export class IntroAudio {
     const r = this.rodVoices[i];
     if (!r || r.out) return;
     r.out = true;
-    r.g.gain.setTargetAtTime(0, this.now, seconds / 3);
+    safeTarget(r.g.gain, 0, this.now, seconds / 3);
   }
 
-  // The rod at the front's edge loses its wall: its harmonic breaks into a warmer, detuned wobble.
+  // The rod at the front's edge loses its wall: its harmonic breaks into a warm, bowed detuned wobble.
   heroWobble() {
     if (!this.on) return;
     const c = this.ctx;
@@ -702,50 +843,67 @@ export class IntroAudio {
     g.gain.value = 0;
     const lp = c.createBiquadFilter();
     lp.type = 'lowpass';
-    lp.frequency.value = 1600;
+    lp.frequency.value = clampFreq(c, 1250);
     this.wobbleOscs = [];
     this._wobbleNodes = [g, lp];
-    for (const f of [659.3, 662.1]) {
+    for (const [f, pan] of [
+      [440, -0.22],
+      [441.8, 0.22],
+    ]) {
       const o = c.createOscillator();
-      o.type = 'triangle';
-      o.frequency.value = f;
+      if (this._waves.bowedWave && typeof o.setPeriodicWave === 'function') o.setPeriodicWave(this._waves.bowedWave);
+      else o.type = 'triangle';
+      o.frequency.value = clampFreq(c, f);
       const v = c.createOscillator();
-      v.frequency.value = 4.6;
+      v.frequency.value = 4.3;
       const vg = c.createGain();
-      vg.gain.value = 5;
+      vg.gain.value = 3.2;
       v.connect(vg).connect(o.frequency);
-      o.connect(lp);
+      const p = makePanner(c, pan);
+      if (p) {
+        o.connect(p).connect(lp);
+        this._wobbleNodes.push(p);
+      } else {
+        o.connect(lp);
+      }
       o.start();
       v.start();
       this.wobbleOscs.push(o, v);
       this._wobbleNodes.push(o, v, vg);
     }
     lp.connect(g).connect(this.master);
-    g.connect(this.verb);
-    g.gain.setTargetAtTime(0.022, this.now, 0.4);
+    const wVerb = c.createGain();
+    wVerb.gain.value = 0.72;
+    g.connect(wVerb).connect(this.verb);
+    this._wobbleNodes.push(wVerb);
+    safeTarget(g.gain, 0.024, this.now, 0.45);
     this.wobble = g;
   }
 
-  // The handoff: the motif resolves into a held chord; a soft click-ripple as the ring appears.
+  // The handoff: unified open G3-D4-A4-E5 chord resolving directly into GameAudio's A tonal bed.
   chord() {
     if (!this.on) return;
-    const c = this.ctx;
-    const at = this.now;
-    const g = c.createGain();
-    this.env(g.gain, at, [[0, 0], [1.6, 0.05], [5.5, 0.045], [10, 0]]);
-    const lp = c.createBiquadFilter();
-    lp.type = 'lowpass';
-    lp.frequency.value = 1800;
-    for (const f of [220, 329.63, 440, 554.37]) {
-      const o = c.createOscillator();
-      o.type = 'triangle';
-      o.frequency.value = f;
-      o.connect(lp);
-      o.start(at);
-      o.stop(at + 10.2);
+    const voices = [
+      [196.0, -0.28, 0.036],   // G3 (motif's G anchor)
+      [293.66, 0.24, 0.030],   // D4
+      [440.0, -0.14, 0.028],   // A4 (motif's A center)
+      [659.25, 0.28, 0.020],   // E5 (luminous open fifth)
+    ];
+    for (let i = 0; i < voices.length; i++) {
+      const [freq, pan, level] = voices[i];
+      playCelloSwell(this.ctx, this.master, this.verb, {
+        freq,
+        delay: i * 0.12,
+        dur: 8.5,
+        attack: 1.4,
+        level,
+        pan,
+        brightness: 0.46,
+        vibratoDepth: 4.0,
+        wet: 0.85,
+        waves: this._waves,
+      });
     }
-    lp.connect(g).connect(this.master);
-    g.connect(this.verb);
     this.quiet();
   }
 
@@ -761,13 +919,7 @@ export class IntroAudio {
     const id = setTimeout(() => {
       const idx = this._cleanupTimers.indexOf(id);
       if (idx >= 0) this._cleanupTimers.splice(idx, 1);
-      for (let i = 0; i < nodes.length; i++) {
-        try {
-          nodes[i]?.disconnect();
-        } catch {
-          /* already disconnected */
-        }
-      }
+      disconnectNodes(nodes);
       sources.length = 0;
       nodes.length = 0;
     }, ms);
@@ -782,40 +934,30 @@ export class IntroAudio {
         /* already stopped */
       }
     }
-    for (let i = 0; i < nodes.length; i++) {
-      try {
-        nodes[i]?.disconnect();
-      } catch {
-        /* already disconnected */
-      }
-    }
+    disconnectNodes(nodes);
     sources.length = 0;
     nodes.length = 0;
   }
 
-  // The hand-over, whoever plays the chord: the drone's shimmer, the rods and the wobble fade out
-  // and the hiss drops to a breath, so nothing of the descent sounds on into the game.
   quiet(seconds = 4) {
     if (!this.on) return;
     const at = this.now;
-    // Let the voices down, then stop and disconnect their oscillators once they are silent.
     const end = at + seconds * 1.6 + 2;
     const rodNodes = [];
     for (const r of this.rodVoices) {
-      r.g.gain.cancelScheduledValues(at);
-      r.g.gain.setTargetAtTime(0, at, seconds / 4);
+      safeTarget(r.g.gain, 0, at, seconds / 4);
       r.out = true;
       if (!r.stopped) {
         r.stopped = true;
         try { r.o.stop(end); } catch { /* stopped */ }
         try { r.v.stop(end); } catch { /* stopped */ }
         rodNodes.push(r.o, r.v, r.trem, r.vg, r.g);
+        if (r.pan) rodNodes.push(r.pan);
       }
     }
     if (rodNodes.length) this._scheduleCleanup([], rodNodes, end, seconds * 1.6 + 2.2);
     if (this.wobble) {
-      this.wobble.gain.cancelScheduledValues(at);
-      this.wobble.gain.setTargetAtTime(0, at + Math.min(2, seconds / 2), seconds / 4);
+      safeTarget(this.wobble.gain, 0, at + Math.min(2, seconds / 2), seconds / 4);
       const wobbleOscs = this.wobbleOscs ?? [];
       const wobbleNodes = this._wobbleNodes ?? [];
       this.wobbleOscs = [];
@@ -832,7 +974,7 @@ export class IntroAudio {
       this._droneNodes = [];
       this._shimmerSources = [];
       this._shimmerNodes = [];
-      this._scheduleCleanup(dsSources, dsNodes, at + seconds + 0.25, seconds + 0.45);
+      this._scheduleCleanup(dsSources, dsNodes, at + seconds + 0.35, seconds + 0.55);
     }
     if (!this._whisperStopped) {
       this._whisperStopped = true;
@@ -841,25 +983,29 @@ export class IntroAudio {
       const wNodes = this._whisperNodes;
       this._whisperSources = [];
       this._whisperNodes = [];
-      this._scheduleCleanup(wSources, wNodes, at + 0.38, 0.55);
+      this._scheduleCleanup(wSources, wNodes, at + 0.42, 0.6);
     }
     if (!this._tideStopped) {
-      this.ramp(this.hiss.gain, 0.02, seconds);
+      this.ramp(this.hiss.gain, 0.016, seconds);
     }
   }
 
+  // Soft glassy harmonic ripple marking the interface appearing (replaces harsh high sines).
   ripple() {
     if (!this.on) return;
-    const c = this.ctx;
-    for (let i = 0; i < 5; i++) {
-      const at = this.now + i * 0.07;
-      const o = c.createOscillator();
-      o.frequency.value = 2200 + i * 260;
-      const g = c.createGain();
-      this.env(g.gain, at, [[0, 0], [0.004, 0.03 * (1 - i * 0.15)], [0.05, 0]]);
-      o.connect(g).connect(this.master);
-      o.start(at);
-      o.stop(at + 0.08);
+    const freqs = [880, 1174.66, 1318.5, 1760, 2349.3];
+    for (let i = 0; i < freqs.length; i++) {
+      playModalGlass(this.ctx, this.master, this.verb, {
+        freq: freqs[i],
+        delay: i * 0.068,
+        dur: 0.45,
+        level: 0.022 * (1 - i * 0.14),
+        pan: -0.35 + i * 0.18,
+        brightness: 0.48,
+        attack: 0.01,
+        wet: 0.78,
+        waves: this._waves,
+      });
     }
   }
 
@@ -868,8 +1014,6 @@ export class IntroAudio {
     if (this.on) this.nextBreath = Math.min(this.nextBreath, this.now + 0.4);
   }
 
-  // Schedules what repeats during the opening: breaths and birds. The director calls it every frame;
-  // nothing needs it after the hand-over.
   tick() {
     if (!this.on || this.settled) return;
     const t = this.now;
@@ -888,14 +1032,15 @@ export class IntroAudio {
     }
     if (this.nextBird && t >= this.nextBird) {
       const blackbird = Math.random() < 0.45;
-      this.bird(0, { kind: blackbird ? 'blackbird' : 'small', level: blackbird ? 0.035 : 0.02, pan: Math.random() * 1.6 - 0.8 });
+      this.bird(0, {
+        kind: blackbird ? 'blackbird' : 'small',
+        level: blackbird ? 0.035 : 0.02,
+        pan: Math.random() * 1.6 - 0.8,
+      });
       this.nextBird = t + ((2.5 + Math.random() * 4.5) * Math.min(this.stretch, 3)) / this.birdRate;
     }
   }
 
-  // After the opening (the end of the glide, or a skip): only the tide stays, quieter, with a breath
-  // of hiss. Everything else of the opening is let down, stopped and disconnected once silent, and
-  // nothing the timeline still sends (setScale, the whisper) can bring it back.
   settle(seconds = 3) {
     if (!this.on) return;
     this.quiet(seconds);
@@ -909,7 +1054,7 @@ export class IntroAudio {
       this._breezeSources = [];
       this._breezeNodes = [];
       this._breathNodes = [];
-      this._scheduleCleanup(bSources, bNodes, this.now + seconds + 0.25, seconds + 0.45);
+      this._scheduleCleanup(bSources, bNodes, this.now + seconds + 0.35, seconds + 0.55);
     }
     if (!this._tideStopped) {
       this.ramp(this.tideLevel.gain, 0.32, seconds);
@@ -918,8 +1063,6 @@ export class IntroAudio {
     this.tideOn = true;
   }
 
-  // Called when GameAudio takes over the drop's underwater ambience on the shared AudioContext:
-  // crossfades out IntroAudio's tide, hiss, and convolver reverb without closing ctx.
   releaseAmbience(seconds = 1.5) {
     if (!this.on) return;
     if (!this.settled) this.settle(seconds);
@@ -929,26 +1072,27 @@ export class IntroAudio {
     this.ramp(this.tideLevel.gain, 0, seconds);
     this.ramp(this.hiss.gain, 0, seconds);
     const tSources = this._tideSources;
-    const tNodes = this._tideNodes.concat(this._verbNodes);
+    const tNodes = this._tideNodes;
     this._tideSources = [];
     this._tideNodes = [];
-    this._verbNodes = [];
-    this._scheduleCleanup(tSources, tNodes, at + seconds + 0.2, seconds + 0.4);
+    this._scheduleCleanup(tSources, tNodes, at + seconds + 0.3, seconds + 0.5);
+    // Defer reverb node disconnection past the full G3-D4-A4-E5 handoff chord + 2.5 s IR tail
+    // so the closing harmonic bloom never clips (keeping this._verbNodes intact until the timer
+    // fires guarantees early dispose() still disconnects every node cleanly).
+    if (this._verbNodes.length) {
+      const verbHold = Math.max(5.5, seconds + 3.8);
+      this._scheduleCleanup([], this._verbNodes, at + verbHold, verbHold);
+    }
   }
 
-  // An earlier opening's sound giving way to a new one (The First Morning replayed mid-game): all of
-  // it fades, and then its nodes (and context, unless shared) are disposed.
   retire(seconds = 1.2) {
     if (!this.on) return;
     const t = this.now;
-    const g = this.master.gain;
-    g.cancelScheduledValues(t);
-    g.setValueAtTime(g.value, t);
-    g.linearRampToValueAtTime(0, t + seconds);
+    safeTarget(this.master.gain, 0, t, Math.max(0.05, seconds / 3.5));
     this.settled = true;
     this.tideOn = true;
     this.nextBird = 0;
-    const id = setTimeout(() => this.dispose(), (seconds + 0.25) * 1000);
+    const id = setTimeout(() => this.dispose(), (seconds + 0.35) * 1000);
     this._cleanupTimers.push(id);
   }
 
@@ -957,7 +1101,9 @@ export class IntroAudio {
     this._cleanupTimers.length = 0;
 
     for (const r of this.rodVoices) {
-      this._stopGroupNow([r.o, r.v], [r.o, r.v, r.trem, r.vg, r.g]);
+      const rn = [r.o, r.v, r.trem, r.vg, r.g];
+      if (r.pan) rn.push(r.pan);
+      this._stopGroupNow([r.o, r.v], rn);
     }
     this.rodVoices.length = 0;
     this._stopGroupNow(this.wobbleOscs ?? [], this._wobbleNodes ?? []);
